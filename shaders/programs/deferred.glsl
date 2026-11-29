@@ -73,6 +73,10 @@ uniform sampler2D colortex13;
 uniform sampler2D colortex14;
 uniform sampler2D colortex15;
 
+#ifdef GI_REUSE
+uniform sampler2D giFarSampler;
+#endif
+
 uniform usampler3D voxelGiSampler;
 uniform sampler3D floodfillSampler, floodfillSamplerCopy;
 uniform sampler3D giCacheSampler, giCacheSamplerCopy;
@@ -348,7 +352,11 @@ void main() {
 				vec2 tent = max(1.0 - abs(giTap - giPos) * 0.5, 0.0);
 				vec4 giTapSurface = texelFetch(colortex15, giTexel, 0);
 				float weight = tent.x * tent.y / (0.01 + abs(abs(giTapSurface.r) + viewPos.z) / -viewPos.z) * (giStoredFace(giTapSurface) == giPixelFace ? 1.0 : 0.0001);
+				#ifdef GI_REUSE
+				gi += texelFetch(giFarSampler, min(giTexel, textureSize(giFarSampler, 0) / ivec2(4, 3) - 1) + textureSize(giFarSampler, 0) / ivec2(4, 3) * ivec2(3, 2), 0) * weight;
+				#else
 				gi += texelFetch(colortex14, giTexel, 0) * weight;
+				#endif
 				giContact += abs(giTapSurface.a) * weight;
 				giWeight += weight;
 			}

@@ -56,6 +56,10 @@ uniform sampler2D colortex5, colortex6;
 
 #ifdef GI
 uniform sampler2D colortex14;
+
+#ifdef GI_REUSE
+uniform sampler2D giFarSampler;
+#endif
 #endif
 
 uniform mat4 gbufferProjection;
@@ -212,7 +216,22 @@ void main() {
     if (water < 0.5) {
         float giFade = giVolumeFade(worldPos);
 
+        #ifdef GI_REUSE
+        ivec2 giShownSize = textureSize(giFarSampler, 0) / ivec2(4, 3);
+        vec2 giShownPos = screenPos.xy * vec2(giShownSize) - 0.5;
+        ivec2 giShownBase = ivec2(floor(giShownPos));
+        vec2 giShownBlend = giShownPos - vec2(giShownBase);
+        vec4 gi = vec4(0.0);
+
+        for (int i = 0; i < 4; i++) {
+            ivec2 giShownOffset = ivec2(i & 1, i >> 1);
+            vec2 giShownWeight = mix(1.0 - giShownBlend, giShownBlend, vec2(giShownOffset));
+
+            gi += texelFetch(giFarSampler, clamp(giShownBase + giShownOffset, ivec2(0), giShownSize - 1) + giShownSize * ivec2(3, 2), 0) * (giShownWeight.x * giShownWeight.y);
+        }
+        #else
         vec4 gi = texture2D(colortex14, screenPos.xy);
+        #endif
 
         albedo.rgb = pow(max(pow(albedo.rgb, vec3(2.2)) + giReceptor * giReceptor * ((1.0 - giSurface.y) * giAmbientDelta(gi, giSurface.x, giFade, viewPos) + giSurface.y * gi.rgb * GI_STRENGTH), vec3(0.0)), vec3(1.0 / 2.2));
     }

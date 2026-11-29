@@ -457,6 +457,8 @@ void main() {
         float floodNow = giFloodfillNearby(voxelPos + worldNormal * 0.5);
         float trackWeight = 0.0;
         float historyCut = 0.0;
+        bool fresh = false;
+        float freshScale = 1.0;
         float historyWeight = 0.0;
         float historyTolerance = foliage ? 0.5 - previousView.z * 0.02 : 0.005 - previousView.z * 0.002;
 
@@ -470,6 +472,7 @@ void main() {
         int storeSlot = int(storeHash % uint(storeWidth * farSize.y));
         ivec2 storeTexel = ivec2((storeSlot % storeWidth) * 2, farSize.y * 2 + storeSlot / storeWidth);
         float storeCheck = float((storeHash * 2246822519u) >> 8u);
+        int warm = 1;
         #endif
 
         ivec2 historySize = textureSize(colortex14, 0);
@@ -579,7 +582,7 @@ void main() {
             vec4 storedGi = imageLoad(gi_far_img, storeTexel);
             vec4 storedSurface = imageLoad(gi_far_img, storeTexel + ivec2(1, 0));
             bool stored = storedSurface.r == storeCheck && !any(isnan(storedGi)) && !any(isinf(storedGi)) && !any(isnan(storedSurface)) && !any(isinf(storedSurface)) && (floodNow < 0.0 || (storedSurface.a > 0.0 && floodNow >= storedSurface.a * giFloodBand - giFloodFloor && floodNow <= storedSurface.a / giFloodBand + giFloodFloor && !(storedSurface.a <= giFloodFloor * 2.0 && storedSurface.g > 0.25 * dot(storedGi.rgb, luminance))));
-            int seeds = stored ? 0 : (clamp(previousCoord, 0.0, 1.0) == previousCoord ? 1 : 2);
+            int seeds = 0;
             #else
             int seeds = clamp(previousCoord, 0.0, 1.0) == previousCoord ? 1 : 2;
             #endif
@@ -613,8 +616,11 @@ void main() {
             if (stored) {
                 historyGi = storedGi;
                 history = vec4(0.0, 64.0, storedSurface.g, storedSurface.b);
+                warm = 2;
 
                 if (storedSurface.a > 0.0 && floodNow >= 0.0) historyTrack.r = storedSurface.a;
+            } else {
+                history.g = 0.0;
             }
             #endif
             historyTrack.g = 0.5 * (dot(historyGi.rgb, luminance) * GI_STRENGTH + historyGi.a * dot(ambientCol, luminance));
@@ -674,6 +680,7 @@ void main() {
         vec4 ownState = vec4(0.0);
         vec3 ownDirection = vec3(0.0);
         float ownShare = 0.0;
+        float reuseCap = clamp(accumulationLength * 0.5, 8.0, 40.0) - 1.0;
 
         if (reprojected) {
             ownPoint = imageLoad(gi_far_img, min(reuseTap, farSize - 1) + farRead + ivec2(farSize.x, 0));
@@ -686,7 +693,24 @@ void main() {
 
             if (ownPoint.a < 6.5) ownPoint.xyz += vec3(cellShift);
 
-            ownState.b = min(ownState.b, clamp(accumulationLength * 0.5, 8.0, 40.0) - 1.0);
+            warm = ownState.a < -1.5 ? 2 : (ownState.a < -0.5 ? 1 : 0);
+
+            if (warm != 0 && ownState.b >= reuseCap) {
+                vec4 shownTap = imageLoad(gi_far_img, min(reuseTap, farSize - 1) + farSize * ivec2(3, 2));
+
+                if (!any(isnan(shownTap)) && !any(isinf(shownTap))) {
+                    float warmLight = dot(historyGi.rgb, luminance);
+
+                    history.b = warmLight > 0.000001 ? clamp(max(history.b, 0.0) / warmLight, 0.0, 1.0) * dot(shownTap.rgb, luminance) : 0.0;
+                    historyGi = shownTap;
+                }
+
+                if (warm == 1) history.g = accumulationLength;
+
+                warm = 0;
+            }
+
+            ownState.b = min(ownState.b, reuseCap);
             ownState.b = max(ownState.b * (1.0 - historyCut), min(ownState.b, 1.0));
             ownDirection = giReuseDirection(ownPoint, origin);
             ownShare = giCosinePdf(worldNormal, ownDirection);
@@ -734,8 +758,11 @@ void main() {
         float ownWeight = ownState.r * ownShare * ownState.g * ownState.b;
         float reuseSum = 0.0;
         float reuseCount = 0.0;
+
+        fresh = warm == 1;
+
         bool reuseParity = (((int(gl_FragCoord.x) >> 3) + (int(gl_FragCoord.y) >> 3) + (frameCounter >> (GI_RAY_RATE / 2))) & 1) == 1;
-        bool reuseTurn = reprojected && reuseParity;
+        bool reuseTurn = reprojected && reuseParity && warm == 0;
         bool darkTurn = false;
 
         if (reuseTurn) {
@@ -813,7 +840,7 @@ void main() {
         ivec2 neighbourPixel = clamp(guidePixel + ivec2((vec2(offsetX, offsetY) - 0.5) * (history.g > 24.0 ? 24.0 : 96.0)), ivec2(0), guideSize - 1);
         uvec4 neighbour = imageLoad(gi_guide_img, neighbourPixel + guideRead);
 
-        if (!reprojected) {
+        if (!reprojected && !fresh) {
             vec4 nearFar = imageLoad(gi_far_img, min(neighbourPixel, farSize - 1) + farRead);
 
             if (nearFar.a > 8.0 && !any(isnan(nearFar))) historyFar.rgb += historyGi.rgb * clamp(dot(nearFar.rgb, luminance) / max(dot(texelFetch(colortex14, min(neighbourPixel, textureSize(colortex14, 0) - 1), 0).rgb, luminance), 0.000001), 0.0, 0.5);
@@ -1058,6 +1085,7 @@ void main() {
         #ifdef GI_REUSE
         vec4 keptPoint = hit ? vec4(origin + direction * hitDistance, hitFace == ivec3(0) ? 6.0 : float(giFace(vec3(hitFace)))) : vec4(direction, 7.0);
         vec4 keptState = vec4(0.0);
+        vec4 tracedPoint = keptPoint;
         float tracedShare = giCosinePdf(worldNormal, direction);
 
         if (reuseTurn) {
@@ -1087,6 +1115,11 @@ void main() {
             }
         }
 
+        float blendStep = warm == 1 ? 1.0 : (warm == 2 ? 0.0 : (reuseParity ? 2.0 : 0.0));
+        float traceStep = reuseTurn ? 0.0 : (warm == 0 ? 2.0 : 1.0);
+
+        keptState.a = -float(warm);
+
         if (any(isnan(keptPoint)) || any(isinf(keptPoint)) || any(isnan(keptState)) || any(isinf(keptState))) {
             keptPoint = vec4(0.0);
             keptState = vec4(0.0);
@@ -1100,8 +1133,29 @@ void main() {
             blockLuminance = 0.0;
         }
 
-        float blendStep = reprojected ? (reuseParity ? 2.0 : 0.0) : 1.0;
-        float traceStep = reuseTurn ? 0.0 : (reprojected ? 2.0 : 1.0);
+        if (fresh && radiance * sampleWeight > 0.25 * historyRadiance && (tracedPoint.a < 5.5 || tracedPoint.a > 6.5)) {
+            float nearReach = clamp(giReuseSpread / (clamp(history.a, 1.0 / 32.25, 4.0) * (-viewPos.z * gbufferProjectionInverse[1].y * 2.0 / float(historySize.y))), 1.5, giReuseRadius);
+            float nearAngle = giRandom() * 6.28318530718;
+            ivec2 nearPixel = clamp(ivec2(gl_FragCoord.xy) + ivec2(round(vec2(cos(nearAngle), sin(nearAngle)) * (sqrt(giRandom()) * nearReach))), ivec2(0), historySize - 1);
+            vec2 nearCoord = (floor((vec2(nearPixel) + 0.5) / vec2(historySize) * viewSize - 0.5) + 0.5) / viewSize;
+            float nearDepth = texture2D(depthtex0, nearCoord).r;
+            vec3 nearView = ToView(vec3(nearCoord, nearDepth));
+
+            if (nearPixel != ivec2(gl_FragCoord.xy) && nearDepth > 0.56 && nearDepth < 1.0 && abs(dot(nearView - viewPos, foliage ? vec3(0.0, 0.0, 1.0) : mat3(gbufferModelView) * worldNormal)) < historyTolerance) {
+                vec3 nearOrigin = worldToVoxel(ToWorld(nearView)) + worldNormal * 0.05;
+                ivec3 nearCell, nearFace = ivec3(0);
+                float nearDistance;
+                uint nearWord;
+                bool nearHit = giTrace(nearOrigin, giReuseDirection(tracedPoint, nearOrigin), ivec3(-1), nearCell, nearFace, nearDistance, nearWord);
+                bool nearSeen = tracedPoint.a > 6.5 ? !nearHit : nearHit && abs(nearDistance - distance(tracedPoint.xyz, nearOrigin)) <= 0.02 + 0.01 * nearDistance && nearFace != ivec3(0) && giFace(vec3(nearFace)) == int(tracedPoint.a + 0.5);
+
+                if (!nearSeen) {
+                    float ownDensity = giReuseOwn * giReuseDensity(tracedPoint, origin, worldNormal);
+
+                    freshScale = ownDensity / max(ownDensity + float(giReuseTaps) * giReuseDensity(tracedPoint, nearOrigin, worldNormal), 0.000000000001);
+                }
+            }
+        }
         #else
         const float blendStep = 1.0;
         const float traceStep = 1.0;
@@ -1123,12 +1177,12 @@ void main() {
             }
         }
 
-        gi *= sampleWeight;
-        blockLuminance *= sampleWeight;
+        gi *= sampleWeight * freshScale;
+        blockLuminance *= sampleWeight * freshScale;
         inverseHitDistance *= sampleWeight;
 
         float farLength = min(historyFar.a, accumulationLength * 8.0);
-        bool stray = blockLuminance > 0.0 && dot(gi.rgb, luminance) > 16.0 * dot(historyGi.rgb, luminance);
+        bool stray = !fresh && blockLuminance > 0.0 && dot(gi.rgb, luminance) > 16.0 * dot(historyGi.rgb, luminance);
         vec3 farLight = mix(historyFar.rgb, stray ? gi.rgb : vec3(0.0), min(blendStep / (history.g < accumulationLength ? min(farLength + 31.0, max(history.g, 0.0) + 1.0) : farLength + 31.0), 1.0));
 
         imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite, vec4(farLight, farLength + blendStep));
@@ -1138,13 +1192,13 @@ void main() {
             blockLuminance = 0.0;
         }
 
-        vec3 farShown = (farLight + farSpread.rgb) / (1.0 + farSpread.a);
+        vec3 farShown = fresh ? vec3(0.0) : (farLight + farSpread.rgb) / (1.0 + farSpread.a);
 
         gi.rgb += farShown;
         blockLuminance += dot(farShown, luminance);
 
-        float guideSample = insideBox ? radiance * sampleWeight : 0.0;
-        float lampSample = lampTurn ? radiance * sampleWeight : 0.0;
+        float guideSample = insideBox ? radiance * sampleWeight * freshScale : 0.0;
+        float lampSample = lampTurn ? radiance * sampleWeight * freshScale : 0.0;
 
         historyLength = clamp(history.g, 0.0, accumulationLength);
         gi = mix(historyGi, gi, min(blendStep / (historyLength + 1.0), 1.0));
@@ -1168,7 +1222,7 @@ void main() {
         imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite + trackColumn, trackState);
 
         #ifdef GI_REUSE
-        if (history.g > 32.0 && ((int(gl_FragCoord.x) + int(gl_FragCoord.y) + frameCounter) & 7) == 0) {
+        if (history.g > 32.0 && warm == 0 && ((int(gl_FragCoord.x) + int(gl_FragCoord.y) + frameCounter) & 7) == 0) {
             imageStore(gi_far_img, storeTexel, gi);
             imageStore(gi_far_img, storeTexel + ivec2(1, 0), vec4(storeCheck, blockLuminance, inverseHitDistance, trackState.a < 0.0 ? 0.0 : trackState.r + 0.000001));
         }
