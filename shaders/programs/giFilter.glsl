@@ -59,7 +59,7 @@ void main() {
 
             vec3 tapPos = vec3(((tapCoord - texCoord + coord) * 2.0 - 1.0) * viewScale * abs(tapSurface.r), -abs(tapSurface.r));
             float offset = foliage ? distance(tapPos, viewPos) / (0.5 + abs(tapSurface.r) * 0.02) : abs(dot(tapPos - viewPos, normal)) / (0.005 + abs(tapSurface.r) * 0.002);
-            float weight = clamp(1.0 - offset, 0.0, 1.0) * blur;
+            float weight = clamp(1.0 - offset, 0.0, 1.0) * blur * min(abs(tapSurface.g) / max(abs(surface.g), 1.0), 1.0);
 
             gi += tapGi * weight;
             blockLuminance += tapSurface.b * weight;
