@@ -65,6 +65,7 @@ void updateVoxelGi(int blockId, float skyLight) {
 	ivec3 previousCell = cell + ivec3(floor(cameraPosition) - floor(previousCameraPosition));
 	int quadVertex = (gl_VertexID - gl_BaseVertexARB) & 3;
 	uint shape = 0u;
+	bool captured = false;
 
 	if (!plant && (quadVertex != 2 || quartered) && all(lessThan(cell, ivec3(voxelVolumeSize))) && all(greaterThanEqual(previousCell, ivec3(0))) && all(lessThan(previousCell, ivec3(voxelVolumeSize)))) {
 		if ((frameCounter & 1) == 0) {
@@ -72,9 +73,14 @@ void updateVoxelGi(int blockId, float skyLight) {
 		} else {
 			shape = texelFetch(voxelShapeSampler, previousCell, 0).r;
 		}
+
+		bool partial = shape == uint((frameCounter + 254) % 255 + 1);
+
+		quartered = quartered && !partial;
+		captured = quartered || (partial && quadVertex != 2);
 	}
 
-	if (shape == uint((frameCounter + 254) % 255 + 1)) {
+	if (captured) {
 		uint cellIndex = uint(cell.x + (cell.y + cell.z * (VOXEL_VOLUME_SIZE / 2)) * VOXEL_VOLUME_SIZE);
 		uint quadId = uint(gl_VertexID - (quartered ? 0 : quadVertex)) + uint(renderStage) * 0x9e3779b9u;
 		uint keyA = giHash(quadId + giHash(cellIndex)) | 1u;
@@ -170,7 +176,7 @@ void updateVoxelGi(int blockId, float skyLight) {
 	if (quadVertex == 0 || head) imageAtomicOr(voxel_sprite_img, ivec3(int(voxelVolumeSize.x) * 3 + (cell.x >> 2), cell.y >> 1, cell.z >> 2), 1u << uint((cell.x & 3) | ((cell.z & 3) << 2) | ((cell.y & 1) << 4)));
 	#endif
 
-	if ((word & 0xC4000000u) == 0x80000000u) {
+	if (!quartered && (word & 0xC4000000u) == 0x80000000u) {
 		if ((frameCounter & 1) == 0) {
 			imageStore(voxel_shape_img, cell, uvec4(frameCounter % 255 + 1));
 		} else {
