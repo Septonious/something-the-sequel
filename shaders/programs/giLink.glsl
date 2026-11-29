@@ -20,11 +20,21 @@ layout(std430, binding = 0) buffer giSurfaceList {
 	uvec2 surfaceCells[];
 };
 
+layout(std430, binding = 1) buffer giWantedList {
+	uint giWantedBits[];
+};
+
+uniform int frameCounter;
+
+const int giWantedWords = VOXEL_VOLUME_SIZE * VOXEL_VOLUME_SIZE * (VOXEL_VOLUME_SIZE / 2) / 32;
+
 void main() {
 	ivec3 slot = ivec3(gl_GlobalInvocationID);
 	ivec3 base = ivec3(slot.x * 16, slot.yz);
 
 	if (slot == ivec3(0)) surfaceDispatch = uvec4(0u, 1u, 1u, 0u);
+
+	if ((frameCounter & 31) == 0 && slot.x + slot.y * 64 + slot.z * 4096 < giWantedWords) giWantedBits[((frameCounter >> 5) & 1) * giWantedWords + slot.x + slot.y * 64 + slot.z * 4096] = 0u;
 
 	if (texelFetch(quadHashSampler, base, 0).r == 0u) return;
 

@@ -58,9 +58,12 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 #include "/lib/color/lightColor.glsl"
 #include "/lib/vx/voxelization.glsl"
 #include "/lib/vx/giVoxel.glsl"
+#include "/lib/vx/giWanted.glsl"
 
 vec4 giCacheFetch(ivec3 cell) {
     if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) return vec4(0.0, 0.0, 0.0, -1.0);
+
+    giWantedMark(cell);
 
     return (frameCounter & 1) == 0 ? texelFetch(giCacheSamplerCopy, cell, 0) : texelFetch(giCacheSampler, cell, 0);
 }

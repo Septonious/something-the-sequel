@@ -72,6 +72,10 @@ vec3 lightDirection = sunDirection * ((timeAngle < 0.5325 || timeAngle > 0.9675)
 #include "/lib/vx/voxelization.glsl"
 #include "/lib/vx/giVoxel.glsl"
 
+#ifdef GI_CACHE_TRACE
+#include "/lib/vx/giWanted.glsl"
+#endif
+
 vec4 giCacheFetch(ivec3 cell) {
 	ivec3 previousCell = ivec3(vec3(cell) - floor(previousCameraPosition) + floor(cameraPosition));
 
@@ -125,7 +129,7 @@ int giNthFace(uint faces, int n) {
 	return 0;
 }
 
-void giCacheCell(ivec3 pos, int jobFace, bool fogTurn) {
+void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
 	vec4 cache = giCacheFetch(pos);
 
 	if (any(isnan(cache)) || any(isinf(cache))) cache = vec4(0.0, 0.0, 0.0, -1.0);
@@ -141,12 +145,12 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn) {
 	uint solidFaces = giSolidFaces(pos);
 
 	if (solidFaces != 0u) {
-		uint pick = ((giCacheDense(pos) ? uint(frameCounter) : uint(frameCounter) >> 2u) + uint(pos.x + pos.y * 3 + pos.z * 7)) % uint(bitCount(solidFaces));
+		uint pick = ((dense ? uint(frameCounter) : uint(frameCounter) >> 2u) + uint(pos.x + pos.y * 3 + pos.z * 7)) % uint(bitCount(solidFaces));
 		uint item = atomicAdd(surfaceDispatch.w, 1u);
 
 		if ((item & 63u) == 0u) atomicAdd(surfaceDispatch.x, 1u);
 
-		surfaceCells[item] = uvec2(uint(pos.x) | (uint(pos.y) << 9u) | (uint(pos.z) << 18u) | (uint(giNthFace(solidFaces, int(pick))) << 27u) | (uint(fogTurn) << 30u), giSeed);
+		surfaceCells[item] = uvec2(uint(pos.x) | (uint(pos.y) << 9u) | (uint(pos.z) << 18u) | (uint(giNthFace(solidFaces, int(pick))) << 27u) | (uint(fogTurn) << 30u) | (uint(dense) << 31u), giSeed);
 
 		return;
 	}
@@ -155,7 +159,6 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn) {
 	#endif
 
 	#ifdef GI_CACHE_SURFACE
-	bool dense = giCacheDense(pos);
 	uint solidFaces = dense ? giSolidFaces(pos) | (1u << uint(jobFace)) : 1u << uint(jobFace);
 	int firstFace = bitCount(solidFaces & ((1u << uint(jobFace)) - 1u));
 	int pairs = dense ? 4 : 1;
@@ -209,7 +212,7 @@ void main() {
 	uvec2 job = surfaceCells[gl_GlobalInvocationID.x];
 
 	giSeed = job.y;
-	giCacheCell(ivec3(job.x & 511u, (job.x >> 9u) & 511u, (job.x >> 18u) & 511u), int((job.x >> 27u) & 7u), ((job.x >> 30u) & 1u) != 0u);
+	giCacheCell(ivec3(job.x & 511u, (job.x >> 9u) & 511u, (job.x >> 18u) & 511u), int((job.x >> 27u) & 7u), ((job.x >> 30u) & 1u) != 0u, (job.x >> 31u) != 0u);
 	#elif defined GI_CACHE_TRACE
 	ivec3 base = ivec3(gl_GlobalInvocationID);
 	int phase = (-(base.y * 3 + base.z * 5 + frameCounter)) & 3;
@@ -217,9 +220,11 @@ void main() {
 	for (int i = 0; i < 4; i++) {
 		ivec3 pos = ivec3(base.x * 4 + i, base.yz);
 
-		if (i == phase || giCacheDense(pos)) giCacheCell(pos, -1, i == phase);
+		bool dense = giCacheDense(pos) && giWanted(pos);
+
+		if (i == phase || dense) giCacheCell(pos, -1, i == phase, dense);
 	}
 	#else
-	giCacheCell(ivec3(gl_GlobalInvocationID), -1, true);
+	giCacheCell(ivec3(gl_GlobalInvocationID), -1, true, false);
 	#endif
 }
