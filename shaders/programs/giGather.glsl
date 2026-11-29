@@ -482,6 +482,7 @@ void main() {
 
         #ifdef GI_REUSE
         ivec2 reuseTap = ivec2(0);
+        float reuseBest = 0.0;
         #endif
 
         if (clamp(previousCoord, 0.0, 1.0) == previousCoord) {
@@ -512,7 +513,10 @@ void main() {
                 }
 
                 #ifdef GI_REUSE
-                if (giRandom() * historyWeight < weight) reuseTap = tap;
+                if (weight > reuseBest) {
+                    reuseBest = weight;
+                    reuseTap = tap;
+                }
                 #endif
 
                 if (!(any(isnan(tapFar)) || any(isinf(tapFar)))) historyFar += tapFar * weight;
