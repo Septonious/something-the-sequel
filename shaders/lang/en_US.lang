@@ -4,6 +4,11 @@ profile.HIGH=High (Default)
 profile.ULTRA=Ultra
 
 screen.ATMOSPHERICS=Atmospherics
+option.VOLUMETRICS_RESOLUTION=Volumetrics Resolution
+option.VOLUMETRICS_RESOLUTION.comment=Resolution that clouds, volumetric light and light fog are marched at. §c[-]§r Full marches four times as many pixels as Half.
+value.VOLUMETRICS_RESOLUTION.1=Full
+value.VOLUMETRICS_RESOLUTION.2=Half
+value.VOLUMETRICS_RESOLUTION.4=Quarter
 screen.SHADER_CLOUDS_CONFIG=Shader Clouds Config
 
 screen.VANILLA_CLOUDS_CONFIG=Vanilla Clouds Config

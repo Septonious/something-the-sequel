@@ -2,6 +2,12 @@
 // Both sample grids are independent of scene depth; geometry only clips their intervals.
 #if defined VL || (defined LPV_FOG && defined VX_SUPPORT)
 
+#if VOLUMETRICS_RESOLUTION == 1
+#define VL_STEPS VL_SAMPLES
+#else
+#define VL_STEPS (VL_SAMPLES * 2)
+#endif
+
 #ifdef VL
 vec3 getVolumetricShadowPosition(vec3 shadowRayStart, vec3 shadowRayDirection, float sampleDistance) {
     vec3 shadowPos = shadowRayStart + shadowRayDirection * sampleDistance;
@@ -22,26 +28,25 @@ float getVolumetricShadow(vec3 shadowPos) {
 }
 #endif
 
-void computeVolumetricLight(inout vec3 color, float dither) {
-    float depth = texture2D(depthtex0, texCoord).r;
+vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
     float visibility = 1.0 - blindFactor;
     #if MC_VERSION >= 11900
           visibility *= 1.0 - darknessFactor;
     #endif
-    if (visibility <= 0.001) return;
+    if (visibility <= 0.001) return vec4(0.0, 0.0, 0.0, 1.0);
 
     //Ray direction is identical for sky and geometry at the same screen position.
-    vec3 nViewPos = normalize(ToView(vec3(texCoord, 1.0)));
+    vec3 nViewPos = normalize(ToView(vec3(coord, 1.0)));
     vec3 nWorldPos = normalize(mat3(gbufferModelViewInverse) * nViewPos);
-    float sceneDistance = depth >= 0.999999 ? 1.0e10 : length(ToView(vec3(texCoord, depth)));
-    if (sceneDistance <= 0.01) return;
+    float sceneDistance = depth >= 0.999999 ? 1.0e10 : length(ToView(vec3(coord, depth)));
+    if (sceneDistance <= 0.01) return vec4(0.0, 0.0, 0.0, 1.0);
 
     #if defined LPV_FOG && defined VX_SUPPORT
     //Keep the exact G-buffers voxel volume and sample it with its own fixed grid.
     vec3 voxelHalfSize = voxelVolumeSize * 0.5;
     vec3 voxelExit = (voxelHalfSize - sign(nWorldPos) * fract(cameraPosition)) / max(abs(nWorldPos), vec3(0.0001));
     float voxelMaxDistance = max(minOf(voxelExit), 0.0);
-    float fogRatio = exp2(log2(voxelMaxDistance + 1.0) / VL_SAMPLES);
+    float fogRatio = exp2(log2(voxelMaxDistance + 1.0) / VL_STEPS);
     float fogSegmentStart = 0.0;
     float fogSegmentEnd = 0.0;
     vec3 scatteredFog = vec3(0.0);
@@ -63,7 +68,7 @@ void computeVolumetricLight(inout vec3 color, float dither) {
     bool doVolumetricLight = maxOf(vlColor) > 0.0001;
 
     #if !defined LPV_FOG || !defined VX_SUPPORT
-    if (!doVolumetricLight) return;
+    if (!doVolumetricLight) return vec4(0.0, 0.0, 0.0, 1.0);
     #endif
 
     #if defined VC_SHADOWS && defined VOLUMETRIC_CLOUDS
@@ -71,7 +76,7 @@ void computeVolumetricLight(inout vec3 color, float dither) {
     #else
     const float vlMaxDistance = shadowDistance;
     #endif
-    float vlRatio = exp2(log2(vlMaxDistance + 1.0) / VL_SAMPLES);
+    float vlRatio = exp2(log2(vlMaxDistance + 1.0) / VL_STEPS);
     float vlSegmentStart = 0.0;
     float vlSegmentEnd = 0.0;
     float vlTransmittance = 1.0;
@@ -93,7 +98,7 @@ void computeVolumetricLight(inout vec3 color, float dither) {
 
     //The same eight iterations cover the full local voxel box and the distant rays.
     //There is no geometry-dependent remapping and no second LPV march.
-    for (int i = 0; i < VL_SAMPLES; i++) {
+    for (int i = 0; i < VL_STEPS; i++) {
         float sampleJitter = clamp(fract(dither + float(i) * 0.61803398875), 0.05, 0.95);
 
         #ifdef VL
@@ -195,12 +200,14 @@ void computeVolumetricLight(inout vec3 color, float dither) {
         #endif
     }
 
+    vec4 volumetrics = vec4(0.0, 0.0, 0.0, 1.0);
     #if defined LPV_FOG && defined VX_SUPPORT
-    color = color * mix(1.0, fogTransmittance, visibility) + scatteredFog * visibility;
+    volumetrics = vec4(scatteredFog * visibility, mix(1.0, fogTransmittance, visibility));
     #endif
     #ifdef VL
-    color += scatteredLight * visibility;
+    volumetrics.rgb += scatteredLight * visibility;
     #endif
+    return volumetrics;
 }
 
 #endif

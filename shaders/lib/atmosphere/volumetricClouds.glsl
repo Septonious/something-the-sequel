@@ -1,6 +1,12 @@
 #ifndef VOLUMETRIC_CLOUDS_GLSL
 #define VOLUMETRIC_CLOUDS_GLSL
 
+#if defined CLOUD_PASS && VOLUMETRICS_RESOLUTION > 1
+#define VC_STEP_SCALE 2
+#else
+#define VC_STEP_SCALE 1
+#endif
+
 const float cloudSourceBottom = 1000.0;
 const float cloudSourceDepth = VC_SOURCE_DEPTH;
 const float cloudSourceTop = cloudSourceBottom + cloudSourceDepth;
@@ -334,7 +340,7 @@ void computeVolumetricClouds(inout vec4 vc, in vec3 atmosphereColor, vec3 rayDir
     float baseSourceStep = cloudSourceDepth / float(VC_CLOUD_STEPS);
     float sourceStepAtBase = rayLength * verticalScale / float(VC_CLOUD_STEPS);
     float stepCoeff = 0.45 + clamp(sourceStepAtBase / baseSourceStep - 1.1, 0.0, 2.6) * 0.5;
-    int steps = clamp(int(float(VC_CLOUD_STEPS) * stepCoeff), 12, VC_CLOUD_MAX_STEPS);
+    int steps = clamp(int(float(VC_CLOUD_STEPS * VC_STEP_SCALE) * stepCoeff), 12, VC_CLOUD_MAX_STEPS * VC_STEP_SCALE);
         steps = clamp(int(rayLength * insideCloudLayer / 16.0), steps, 256);
     float stepLength = rayLength / float(steps);
     float horizontalScale = CloudHorizontalScale(weather);
@@ -384,11 +390,11 @@ void computeVolumetricClouds(inout vec4 vc, in vec3 atmosphereColor, vec3 rayDir
     cloudRange = vec2(firstCloudDistance, lastCloudDistance);
 }
 
-void computeVolumetricClouds(inout vec4 vc, in vec3 atmosphereColor, float z0, float dither, inout vec2 cloudRange) {
+void computeVolumetricClouds(inout vec4 vc, in vec3 atmosphereColor, vec2 coord, float z0, float dither, inout vec2 cloudRange) {
     float sceneDistance = VC_CLOUD_MAX_DISTANCE;
-    if (z0 < 0.999999) sceneDistance = min(sceneDistance, length(ToView(vec3(texCoord, z0))));
+    if (z0 < 0.999999) sceneDistance = min(sceneDistance, length(ToView(vec3(coord, z0))));
 
-    computeVolumetricClouds(vc, atmosphereColor, normalize(mat3(gbufferModelViewInverse) * normalize(ToView(vec3(texCoord, 1.0)))), sceneDistance, dither, cloudRange);
+    computeVolumetricClouds(vc, atmosphereColor, normalize(mat3(gbufferModelViewInverse) * normalize(ToView(vec3(coord, 1.0)))), sceneDistance, dither, cloudRange);
 }
 
 #endif

@@ -52,6 +52,11 @@ uniform sampler2D cloudNoiseSampler;
 uniform float cloudRain;
 #endif
 
+#ifdef VOLUMETRIC_CLOUDS
+uniform sampler2D colortex5;
+uniform sampler2D colortex6;
+#endif
+
 #ifdef SCREEN_SPACE_SHADOWS
 uniform sampler2D colortex9;
 uniform mat4 gbufferProjection;
@@ -121,6 +126,10 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 #include "/lib/atmosphere/volumetricClouds.glsl"
 #endif
 
+#ifdef VOLUMETRIC_CLOUDS
+#include "/lib/atmosphere/volumetricResolution.glsl"
+#endif
+
 #ifdef CIRRUS_CLOUDS
 #include "/lib/atmosphere/cirrusClouds.glsl"
 #endif
@@ -148,6 +157,29 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 #endif
 
 // Main //
+#ifdef CLOUD_PASS
+void main() {
+    ivec2 pixel = getVolumetricPixel();
+    vec2 coord = (vec2(pixel) + 0.5) / vec2(textureSize(depthtex0, 0));
+    float z0 = texelFetch(depthtex0, pixel, 0).r;
+    vec3 viewPos = ToView(vec3(coord, z0));
+    float atmosphereHardMixFactor = 0.0;
+    vec3 atmosphereColor = getAtmosphere(viewPos, ToWorld(viewPos), atmosphereHardMixFactor);
+    vec4 vc = vec4(0.0);
+    vec2 cloudRange = vec2(VC_DISTANCE);
+
+    float blueNoiseDither = texture2D(noisetex, gl_FragCoord.xy / 512.0).b;
+    #ifdef TAA
+          blueNoiseDither = fract(blueNoiseDither + 1.61803398875 * mod(float(frameCounter), 3600.0));
+    #endif
+
+    computeVolumetricClouds(vc, atmosphereColor, coord, z0, blueNoiseDither, cloudRange);
+
+    /* RENDERTARGETS: 5,6 */
+    gl_FragData[0] = vec4(vc.rgb * vc.a, vc.a);
+    gl_FragData[1].rg = cloudRange * vc.a;
+}
+#else
 void main() {
     vec3 color = texture2D(colortex0, texCoord).rgb;
     #ifdef GI
@@ -178,7 +210,27 @@ void main() {
 	#endif
 
 	#ifdef VOLUMETRIC_CLOUDS
-	computeVolumetricClouds(vc, atmosphereColor, z0, blueNoiseDither, cloudRange);
+	vec2 cloudRangeSum = vec2(0.0);
+
+	#if VOLUMETRICS_RESOLUTION == 1
+	vc = texelFetch(colortex5, ivec2(gl_FragCoord.xy), 0);
+	cloudRangeSum = texelFetch(colortex6, ivec2(gl_FragCoord.xy), 0).rg;
+	#else
+	ivec2 cloudCell;
+	vec4 cloudWeights = getVolumetricTapWeights(ivec2(gl_FragCoord.xy), z0, VC_CLOUD_MAX_DISTANCE, false, cloudCell);
+
+	for (int i = 0; i < 4; i++) {
+		vc += texelFetch(colortex5, getVolumetricTapCell(cloudCell, i), 0) * cloudWeights[i];
+		cloudRangeSum += texelFetch(colortex6, getVolumetricTapCell(cloudCell, i), 0).rg * cloudWeights[i];
+	}
+	#endif
+
+	if (vc.a > 0.0001) {
+		vc.rgb /= vc.a;
+		cloudRange = cloudRangeSum / vc.a;
+	} else {
+		vc = vec4(0.0);
+	}
 	#endif
 
 	//Sky
@@ -371,6 +423,7 @@ void main() {
 	gl_FragData[2] = vc;
 	gl_FragData[3].rg = cloudRange;
 }
+#endif
 
 #endif
 

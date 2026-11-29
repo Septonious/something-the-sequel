@@ -3,4 +3,4 @@
 #define VSH
 #define OVERWORLD
 
-#include "/programs/skyCapture.glsl"
+#include "/programs/farProbe.glsl"
