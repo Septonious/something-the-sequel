@@ -38,7 +38,7 @@ bool giQuadOpen(uint index, uint flags, vec2 point) {
 	int bit = (grid.x & 7) + (grid.y & 7) * 8;
 	uint mask = texelFetch(quadHashSampler, ivec3(int(index & 63u) * 16 + 6 + (grid.x >> 3) * 2 + (grid.y >> 3) * 4 + (bit >> 5), int((index >> 6u) & 63u), int(index >> 12u)), 0).r;
 
-	return ((mask >> uint(bit & 31)) & 1u) == 0u;
+	return ((mask >> uint(bit & 31)) & 1u) != 0u;
 }
 
 bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, out ivec3 hitFace, out float hitDistance, out uint hitWord) {

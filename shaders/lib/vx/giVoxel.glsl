@@ -81,7 +81,7 @@ void updateVoxelGi(int blockId, float skyLight) {
 		uint slot = (keyA >> 1u) & (giQuadSlots - 1u);
 		uvec3 point = uvec3(clamp(floor((0.5 - midBlock / 64.0) * 32.0 + 0.5), 0.0, 32.0));
 		uint uvCorner = uint(gl_MultiTexCoord0.x > mc_midTexCoord.x) | (uint(gl_MultiTexCoord0.y > mc_midTexCoord.y) << 1u);
-		uint entry = point.x | (point.y << 6u) | (point.z << 12u) | ((quadVertex == 0 ? cellIndex & 16383u : (quadVertex == 1 ? (cellIndex >> 14u) | (uvCorner << 9u) : uvCorner)) << 18u);
+		uint entry = point.x | (point.y << 6u) | (point.z << 12u) | ((quadVertex == 0 ? (cellIndex & 4095u) | (uvCorner << 12u) : (quadVertex == 1 ? (cellIndex >> 12u) | (uvCorner << 11u) : uvCorner)) << 18u);
 		vec2 uvLow = min(gl_MultiTexCoord0.xy, mc_midTexCoord.xy);
 		vec2 uvSize = abs(mc_midTexCoord.xy - gl_MultiTexCoord0.xy);
 		uvec2 alphaMask = uvec2(0xFFFFFFFFu);
@@ -96,7 +96,7 @@ void updateVoxelGi(int blockId, float skyLight) {
 			}
 		}
 
-		for (int i = 0; i < 16; i++) {
+		for (int i = 0; i < 16 && (quadVertex != 2 || alphaMask != uvec2(0xFFFFFFFFu)); i++) {
 			ivec3 base = ivec3(int(slot & 63u) * 16, int((slot >> 6u) & 63u), int(slot >> 12u));
 			uint owner = imageAtomicCompSwap(quad_hash_img, base, 0u, keyA);
 
@@ -105,10 +105,8 @@ void updateVoxelGi(int blockId, float skyLight) {
 
 				if (owner == 0u || owner == keyB) {
 					if (quadVertex != 2) imageStore(quad_hash_img, base + ivec3(2 + min(quadVertex, 2), 0, 0), uvec4(entry));
-					if (quadVertex == 0) imageStore(quad_hash_img, base + ivec3(5, 0, 0), uvec4(uvCorner));
-
-					imageStore(quad_hash_img, base + ivec3(6 + int(uvCorner) * 2, 0, 0), uvec4(alphaMask.x));
-					imageStore(quad_hash_img, base + ivec3(7 + int(uvCorner) * 2, 0, 0), uvec4(alphaMask.y));
+					if (alphaMask.x != 0xFFFFFFFFu) imageStore(quad_hash_img, base + ivec3(6 + int(uvCorner) * 2, 0, 0), uvec4(~alphaMask.x));
+					if (alphaMask.y != 0xFFFFFFFFu) imageStore(quad_hash_img, base + ivec3(7 + int(uvCorner) * 2, 0, 0), uvec4(~alphaMask.y));
 
 					break;
 				}

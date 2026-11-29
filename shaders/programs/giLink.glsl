@@ -31,8 +31,8 @@ void main() {
 	uint corner = texelFetch(quadHashSampler, base + ivec3(2, 0, 0), 0).r;
 	uint edgeA = texelFetch(quadHashSampler, base + ivec3(3, 0, 0), 0).r;
 	uint edgeB = texelFetch(quadHashSampler, base + ivec3(4, 0, 0), 0).r;
-	uint uvFlags = texelFetch(quadHashSampler, base + ivec3(5, 0, 0), 0).r;
-	int cellIndex = int((corner >> 18u) | (((edgeA >> 18u) & 511u) << 14u));
+	uint uvFlags = corner >> 30u;
+	int cellIndex = int(((corner >> 18u) & 4095u) | (((edgeA >> 18u) & 2047u) << 12u));
 	ivec3 cell = ivec3(cellIndex % VOXEL_VOLUME_SIZE, (cellIndex / VOXEL_VOLUME_SIZE) % (VOXEL_VOLUME_SIZE / 2), cellIndex / (VOXEL_VOLUME_SIZE * (VOXEL_VOLUME_SIZE / 2)));
 	uint index = uint(slot.x + slot.y * 64 + slot.z * 4096);
 	uint previous = imageAtomicExchange(voxel_box_img, ivec3(cell.x * 2, cell.yz), index + 1u);
@@ -51,7 +51,7 @@ void main() {
 	int axis = facing.x != 0 ? 0 : (facing.y != 0 ? 1 : 2);
 	ivec2 plane = ivec2(axis == 0 ? 1 : 0, axis == 2 ? 1 : 2);
 	ivec2 uvCorner = ivec2(uvFlags, uvFlags >> 1u) & 1;
-	ivec2 uvSpanA = (ivec2(edgeA >> 27u, edgeA >> 28u) & 1) - uvCorner;
+	ivec2 uvSpanA = (ivec2(edgeA >> 29u, edgeA >> 30u) & 1) - uvCorner;
 	ivec2 uvSpanB = (ivec2(edgeB >> 18u, edgeB >> 19u) & 1) - uvCorner;
 	bool sideways = aligned && spanA[plane.x] == 0;
 	ivec2 start = aligned ? (sideways ? ivec2(spanA[plane.y] < 0, spanB[plane.x] < 0) : ivec2(spanA[plane.x] < 0, spanB[plane.y] < 0)) : ivec2(0);
@@ -62,7 +62,7 @@ void main() {
 
 	if (abs(uvSpanA.x) + abs(uvSpanA.y) == 1 && abs(uvSpanB.x) + abs(uvSpanB.y) == 1 && abs(uvSpanA.x) != abs(uvSpanB.x)) {
 		for (int i = 0; i < 8; i++) {
-			holes = holes || texelFetch(quadHashSampler, base + ivec3(6 + i, 0, 0), 0).r != 0xFFFFFFFFu;
+			holes = holes || texelFetch(quadHashSampler, base + ivec3(6 + i, 0, 0), 0).r != 0u;
 		}
 	}
 
