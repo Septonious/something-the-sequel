@@ -341,6 +341,8 @@ float giLampTarget(ivec3 cell, vec3 origin, float total) {
 }
 
 uvec3 giLampSeed(vec3 origin, vec3 normal) {
+    if (!giLampsNear(origin)) return uvec3(0u);
+
     ivec3 gridCell = ivec3(origin) >> 4;
     ivec3 gridSize = ivec3(voxelVolumeSize) >> 4;
     ivec3 cells[3] = ivec3[3](ivec3(0), ivec3(0), ivec3(0));
@@ -351,7 +353,7 @@ uvec3 giLampSeed(vec3 origin, vec3 normal) {
 
         if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, gridSize)) || distance(clamp(origin, vec3(cell) * 16.0, vec3(cell) * 16.0 + 16.0), origin) >= 16.0) continue;
 
-        uint stored = min(texelFetch(lightGridSampler, ivec3(cell.x * 16, cell.yz), 0).r, 15u);
+        uint stored = min(giLampCount(cell), 15u);
 
         for (uint slot = 0u; slot < stored; slot++) {
             vec3 lampCentre;
@@ -881,7 +883,7 @@ void main() {
             }
         }
 
-        if (lampSearch) {
+        if (lampSearch && giLampsNear(origin)) {
             ivec3 gridCell = ivec3(origin) >> 4;
             ivec3 gridSize = ivec3(voxelVolumeSize) >> 4;
             ivec3 drawnCells[giLampDraws];
@@ -900,7 +902,7 @@ void main() {
 
                 if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, gridSize)) || dot(nearest, nearest) >= float(giTraceSteps * giTraceSteps)) continue;
 
-                float cellCount = float(texelFetch(lightGridSampler, ivec3(cell.x * 16, cell.yz), 0).r);
+                float cellCount = float(giLampCount(cell));
                 float cellWeight = cellCount / (dot(nearest, nearest) + 36.0);
                 float pickWeight = i < 27 ? cellWeight : cellWeight * 7.0;
 

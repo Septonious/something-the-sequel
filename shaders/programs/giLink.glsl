@@ -13,6 +13,7 @@ const ivec3 workGroups = ivec3(8, 8, 8);
 uniform usampler3D quadHashSampler;
 
 layout(r32ui) uniform uimage3D voxel_box_img;
+layout(r32ui) uniform uimage3D light_grid_img;
 layout(rgba32ui) uniform uimage3D quad_pool_img;
 
 layout(std430, binding = 0) buffer giSurfaceList {
@@ -34,7 +35,22 @@ void main() {
 
 	if (slot == ivec3(0)) surfaceDispatch = uvec4(0u, 1u, 1u, 0u);
 
-	if ((frameCounter & 31) == 0 && slot.x + slot.y * 64 + slot.z * 4096 < giWantedWords) giWantedBits[((frameCounter >> 5) & 1) * giWantedWords + slot.x + slot.y * 64 + slot.z * 4096] = 0u;
+	const ivec3 gridSize = ivec3(VOXEL_VOLUME_SIZE / 16, VOXEL_VOLUME_SIZE / 32, VOXEL_VOLUME_SIZE / 16);
+	int slotIndex = slot.x + slot.y * 64 + slot.z * 4096;
+
+	if (slotIndex < gridSize.x * gridSize.y * gridSize.z) {
+		ivec3 grid = ivec3(slotIndex % gridSize.x, (slotIndex / gridSize.x) % gridSize.y, slotIndex / (gridSize.x * gridSize.y));
+
+		if ((imageLoad(light_grid_img, ivec3(grid.x * 16, grid.yz)).r & 0x7FFFFFFFu) != 0u) {
+			for (int i = 0; i < 125; i++) {
+				ivec3 neighbour = grid + ivec3(i % 5, (i / 5) % 5, i / 25) - 2;
+
+				if (all(greaterThanEqual(neighbour, ivec3(0))) && all(lessThan(neighbour, gridSize))) imageAtomicOr(light_grid_img, ivec3(neighbour.x * 16, neighbour.yz), 0x80000000u);
+			}
+		}
+	}
+
+	if ((frameCounter & 31) == 0 && slotIndex < giWantedWords) giWantedBits[((frameCounter >> 5) & 1) * giWantedWords + slotIndex] = 0u;
 
 	if (texelFetch(quadHashSampler, base, 0).r == 0u) return;
 

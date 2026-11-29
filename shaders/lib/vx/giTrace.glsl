@@ -215,6 +215,16 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 	return false;
 }
 
+uint giLampCount(ivec3 cell) {
+	return texelFetch(lightGridSampler, ivec3(cell.x * 16, cell.yz), 0).r & 0x7FFFFFFFu;
+}
+
+bool giLampsNear(vec3 origin) {
+	ivec3 cell = ivec3(origin) >> 4;
+
+	return any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize) >> 4)) || (texelFetch(lightGridSampler, ivec3(cell.x * 16, cell.yz), 0).r >> 31u) != 0u;
+}
+
 float giBlockVisibility(vec3 origin) {
 	ivec3 gridCell = ivec3(origin) >> 4;
 	ivec3 gridSize = ivec3(voxelVolumeSize) >> 4;
@@ -226,7 +236,7 @@ float giBlockVisibility(vec3 origin) {
 
 		if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, gridSize)) || distance(clamp(origin, vec3(cell) * 16.0, vec3(cell) * 16.0 + 16.0), origin) >= 16.0) continue;
 
-		uint count = texelFetch(lightGridSampler, ivec3(cell.x * 16, cell.yz), 0).r;
+		uint count = giLampCount(cell);
 		uint stored = min(count, 15u);
 
 		for (uint slot = 0u; slot < stored; slot++) {
@@ -313,12 +323,14 @@ float giLampPick(vec3 origin, vec3 normal, out ivec3 lampCell) {
 
 	lampCell = ivec3(-1);
 
+	if (!giLampsNear(origin)) return 0.0;
+
 	for (int i = 0; i < 27; i++) {
 		ivec3 cell = gridCell + ivec3(i % 3, (i / 3) % 3, i / 9) - 1;
 
 		if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, gridSize)) || distance(clamp(origin, vec3(cell) * 16.0, vec3(cell) * 16.0 + 16.0), origin) >= 16.0) continue;
 
-		uint stored = min(texelFetch(lightGridSampler, ivec3(cell.x * 16, cell.yz), 0).r, 15u);
+		uint stored = min(giLampCount(cell), 15u);
 
 		for (uint slot = 0u; slot < stored; slot++) {
 			vec3 lampCentre;
@@ -343,7 +355,7 @@ vec2 giLampDensity(vec3 origin, vec3 normal, vec3 directionA, vec3 directionB, i
 
 		if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, gridSize)) || distance(clamp(origin, vec3(cell) * 16.0, vec3(cell) * 16.0 + 16.0), origin) >= 16.0) continue;
 
-		uint stored = min(texelFetch(lightGridSampler, ivec3(cell.x * 16, cell.yz), 0).r, 15u);
+		uint stored = min(giLampCount(cell), 15u);
 
 		for (uint slot = 0u; slot < stored; slot++) {
 			vec3 lampCentre;
