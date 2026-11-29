@@ -2,6 +2,7 @@ const int giTraceSteps = GI_RAY_STEPS;
 
 uint giSeed = 0u;
 float giHitBlockLuminance = 0.0;
+bool giHitLamp = false;
 vec3 giPassLight = vec3(0.0);
 ivec3 giPassCell = ivec3(0);
 ivec3 giHitOwner = ivec3(0);
@@ -382,6 +383,7 @@ vec3 giHitRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, vec3
 	vec3 surface = giVoxelAlbedo(hitWord) * vanillaDiffuse;
 
 	giHitBlockLuminance = dot(surface * blockLight, vec3(0.2126, 0.7152, 0.0722));
+	giHitLamp = maxOf(blockLight) > 0.0;
 
 	return surface * lighting;
 }

@@ -272,6 +272,79 @@ float giGuideDensity(vec3 origin, vec3 direction, vec3 low, vec3 high, float tot
     return reach * reach * giGuideFaces(origin, low, high)[axis] / (max(abs(direction[axis]), 0.000001) * total);
 }
 
+float giGuideAim(vec3 origin, vec3 low, vec3 high, float total, vec2 point, out vec3 direction) {
+    vec3 extent = high - low;
+    vec3 faceShares = giGuideFaces(origin, low, high);
+    vec3 faceWeights = faceShares * extent.yzx * extent.zxy;
+    float facePick = giRandom() * total;
+    int axis = faceWeights.z > 0.0 ? 2 : (faceWeights.y > 0.0 ? 1 : 0);
+
+    if (facePick < faceWeights.x + faceWeights.y && faceWeights.y > 0.0) axis = 1;
+    if (facePick < faceWeights.x) axis = 0;
+
+    vec3 target = low + extent * (axis == 0 ? vec3(0.0, point) : (axis == 1 ? vec3(point.x, 0.0, point.y) : vec3(point, 0.0)));
+
+    target[axis] = origin[axis] < low[axis] ? low[axis] : high[axis];
+
+    vec3 toTarget = target - origin;
+
+    direction = normalize(toTarget);
+
+    return dot(toTarget, toTarget) * faceShares[axis] / (max(abs(direction[axis]), 0.000001) * total);
+}
+
+const int giLampDraws = 2;
+
+float giLampTarget(ivec3 cell, vec3 origin, float total) {
+    vec3 toLamp = vec3(cell) + 0.5 - origin;
+
+    if (total <= 0.0 || dot(toLamp, toLamp) >= float(giTraceSteps * giTraceSteps) || any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize))) || any(greaterThan(abs((cell >> 4) - (ivec3(origin) >> 4)), ivec3(2)))) return 0.0;
+
+    vec4 light = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, cell, 0) : texelFetch(floodfillSampler, cell, 0);
+    uint word = texelFetch(voxelGiSampler, cell, 0).r;
+
+    if (!(light.a > 1.5 && (light.a < 199.5 || light.a > 216.5) && maxOf(light.rgb) > 0.0) || word == 0u || giVoxelSeeThrough(word) || giVoxelPlant(word)) return 0.0;
+
+    return total * pow(maxOf(light.rgb), 1.0 / FLOODFILL_RADIUS) * (giVoxelNonFull(word) ? 5.0 : 1.0);
+}
+
+uvec3 giLampSeed(vec3 origin, vec3 normal) {
+    ivec3 gridCell = ivec3(origin) >> 4;
+    ivec3 gridSize = ivec3(voxelVolumeSize) >> 4;
+    ivec3 cells[3] = ivec3[3](ivec3(0), ivec3(0), ivec3(0));
+    vec3 weights = vec3(0.0);
+
+    for (int i = 0; i < 27; i++) {
+        ivec3 cell = gridCell + ivec3(i % 3, (i / 3) % 3, i / 9) - 1;
+
+        if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, gridSize)) || distance(clamp(origin, vec3(cell) * 16.0, vec3(cell) * 16.0 + 16.0), origin) >= 16.0) continue;
+
+        uint stored = min(texelFetch(lightGridSampler, ivec3(cell.x * 16, cell.yz), 0).r, 15u);
+
+        for (uint slot = 0u; slot < stored; slot++) {
+            vec3 lampCentre;
+            float weight = giLampWeight(origin, normal, texelFetch(lightGridSampler, ivec3(cell.x * 16 + 1 + int(slot), cell.yz), 0).r, lampCentre);
+            ivec3 lampCell = ivec3(lampCentre);
+
+            for (int j = 0; j < 3; j++) {
+                if (weight > weights[j]) {
+                    float lowerWeight = weights[j];
+                    ivec3 lowerCell = cells[j];
+
+                    weights[j] = weight;
+                    cells[j] = lampCell;
+                    weight = lowerWeight;
+                    lampCell = lowerCell;
+                }
+            }
+        }
+    }
+
+    weights *= 0.01 / max(weights.x, 0.000001);
+
+    return uvec3(giGuidePack(cells[0], weights.x, 0.5), giGuidePack(cells[1], weights.y, 0.5), giGuidePack(cells[2], weights.z, 0.5));
+}
+
 void main() {
     vec2 viewSize = vec2(textureSize(depthtex0, 0));
     vec2 coord = (floor(texCoord * viewSize - 0.5) + 0.5) / viewSize;
@@ -510,6 +583,7 @@ void main() {
                 if (storedSurface.a > 0.0 && floodNow >= 0.0) historyTrack.r = storedSurface.a;
             }
             #endif
+            historyTrack.g = 0.5 * (dot(historyGi.rgb, luminance) * GI_STRENGTH + historyGi.a * dot(ambientCol, luminance));
             giPassLight = vec3(0.0);
             giHitBlockLuminance = 0.0;
         }
@@ -522,6 +596,8 @@ void main() {
         ivec2 guidePrevious = min(ivec2(previousCoord * vec2(guideSize)), guideSize - 1);
         uvec4 guide = reprojected ? imageLoad(gi_guide_img, guidePrevious + guideRead) : uvec4(0u);
         float accumulationLength = clamp(0.75 / max(frameTime, 0.001), 31.0, 250.0) * (GI_ACCUMULATION / 0.75);
+
+        if (!reprojected && inVolume) guide.rgb = giLampSeed(origin, worldNormal);
 
         if (reprojected) {
             uint emitterSlots = guide.a & 7u;
@@ -603,7 +679,7 @@ void main() {
 
             imageStore(gi_guide_img, guidePixel + guideWrite, inVolume ? keptGuide : uvec4(0u));
             imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite, vec4(historyFar.rgb, min(historyFar.a, accumulationLength * 8.0) + 1.0));
-            imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite + trackColumn, historyTrack.a >= 0.0 ? vec4(historyTrack.r, 0.0, 0.0, historyTrack.a) : vec4(floodNow, 0.0, 0.0, floodNow >= 0.0 ? 1.0 : -1.0));
+            imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite + trackColumn, historyTrack.a >= 0.0 ? vec4(historyTrack.r, historyTrack.g, 0.0, historyTrack.a) : vec4(floodNow, 0.0, 0.0, floodNow >= 0.0 ? 1.0 : -1.0));
 
             #ifdef GI_REUSE
             imageStore(gi_far_img, reusePixel + ivec2(farSize.x, 0), ownPoint);
@@ -742,19 +818,112 @@ void main() {
         float boxTotal = 0.0;
         float guideProbability = 0.0;
 
+        float lampTargets[3];
+        float lampSum = 0.0;
+        float lampTarget = 0.0;
+        float lampBoxTotal = 0.0;
+        float lampChance = 0.0;
+        ivec3 lampCell = ivec3(-1);
+        vec3 lampLow = vec3(0.0);
+        vec3 lampHigh = vec3(0.0);
+
+        #ifdef GI_REUSE
+        bool lampSearch = inVolume && !reuseTurn;
+        #else
+        bool lampSearch = inVolume;
+        #endif
+
         for (int i = 0; i < 3; i++) {
             boxTotals[i] = giGuideBox(slotCells[i], origin, worldNormal, boxLow[i], boxHigh[i]);
-            boxWeights[i] = slotWeights[i] > 0.0 && boxTotals[i] > 0.0 ? slotWeights[i] : 0.0;
+            lampTargets[i] = lampSearch && slotWeights[i] > 0.0 ? giLampTarget(slotCells[i], origin, boxTotals[i]) * 4.0 : 0.0;
+            boxWeights[i] = slotWeights[i] > 0.0 && boxTotals[i] > 0.0 && lampTargets[i] <= 0.0 ? slotWeights[i] : 0.0;
             boxTotal += boxWeights[i];
+            lampSum += lampTargets[i];
+
+            if (lampTargets[i] > 0.0 && giRandom() * lampSum <= lampTargets[i]) {
+                lampCell = slotCells[i];
+                lampLow = boxLow[i];
+                lampHigh = boxHigh[i];
+                lampBoxTotal = boxTotals[i];
+                lampTarget = lampTargets[i];
+            }
         }
 
-        if (inVolume && boxTotal > 0.0) guideProbability = clamp(guideLuminance / max(dot(historyGi.rgb, luminance) * GI_STRENGTH + historyGi.a * dot(ambientCol, luminance), 0.000001), reprojected && history.g > 32.0 ? 0.015625 : 0.5, 0.5);
+        if (lampSearch) {
+            ivec3 gridCell = ivec3(origin) >> 4;
+            ivec3 gridSize = ivec3(voxelVolumeSize) >> 4;
+            ivec3 drawnCells[giLampDraws];
+            vec2 drawnShares[giLampDraws];
+            float cellTotal = 0.0;
+            int outerTurn = (frameCounter + int(gl_FragCoord.x) + int(gl_FragCoord.y) * 3) % 7;
+
+            for (int i = 0; i < 45; i++) {
+                int outer = outerTurn + (i - 27) * 7;
+                ivec3 offset = i < 27 ? ivec3(i % 3, (i / 3) % 3, i / 9) - 1 : ivec3(outer % 5, (outer / 5) % 5, outer / 25) - 2;
+
+                if (i >= 27 && (outer > 124 || all(lessThanEqual(abs(offset), ivec3(1))))) continue;
+
+                ivec3 cell = gridCell + offset;
+                vec3 nearest = clamp(origin, vec3(cell) * 16.0, vec3(cell) * 16.0 + 16.0) - origin;
+
+                if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, gridSize)) || dot(nearest, nearest) >= float(giTraceSteps * giTraceSteps)) continue;
+
+                float cellCount = float(texelFetch(lightGridSampler, ivec3(cell.x * 16, cell.yz), 0).r);
+                float cellWeight = cellCount / (dot(nearest, nearest) + 36.0);
+                float pickWeight = i < 27 ? cellWeight : cellWeight * 7.0;
+
+                if (cellWeight <= 0.0) continue;
+
+                cellTotal += pickWeight;
+
+                for (int j = 0; j < giLampDraws; j++) {
+                    if (giRandom() * cellTotal <= pickWeight) {
+                        drawnCells[j] = cell;
+                        drawnShares[j] = vec2(cellWeight, cellCount);
+                    }
+                }
+            }
+
+            for (int j = 0; j < giLampDraws && cellTotal > 0.0; j++) {
+                ivec3 cell = drawnCells[j];
+                int stored = int(min(drawnShares[j].y, 15.0));
+                uint data = texelFetch(lightGridSampler, ivec3(cell.x * 16 + 1 + min(int(giRandom() * float(stored)), stored - 1), cell.yz), 0).r;
+                ivec3 drawnCell = ivec3(data & 1023u, (data >> 10u) & 1023u, (data >> 20u) & 1023u);
+
+                if ((lampTargets[0] > 0.0 && drawnCell == slotCells[0]) || (lampTargets[1] > 0.0 && drawnCell == slotCells[1]) || (lampTargets[2] > 0.0 && drawnCell == slotCells[2])) continue;
+
+                vec3 drawnLow, drawnHigh;
+                float drawnTotal = giGuideBox(drawnCell, origin, worldNormal, drawnLow, drawnHigh);
+                float drawnTarget = giLampTarget(drawnCell, origin, drawnTotal);
+                float drawnWeight = drawnTarget * cellTotal * drawnShares[j].y / (drawnShares[j].x * float(giLampDraws));
+
+                lampSum += drawnWeight;
+
+                if (drawnWeight > 0.0 && giRandom() * lampSum <= drawnWeight) {
+                    lampCell = drawnCell;
+                    lampLow = drawnLow;
+                    lampHigh = drawnHigh;
+                    lampBoxTotal = drawnTotal;
+                    lampTarget = drawnTarget;
+                }
+            }
+        }
+
+        float historyRadiance = dot(historyGi.rgb, luminance) * GI_STRENGTH + historyGi.a * dot(ambientCol, luminance);
+
+        if (inVolume && boxTotal > 0.0) guideProbability = clamp(guideLuminance / max(historyRadiance, 0.000001), reprojected && history.g > 32.0 ? 0.015625 : 0.5, 0.5);
+        if (lampSum > 0.0) lampChance = reprojected && history.g > 32.0 && historyTrack.a >= 0.0 ? clamp(historyTrack.g / max(historyRadiance, 0.000001), 0.2, 0.5) : 0.5;
 
         vec3 direction = giCosineDirection(worldNormal, point);
         float sampleWeight = 1.0;
         bool insideBox = false;
+        bool lampTurn = lampSum > 0.0 && giRandom() < lampChance;
 
-        if (guideProbability > 0.0) {
+        if (lampTurn) {
+            float lampDensity = giGuideAim(origin, lampLow, lampHigh, lampBoxTotal, point, direction);
+
+            sampleWeight = giCosinePdf(worldNormal, direction) * lampSum / (lampDensity * lampTarget * lampChance);
+        } else if (guideProbability > 0.0) {
             int chosen = -1;
             float chosenDensity = 0.0;
 
@@ -771,23 +940,7 @@ void main() {
                     pick -= boxWeights[i];
                 }
 
-                vec3 extent = boxHigh[chosen] - boxLow[chosen];
-                vec3 faceShares = giGuideFaces(origin, boxLow[chosen], boxHigh[chosen]);
-                vec3 faceWeights = faceShares * extent.yzx * extent.zxy;
-                float facePick = giRandom() * boxTotals[chosen];
-                int axis = faceWeights.z > 0.0 ? 2 : (faceWeights.y > 0.0 ? 1 : 0);
-
-                if (facePick < faceWeights.x + faceWeights.y && faceWeights.y > 0.0) axis = 1;
-                if (facePick < faceWeights.x) axis = 0;
-
-                vec3 target = boxLow[chosen] + extent * (axis == 0 ? vec3(0.0, point) : (axis == 1 ? vec3(point.x, 0.0, point.y) : vec3(point, 0.0)));
-
-                target[axis] = origin[axis] < boxLow[chosen][axis] ? boxLow[chosen][axis] : boxHigh[chosen][axis];
-
-                vec3 toTarget = target - origin;
-
-                direction = normalize(toTarget);
-                chosenDensity = dot(toTarget, toTarget) * faceShares[axis] / (max(abs(direction[axis]), 0.000001) * boxTotals[chosen]);
+                chosenDensity = giGuideAim(origin, boxLow[chosen], boxHigh[chosen], boxTotals[chosen], point, direction);
             }
 
             float facing = max(dot(worldNormal, direction), 0.0);
@@ -802,6 +955,8 @@ void main() {
             sampleWeight = cosinePdf > 0.0 ? cosinePdf / mix(cosinePdf, boxDensity / boxTotal, guideProbability) : 0.0;
         }
 
+        if (!lampTurn) sampleWeight /= 1.0 - lampChance;
+
         #ifdef GI_REUSE
         if (reuseTurn) {
             direction = reuseDirection;
@@ -815,6 +970,7 @@ void main() {
         uint hitWord;
         vec4 screenHit = sampleWeight > 0.0 ? giScreenTrace(viewPos, mat3(gbufferModelView) * worldNormal, mat3(gbufferModelView) * direction, giFade) : vec4(0.0, 0.0, 0.0, -1.0);
         bool hit = screenHit.a >= 0.0;
+        bool ownerLamp = false;
 
         if (hit) {
             gi = vec4(screenHit.rgb, 0.0);
@@ -825,6 +981,21 @@ void main() {
             gi = vec4(giHitRadiance(hitCell, hitFace, origin + direction * hitDistance, hitWord, mat3(gbufferModelViewInverse) * lightVec, GI_SUN_BOUNCE) * giFade, 1.0 - giFade);
             blockLuminance = giHitBlockLuminance * giFade;
             inverseHitDistance = mix(1.0 / 32.25, 1.0 / (hitDistance + 0.25), giFade);
+
+            if (lampTurn) {
+                ownerLamp = giHitOwner == lampCell;
+            } else if (lampSearch && giHitLamp) {
+                vec3 ownerLow, ownerHigh;
+
+                ownerLamp = giLampTarget(giHitOwner, origin, giGuideBox(giHitOwner, origin, worldNormal, ownerLow, ownerHigh)) > 0.0;
+            }
+        }
+
+        if (lampSearch && lampTurn != ownerLamp) {
+            gi = vec4(0.0);
+            blockLuminance = 0.0;
+            inverseHitDistance = 0.0;
+            giPassLight = vec3(0.0);
         }
 
         giPassLight *= giFade;
@@ -848,6 +1019,7 @@ void main() {
         ivec3 candidateCell = clamp(hit ? ivec3(floor(origin + direction * hitDistance - vec3(hitFace) * 0.01)) : ivec3(origin + direction * 32.0), ivec3(0), ivec3(voxelVolumeSize) - 1);
 
         if (dot(giPassLight, luminance) * GI_STRENGTH > radiance * 0.5) candidateCell = giPassCell;
+        if (lampTurn) candidateCell = lampCell;
 
         #ifdef GI_REUSE
         vec4 keptPoint = hit ? vec4(origin + direction * hitDistance, hitFace == ivec3(0) ? 6.0 : float(giFace(vec3(hitFace)))) : vec4(direction, 7.0);
@@ -938,6 +1110,7 @@ void main() {
         blockLuminance += dot(farShown, luminance);
 
         float guideSample = insideBox ? radiance * sampleWeight : 0.0;
+        float lampSample = lampTurn ? radiance * sampleWeight : 0.0;
 
         historyLength = clamp(history.g, 0.0, accumulationLength);
         gi = mix(historyGi, gi, min(blendStep / (historyLength + 1.0), 1.0));
@@ -946,6 +1119,9 @@ void main() {
         guideSample = mix(guideLuminance, guideSample, min(traceStep / (historyLength + 1.0), 1.0));
 
         vec4 trackState = floodNow < 0.0 ? vec4(0.0, 0.0, 0.0, -1.0) : vec4(historyTrack.a < 0.0 ? floodNow : mix(historyTrack.r, floodNow, min(blendStep / (historyLength + 1.0), 1.0)), 0.0, 0.0, 1.0);
+
+        if (trackState.a >= 0.0 && historyTrack.a >= 0.0) trackState.g = mix(historyTrack.g, lampSample, min(traceStep / (clamp(history.g, 0.0, 250.0) + 1.0), 1.0));
+
         uvec4 guideState = uvec4(0u, 0u, 0u, floatBitsToUint(guideSample) & ~7u);
 
         for (int i = 0; i < 3; i++) {
