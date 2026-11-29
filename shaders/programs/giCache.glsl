@@ -145,17 +145,21 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
 	uint solidFaces = giSolidFaces(pos);
 
 	if (solidFaces != 0u) {
-		uint pick = ((dense ? uint(frameCounter) : uint(frameCounter) >> 2u) + uint(pos.x + pos.y * 3 + pos.z * 7)) % uint(bitCount(solidFaces));
-		uint item = atomicAdd(surfaceDispatch.w, 1u);
+		bool slow = !dense && !giWanted(pos) && !all(lessThan(abs(vec3(pos) + 0.5 - voxelVolumeSize * 0.5), vec3(48.0)));
 
-		if ((item & 63u) == 0u) atomicAdd(surfaceDispatch.x, 1u);
+		if (!slow || (((frameCounter >> 2) + pos.x + pos.y * 3 + pos.z * 7) & 3) == 0) {
+			uint pick = ((dense ? uint(frameCounter) : uint(frameCounter) >> (slow ? 4u : 2u)) + uint(pos.x + pos.y * 3 + pos.z * 7)) % uint(bitCount(solidFaces));
+			uint item = atomicAdd(surfaceDispatch.w, 1u);
 
-		surfaceCells[item] = uvec2(uint(pos.x) | (uint(pos.y) << 9u) | (uint(pos.z) << 18u) | (uint(giNthFace(solidFaces, int(pick))) << 27u) | (uint(fogTurn) << 30u) | (uint(dense) << 31u), giSeed);
+			if ((item & 63u) == 0u) atomicAdd(surfaceDispatch.x, 1u);
 
-		return;
+			surfaceCells[item] = uvec2(uint(pos.x) | (uint(pos.y) << 9u) | (uint(pos.z) << 18u) | (uint(giNthFace(solidFaces, int(pick))) << 27u) | (uint(fogTurn) << 30u) | (uint(dense) << 31u), giSeed);
+
+			return;
+		}
+	} else {
+		cache = vec4(0.0, 0.0, 0.0, -1.0);
 	}
-
-	cache = vec4(0.0, 0.0, 0.0, -1.0);
 	#endif
 
 	#ifdef GI_CACHE_SURFACE
