@@ -190,7 +190,11 @@ vec4 giScreenTrace(vec3 viewPos, vec3 viewNormal, vec3 viewDirection, float fade
 
     if (found) {
         ivec3 sceneCell = ivec3(floor(worldToVoxel(ToWorld(scenePos + viewDirection * 0.02))));
+        vec3 scenePoint = worldToVoxel(ToWorld(scenePos));
+        float sceneReach = 0.03 - scenePos.z * viewScale.y * 3.0 / float(textureSize(depthtex0, 0).y);
+        vec3 sceneSide = (step(0.5, fract(scenePoint)) * 2.0 - 1.0) * sceneReach;
         bool lamp = false;
+        bool voxelized = false;
 
         if (all(greaterThanEqual(sceneCell, ivec3(0))) && all(lessThan(sceneCell, ivec3(voxelVolumeSize)))) {
             vec4 sceneLight = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, sceneCell, 0) : texelFetch(floodfillSampler, sceneCell, 0);
@@ -198,7 +202,31 @@ vec4 giScreenTrace(vec3 viewPos, vec3 viewNormal, vec3 viewDirection, float fade
             lamp = sceneLight.a > 1.5 && (sceneLight.a < 199.5 || sceneLight.a > 216.5) && maxOf(sceneLight.rgb) > 0.0;
         }
 
-        if (!lamp) {
+        for (int i = 0; i < 8; i++) {
+            ivec3 probe = ivec3(floor(scenePoint + sceneSide * vec3(i & 1, (i >> 1) & 1, i >> 2)));
+
+            if (any(lessThan(probe, ivec3(0))) || any(greaterThanEqual(probe, ivec3(voxelVolumeSize)))) continue;
+
+            uint probeWord = texelFetch(voxelGiSampler, probe, 0).r;
+            vec3 probeLow = vec3(probe);
+            vec3 probeHigh = probeLow + 1.0;
+
+            if (probeWord == 0u || giVoxelSeeThrough(probeWord) || giVoxelPlant(probeWord)) continue;
+
+            if (giVoxelNonFull(probeWord)) {
+                uint bounds = texelFetch(voxelBoxSampler, ivec3(probe.x * 2 + 1, probe.yz), 0).r;
+                uvec3 boundBits = uvec3(bounds & 511u, (bounds >> 9u) & 511u, bounds >> 18u);
+
+                if (bounds == 0u) continue;
+
+                probeHigh = probeLow + vec3(findMSB(boundBits)) * 0.125;
+                probeLow += vec3(findLSB(boundBits)) * 0.125;
+            }
+
+            if (all(greaterThan(scenePoint, probeLow - sceneReach)) && all(lessThan(scenePoint, probeHigh + sceneReach))) voxelized = true;
+        }
+
+        if (!lamp && !(voxelized && giRandom() < fade)) {
             vec4 previousView = gbufferPreviousModelView * vec4(ToWorld(scenePos) + cameraPosition - previousCameraPosition, 1.0);
             vec4 previousClip = gbufferPreviousProjection * previousView;
             vec2 previousCoord = previousClip.xy / previousClip.w * 0.5 + 0.5;
