@@ -34,6 +34,7 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 	hitDistance = 0.0;
 	hitWord = 0u;
 	giPassLight = vec3(0.0);
+	giPassTint = vec3(1.0);
 
 	vec3 local = vec3(0.0);
 	int i = 0;

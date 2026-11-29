@@ -4,6 +4,7 @@ uint giSeed = 0u;
 float giHitBlockLuminance = 0.0;
 bool giHitLamp = false;
 vec3 giPassLight = vec3(0.0);
+vec3 giPassTint = vec3(1.0);
 ivec3 giPassCell = ivec3(0);
 ivec3 giHitOwner = ivec3(0);
 
@@ -55,6 +56,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 	hitDistance = 0.0;
 	hitWord = 0u;
 	giPassLight = vec3(0.0);
+	giPassTint = vec3(1.0);
 
 	vec3 local = vec3(0.0);
 	int i = 0;
@@ -85,7 +87,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
 			hitWord = texelFetch(voxelGiSampler, cell, 0).r;
 
-			if (i == 0 && !giVoxelNonFull(hitWord)) continue;
+			if (i == 0 && !giVoxelNonFull(hitWord) && !giVoxelSeeThrough(hitWord)) continue;
 
 			if (hitWord == 0u) continue;
 
@@ -93,8 +95,14 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 				vec4 passFloodfill = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, cell, 0) : texelFetch(floodfillSampler, cell, 0);
 
 				if (passFloodfill.a > 1.5 && (passFloodfill.a < 199.5 || passFloodfill.a > 216.5)) {
-					giPassLight += pow(passFloodfill.rgb, vec3(1.0 / FLOODFILL_RADIUS)) * (FLOODFILL_BRIGHTNESS * 0.28 * (min(side.x, min(side.y, side.z)) - hitDistance));
+					giPassLight += giPassTint * pow(passFloodfill.rgb, vec3(1.0 / FLOODFILL_RADIUS)) * (FLOODFILL_BRIGHTNESS * 0.28 * (min(side.x, min(side.y, side.z)) - hitDistance));
 					giPassCell = cell;
+				} else if (passFloodfill.a > 199.5) {
+					vec3 glass = vec3((hitWord >> 14u) & 127u, (hitWord >> 7u) & 127u, hitWord & 127u) / 127.0;
+					float peak = max(maxOf(glass), 0.001);
+
+					glass /= peak;
+					giPassTint *= glass * glass * mix(peak, 1.0, 1.0 - min(glass.r, min(glass.g, glass.b)));
 				}
 
 				continue;
@@ -408,10 +416,10 @@ vec3 giHitRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, vec3
 	vec3 lighting = mix(ambient, lightCol * (0.15 + skyLight * 0.85) * sunBounce, sunLight) + blockLight;
 	vec3 surface = giVoxelAlbedo(hitWord) * vanillaDiffuse;
 
-	giHitBlockLuminance = dot(surface * blockLight, vec3(0.2126, 0.7152, 0.0722));
+	giHitBlockLuminance = dot(surface * blockLight * giPassTint, vec3(0.2126, 0.7152, 0.0722));
 	giHitLamp = maxOf(blockLight) > 0.0;
 
-	return surface * lighting;
+	return surface * lighting * giPassTint;
 }
 
 vec4 giTraceRadiance(vec3 origin, vec3 direction, vec3 lightDirection) {
