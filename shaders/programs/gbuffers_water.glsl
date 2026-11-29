@@ -66,7 +66,7 @@ uniform mat4 shadowProjection;
 uniform mat4 shadowModelView;
 
 #ifdef WORLD_SPACE_REFLECTIONS
-uniform usampler3D voxelGiSampler, voxelBoxSampler, quadPoolSampler, lightGridSampler, voxelSpriteSampler;
+uniform usampler3D voxelGiSampler, voxelBoxSampler, quadPoolSampler, quadHashSampler, lightGridSampler, voxelSpriteSampler;
 uniform sampler3D floodfillSampler, floodfillSamplerCopy;
 uniform sampler3D giCacheSampler, giCacheSamplerCopy;
 uniform sampler2D colortex12;

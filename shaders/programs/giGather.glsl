@@ -27,6 +27,7 @@ uniform usampler3D voxelGiSampler;
 uniform usampler3D lightGridSampler;
 uniform usampler3D voxelBoxSampler;
 uniform usampler3D quadPoolSampler;
+uniform usampler3D quadHashSampler;
 
 layout(rgba32ui) uniform uimage2D gi_guide_img;
 layout(rgba32f) uniform image2D gi_far_img;

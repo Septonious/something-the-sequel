@@ -3,11 +3,11 @@
 layout (local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 
 #if VOXEL_VOLUME_SIZE == 256
-const ivec3 workGroups = ivec3(16, 8, 16);
+const ivec3 workGroups = ivec3(8, 8, 32);
 #elif VOXEL_VOLUME_SIZE == 192
-const ivec3 workGroups = ivec3(16, 8, 8);
+const ivec3 workGroups = ivec3(8, 8, 16);
 #else
-const ivec3 workGroups = ivec3(16, 8, 4);
+const ivec3 workGroups = ivec3(8, 8, 8);
 #endif
 
 uniform usampler3D quadHashSampler;
@@ -22,7 +22,7 @@ layout(std430, binding = 0) buffer giSurfaceList {
 
 void main() {
 	ivec3 slot = ivec3(gl_GlobalInvocationID);
-	ivec3 base = ivec3(slot.x * 8, slot.yz);
+	ivec3 base = ivec3(slot.x * 16, slot.yz);
 
 	if (slot == ivec3(0)) surfaceDispatch = uvec4(0u, 1u, 1u, 0u);
 
@@ -31,11 +31,10 @@ void main() {
 	uint corner = texelFetch(quadHashSampler, base + ivec3(2, 0, 0), 0).r;
 	uint edgeA = texelFetch(quadHashSampler, base + ivec3(3, 0, 0), 0).r;
 	uint edgeB = texelFetch(quadHashSampler, base + ivec3(4, 0, 0), 0).r;
-	uvec2 alphaMask = uvec2(texelFetch(quadHashSampler, base + ivec3(5, 0, 0), 0).r, texelFetch(quadHashSampler, base + ivec3(6, 0, 0), 0).r);
-	uint uvFlags = texelFetch(quadHashSampler, base + ivec3(7, 0, 0), 0).r;
+	uint uvFlags = texelFetch(quadHashSampler, base + ivec3(5, 0, 0), 0).r;
 	int cellIndex = int((corner >> 18u) | (((edgeA >> 18u) & 511u) << 14u));
 	ivec3 cell = ivec3(cellIndex % VOXEL_VOLUME_SIZE, (cellIndex / VOXEL_VOLUME_SIZE) % (VOXEL_VOLUME_SIZE / 2), cellIndex / (VOXEL_VOLUME_SIZE * (VOXEL_VOLUME_SIZE / 2)));
-	uint index = uint(slot.x + slot.y * 128 + slot.z * 8192);
+	uint index = uint(slot.x + slot.y * 64 + slot.z * 4096);
 	uint previous = imageAtomicExchange(voxel_box_img, ivec3(cell.x * 2, cell.yz), index + 1u);
 	ivec3 pointA = ivec3(corner & 63u, (corner >> 6u) & 63u, (corner >> 12u) & 63u);
 	ivec3 pointB = ivec3(edgeA & 63u, (edgeA >> 6u) & 63u, (edgeA >> 12u) & 63u);
@@ -54,33 +53,26 @@ void main() {
 	ivec2 uvCorner = ivec2(uvFlags, uvFlags >> 1u) & 1;
 	ivec2 uvSpanA = (ivec2(edgeA >> 27u, edgeA >> 28u) & 1) - uvCorner;
 	ivec2 uvSpanB = (ivec2(edgeB >> 18u, edgeB >> 19u) & 1) - uvCorner;
-	uvec2 cutout = uvec2(0xFFFFFFFFu);
+	bool sideways = aligned && spanA[plane.x] == 0;
+	ivec2 start = aligned ? (sideways ? ivec2(spanA[plane.y] < 0, spanB[plane.x] < 0) : ivec2(spanA[plane.x] < 0, spanB[plane.y] < 0)) : ivec2(0);
+	ivec2 uvStart = uvCorner + start.x * uvSpanA + start.y * uvSpanB;
+	bool holes = false;
 
 	imageAtomicOr(voxel_box_img, ivec3(cell.x * 2 + 1, cell.yz), (1u << boundLow.x) | (1u << boundHigh.x) | (512u << boundLow.y) | (512u << boundHigh.y) | (262144u << boundLow.z) | (262144u << boundHigh.z));
 
-	if (aligned && alphaMask != cutout && abs(uvSpanA.x) + abs(uvSpanA.y) == 1 && abs(uvSpanB.x) + abs(uvSpanB.y) == 1 && abs(uvSpanA.x) != abs(uvSpanB.x)) {
-		cutout = uvec2(0u);
-
-		for (int i = 0; i < 64; i++) {
-			vec2 coord = (vec2(i % 8, i / 8) + 0.5) / 8.0;
-
-			coord = spanA[plane.x] != 0 ? vec2(spanA[plane.x] > 0 ? coord.x : 1.0 - coord.x, spanB[plane.y] > 0 ? coord.y : 1.0 - coord.y) : vec2(spanA[plane.y] > 0 ? coord.y : 1.0 - coord.y, spanB[plane.x] > 0 ? coord.x : 1.0 - coord.x);
-
-			ivec2 uvCell = clamp(ivec2((vec2(uvCorner) + coord.x * vec2(uvSpanA) + coord.y * vec2(uvSpanB)) * 8.0), ivec2(0), ivec2(7));
-			int uvBit = uvCell.x + uvCell.y * 8;
-			uint texelBit = (((uvBit < 32 ? alphaMask.x : alphaMask.y) >> uint(uvBit & 31)) & 1u) << uint(i & 31);
-
-			if (i < 32) cutout.x |= texelBit; else cutout.y |= texelBit;
+	if (abs(uvSpanA.x) + abs(uvSpanA.y) == 1 && abs(uvSpanB.x) + abs(uvSpanB.y) == 1 && abs(uvSpanA.x) != abs(uvSpanB.x)) {
+		for (int i = 0; i < 8; i++) {
+			holes = holes || texelFetch(quadHashSampler, base + ivec3(6 + i, 0, 0), 0).r != 0xFFFFFFFFu;
 		}
 	}
+
+	quad.a |= (uint((sideways ? uvSpanB.x : uvSpanA.x) == 0) << 21u) | (uint(uvStart.x & 1) << 22u) | (uint(uvStart.y & 1) << 23u) | (uint(holes) << 24u);
 
 	if (aligned) {
 		uint face = uint(axis * 2 + int(facing[axis] > 0));
 
-		quad.r = uint(low.x) | (uint(low.y) << 6u) | (uint(low.z) << 12u) | (face << 18u) | (((cutout.y >> 14u) & 1023u) << 21u) | 0x80000000u;
-		quad.g = uint(high.x) | (uint(high.y) << 6u) | (uint(high.z) << 12u) | ((cutout.y & 16383u) << 18u);
-		quad.b = cutout.x;
-		quad.a |= (cutout.y >> 24u) << 21u;
+		quad.r = uint(low.x) | (uint(low.y) << 6u) | (uint(low.z) << 12u) | (face << 18u) | 0x80000000u;
+		quad.g = uint(high.x) | (uint(high.y) << 6u) | (uint(high.z) << 12u);
 	}
 
 	imageStore(quad_pool_img, ivec3(index & 63u, (index >> 6u) & 63u, index >> 12u), quad);

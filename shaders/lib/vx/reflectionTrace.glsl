@@ -182,13 +182,15 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 		float nearest = 1000000.0;
 
 		for (int j = 0; j < 128 && node != 0u; j++) {
-			uvec4 quad = texelFetch(quadPoolSampler, ivec3((node - 1u) & 63u, ((node - 1u) >> 6u) & 63u, (node - 1u) >> 12u), 0);
+			uint index = node - 1u;
+			uvec4 quad = texelFetch(quadPoolSampler, ivec3(index & 63u, (index >> 6u) & 63u, index >> 12u), 0);
 
 			node = quad.a & 2097151u;
 
-			uvec2 cutout = uvec2(quad.b, (quad.g >> 18u) | (((quad.r >> 21u) & 1023u) << 14u) | ((quad.a >> 21u) << 24u));
+			uint flags = quad.a >> 21u;
+			bool holes = (flags & 8u) != 0u;
 
-			if ((quad.r >> 31u) != 0u && cutout == uvec2(0xFFFFFFFFu) && ((frontFaces >> ((quad.r >> 18u) & 7u)) & 1u) == 0u) continue;
+			if ((quad.r >> 31u) != 0u && !holes && ((frontFaces >> ((quad.r >> 18u) & 7u)) & 1u) == 0u) continue;
 
 			vec3 corner = vec3(quad.r & 63u, (quad.r >> 6u) & 63u, (quad.r >> 12u) & 63u);
 			vec3 edgeA = vec3(quad.g & 63u, (quad.g >> 6u) & 63u, (quad.g >> 12u) & 63u) - corner;
@@ -203,13 +205,11 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 
 				if (boxDistance > min(leave.x, min(leave.y, leave.z)) || boxDistance < hitDistance * 32.0 - 0.01 || boxDistance >= nearest) continue;
 
-				if (cutout != uvec2(0xFFFFFFFFu)) {
+				if (holes) {
 					ivec2 plane = ivec2((face >> 1u) == 0u ? 1 : 0, (face >> 1u) == 2u ? 1 : 2);
 					vec3 boxPoint = (local + direction * boxDistance - corner) / max(edgeA, vec3(0.001));
-					ivec2 cutoutCell = clamp(ivec2(vec2(boxPoint[plane.x], boxPoint[plane.y]) * 8.0), ivec2(0), ivec2(7));
-					int cutoutBit = cutoutCell.x + cutoutCell.y * 8;
 
-					if ((((cutoutBit < 32 ? cutout.x : cutout.y) >> uint(cutoutBit & 31)) & 1u) == 0u) continue;
+					if (giQuadOpen(index, flags, vec2(boxPoint[plane.x], boxPoint[plane.y]))) continue;
 				}
 
 				nearest = boxDistance;
@@ -226,6 +226,8 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 				vec2 quadCoord = vec2(dot(cross(point, edgeB), normal), dot(cross(edgeA, point), normal)) / dot(normal, normal);
 
 				if (quadDistance < hitDistance * 32.0 - 0.01 || quadDistance >= nearest || clamp(quadCoord, 0.0, 1.0) != quadCoord) continue;
+
+				if (holes && giQuadOpen(index, flags, quadCoord)) continue;
 
 				nearest = quadDistance;
 				nearestNormal = normal;

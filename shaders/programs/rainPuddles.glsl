@@ -37,7 +37,7 @@ uniform float near;
 uniform float shadowFade;
 
 uniform sampler2D shadowtex1, colortex12;
-uniform usampler3D voxelGiSampler, voxelBoxSampler, quadPoolSampler, lightGridSampler, voxelSpriteSampler;
+uniform usampler3D voxelGiSampler, voxelBoxSampler, quadPoolSampler, quadHashSampler, lightGridSampler, voxelSpriteSampler;
 uniform sampler3D floodfillSampler, floodfillSamplerCopy;
 uniform sampler3D giCacheSampler, giCacheSamplerCopy;
 

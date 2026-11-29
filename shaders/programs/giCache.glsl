@@ -40,6 +40,7 @@ uniform sampler3D giCacheSampler, giCacheSamplerCopy;
 uniform usampler3D voxelGiSampler;
 uniform usampler3D voxelBoxSampler;
 uniform usampler3D quadPoolSampler;
+uniform usampler3D quadHashSampler;
 uniform usampler3D lightGridSampler;
 
 writeonly uniform image3D gi_cache_img, gi_cache_img_copy;
