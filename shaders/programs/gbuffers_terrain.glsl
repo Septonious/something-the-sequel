@@ -227,7 +227,7 @@ out float aoFull;
 #endif
 
 // Uniforms //
-#ifdef TAA
+#if defined TAA || defined WAVING_LEAVES
 uniform float viewWidth, viewHeight;
 #endif
 
@@ -235,6 +235,10 @@ uniform float viewWidth, viewHeight;
 uniform float frameTimeCounter, rainStrength;
 
 uniform vec3 cameraPosition;
+#endif
+
+#ifdef WAVING_LEAVES
+uniform mat4 gbufferProjection;
 #endif
 
 uniform mat4 gbufferModelView;

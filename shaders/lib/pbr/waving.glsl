@@ -44,7 +44,7 @@ vec3 getWavingBlocks(vec3 worldPos, float istopv, float skyLightMap) {
         #endif
 
         #ifdef WAVING_LEAVES
-        if (mc_Entity.x == 10314) wave += calculateMovement(pos, 0.25, 1.0, vec2(0.04, 0.04));
+        if (mc_Entity.x == 10314) wave += calculateMovement(pos, 0.25, 1.0, vec2(0.04, 0.04)) * smoothstep(0.25, 1.0, 0.02 * gbufferProjection[1][1] * viewHeight / (2.0 * length(worldPos)));
         #endif
 
         return worldPos + wave * skyLightMap * (1.0 + rainStrength);

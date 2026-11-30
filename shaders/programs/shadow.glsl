@@ -115,6 +115,12 @@ uniform mat4 shadowProjection;
 uniform mat4 shadowModelView;
 #endif
 
+#ifdef WAVING_LEAVES
+uniform float viewHeight;
+
+uniform mat4 gbufferProjection;
+#endif
+
 uniform vec3 cameraPosition;
 
 uniform mat4 shadowProjectionInverse;
