@@ -466,7 +466,7 @@ void main() {
 
         #ifdef GI_REUSE
         float storeScale = exp2(-clamp(round(log2(-viewPos.z * gbufferProjectionInverse[1].y * 8.0 / float(textureSize(colortex14, 0).y))), -4.0, 0.0));
-        ivec3 storeCell = ivec3(floor(cameraPosition)) * int(storeScale) + ivec3(floor((worldPos + fract(cameraPosition) - worldNormal * 0.01) * storeScale));
+        ivec3 storeCell = ivec3(floor(cameraPosition)) * int(storeScale) + ivec3(floor((worldPos + fract(cameraPosition) - worldNormal * 0.01) * storeScale + (vec3(giRandom(), giRandom(), giRandom()) - 0.5) * (1.0 - abs(worldNormal))));
         uint storeHash = (uint(storeCell.x) * 73856093u) ^ (uint(storeCell.y) * 19349663u) ^ (uint(storeCell.z) * 83492791u) ^ (uint(face) * 2654435761u) ^ (uint(storeScale) * 668265263u);
         int storeWidth = farSize.x * 3 / 2;
         int storeSlot = int(storeHash % uint(storeWidth * farSize.y));
@@ -1227,8 +1227,8 @@ void main() {
 
         #ifdef GI_REUSE
         if (history.g > 32.0 && warm == 0 && ((int(gl_FragCoord.x) + int(gl_FragCoord.y) + frameCounter) & 7) == 0) {
-            imageStore(gi_far_img, storeTexel, gi);
-            imageStore(gi_far_img, storeTexel + ivec2(1, 0), vec4(storeCheck, blockLuminance, inverseHitDistance, trackState.a < 0.0 ? 0.0 : trackState.r + 0.000001));
+            imageStore(gi_far_img, storeTexel, historyGi);
+            imageStore(gi_far_img, storeTexel + ivec2(1, 0), vec4(storeCheck, max(history.b, 0.0), inverseHitDistance, trackState.a < 0.0 ? 0.0 : trackState.r + 0.000001));
         }
         #endif
 
