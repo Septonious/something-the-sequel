@@ -93,6 +93,7 @@ uint giGuidePack(ivec3 cell, float weight, float dither) {
 
 const float giFloodBand = 0.8;
 const float giFloodFloor = 0.00001;
+const float giCheckBand = 0.8;
 
 float giFloodfillNearby(vec3 position) {
     vec3 base = floor(position - 0.5);
@@ -458,6 +459,10 @@ void main() {
         float trackWeight = 0.0;
         float historyCut = 0.0;
         float sampleKeep = 1.0;
+        float checkSum = 0.0;
+        float checkCount = 0.0;
+        int checkPhase = GI_RAY_RATE == 1 ? frameCounter & 15 : -1;
+        float checkBase = checkPhase == 1 ? 1.0 : (checkPhase == 2 ? 4.0 : -8.0);
         bool fresh = false;
         float freshScale = 1.0;
         float historyWeight = 0.0;
@@ -504,6 +509,11 @@ void main() {
                 vec4 tapFar = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead);
                 vec4 tapTrack = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead + trackColumn);
 
+                if (tapTrack.b >= checkBase && tapTrack.b <= checkBase + 2.0) {
+                    checkSum += tapTrack.b - checkBase;
+                    checkCount += 1.0;
+                }
+
                 history += abs(tapSurface) * weight;
                 historyGi += tapGi * weight;
                 historyWeight += weight;
@@ -537,6 +547,15 @@ void main() {
                 vec4 tapFar = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead);
 
                 if (!(any(isnan(tapFar)) || any(isinf(tapFar)))) farSpread += vec4(tapFar.rgb, 1.0);
+
+                if (checkBase > 0.0) {
+                    float tapCheck = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead + trackColumn).b;
+
+                    if (tapCheck >= checkBase && tapCheck <= checkBase + 2.0) {
+                        checkSum += tapCheck - checkBase;
+                        checkCount += 1.0;
+                    }
+                }
             }
         }
 
@@ -556,6 +575,12 @@ void main() {
 
             history.g *= min(range * range * previousTilt / (previousRange * previousRange * tilt), 1.0);
             sampleKeep = min(range * range * previousTilt * gbufferProjectionInverse[1].y * gbufferProjectionInverse[1].y / (previousRange * previousRange * tilt * previousScale.y * previousScale.y), 1.0);
+
+            if (checkPhase == 2 && checkCount > 3.5 && (checkSum < giCheckBand * checkCount || checkSum * giCheckBand > checkCount)) {
+                historyGi *= checkSum / checkCount;
+                history.b *= checkSum / checkCount;
+                historyFar.rgb *= checkSum / checkCount;
+            }
 
             if (floodNow >= 0.0 && historyTrack.a >= 0.0) {
                 if (historyTrack.r > giFloodFloor && floodNow < historyTrack.r * giFloodBand) {
@@ -770,6 +795,9 @@ void main() {
         bool reuseParity = (((int(gl_FragCoord.x) >> 3) + (int(gl_FragCoord.y) >> 3) + (frameCounter >> (GI_RAY_RATE / 2))) & 1) == 1;
         bool reuseTurn = reprojected && reuseParity && warm == 0;
         bool darkTurn = false;
+        bool checkTurn = checkPhase == 0 && reprojected && warm == 0 && inVolume && ownState.r > 0.0 && ownState.b > 0.0 && (ownPoint.a < 5.5 || ownPoint.a > 6.5) && cameraPosition == previousCameraPosition && gbufferModelView == gbufferPreviousModelView;
+
+        if (checkTurn) reuseTurn = true;
 
         if (reuseTurn) {
             vec4 tapPoints[giReuseTaps + 1];
@@ -784,7 +812,7 @@ void main() {
             tapStates[0].b *= giReuseOwn;
             tapReceivers[0] = origin;
 
-            for (int i = 0; i < giReuseTaps; i++) {
+            for (int i = 0; i < giReuseTaps && !checkTurn; i++) {
                 float angle = giRandom() * 6.28318530718;
                 float reach = sqrt(giRandom()) * reuseReach;
                 ivec2 tap = clamp(historyBase + ivec2(round(historyBlend + vec2(cos(angle), sin(angle)) * reach)), ivec2(0), historySize - 1);
@@ -835,6 +863,7 @@ void main() {
 
             if (!(reuseSum > 0.0) || !(reuseRadiance > 0.0)) {
                 reuseTurn = false;
+                checkTurn = false;
                 darkTurn = reuseCount > 0.0;
             }
         }
@@ -1093,6 +1122,9 @@ void main() {
         vec4 keptState = vec4(0.0);
         vec4 tracedPoint = keptPoint;
         float tracedShare = giCosinePdf(worldNormal, direction);
+        float checkValue = checkPhase == 1 && checkCount > 0.0 ? 4.0 + checkSum / checkCount : 0.0;
+
+        if (checkTurn && screenHit.a < 0.0 && !(hit && giVoxelLeaves(hitWord))) checkValue = 1.0 + clamp(radiance / ownState.r, 0.0, 2.0);
 
         if (reuseTurn) {
             if (radiance > 2.0 * reuseRadiance) sampleWeight *= 2.0 * reuseRadiance / radiance;
@@ -1215,6 +1247,10 @@ void main() {
         vec4 trackState = floodNow < 0.0 ? vec4(0.0, 0.0, 0.0, -1.0) : vec4(historyTrack.a < 0.0 ? floodNow : mix(historyTrack.r, floodNow, min(blendStep / (historyLength + 1.0), 1.0)), 0.0, 0.0, 1.0);
 
         if (trackState.a >= 0.0 && historyTrack.a >= 0.0) trackState.g = mix(historyTrack.g, lampSample, min(traceStep / (clamp(history.g, 0.0, 250.0) + 1.0), 1.0));
+
+        #ifdef GI_REUSE
+        trackState.b = checkValue;
+        #endif
 
         uvec4 guideState = uvec4(0u, 0u, 0u, floatBitsToUint(guideSample) & ~7u);
 
