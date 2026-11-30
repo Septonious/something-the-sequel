@@ -155,6 +155,12 @@ float giReuseDensity(vec4 point, vec3 receiver, vec3 normal) {
     return density;
 }
 
+ivec3 giPointCell(vec4 point) {
+    int pointFace = int(point.a + 0.5);
+
+    return point.a < 5.5 ? ivec3(floor(point.xyz - vec3(equal(ivec3(pointFace >> 1), ivec3(0, 1, 2))) * (0.01 - 0.02 * float(pointFace & 1)))) : ivec3(-1);
+}
+
 #endif
 
 vec4 giScreenTrace(vec3 viewPos, vec3 viewNormal, vec3 viewDirection, float fade) {
@@ -1220,6 +1226,8 @@ void main() {
             direction = reuseDirection;
             sampleWeight = reuseSum / reuseRadiance;
             insideBox = false;
+            giLeafAimed = true;
+            giLeafCell = giPointCell(reusePoint);
         }
         #endif
 
@@ -1249,6 +1257,8 @@ void main() {
                 ownerLamp = giLampTarget(giHitOwner, origin, giGuideBox(giHitOwner, origin, worldNormal, ownerLow, ownerHigh)) > 0.0;
             }
         }
+
+        giLeafAimed = false;
 
         if (lampSearch && lampTurn != ownerLamp) {
             gi = vec4(0.0);
@@ -1351,7 +1361,13 @@ void main() {
                 ivec3 nearCell, nearFace = ivec3(0);
                 float nearDistance;
                 uint nearWord;
+
+                giLeafAimed = true;
+                giLeafCell = giPointCell(tracedPoint);
+
                 bool nearHit = giTrace(nearOrigin, giReuseDirection(tracedPoint, nearOrigin), ivec3(-1), nearCell, nearFace, nearDistance, nearWord);
+
+                giLeafAimed = false;
                 bool nearSeen = tracedPoint.a > 6.5 ? !nearHit : nearHit && abs(nearDistance - distance(tracedPoint.xyz, nearOrigin)) <= 0.02 + 0.01 * nearDistance && nearFace != ivec3(0) && giFace(vec3(nearFace)) == int(tracedPoint.a + 0.5);
 
                 if (!nearSeen) {

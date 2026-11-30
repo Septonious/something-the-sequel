@@ -7,6 +7,8 @@ vec3 giPassLight = vec3(0.0);
 vec3 giPassTint = vec3(1.0);
 ivec3 giPassCell = ivec3(0);
 ivec3 giHitOwner = ivec3(0);
+bool giLeafAimed = false;
+ivec3 giLeafCell = ivec3(-1);
 
 float giRandom() {
 	giSeed = giSeed * 747796405u + 2891336453u;
@@ -108,7 +110,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 				continue;
 			}
 
-			if (giVoxelLeaves(hitWord) && giRandom() < GI_LEAF_PASS) continue;
+			if (giVoxelLeaves(hitWord) && (giLeafAimed ? cell != giLeafCell : giRandom() < GI_LEAF_PASS)) continue;
 
 			if (giVoxelNonFull(hitWord)) {
 				uint bounds = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), 0).r;
