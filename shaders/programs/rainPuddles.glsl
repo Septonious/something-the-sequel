@@ -37,9 +37,9 @@ uniform float near;
 uniform float shadowFade;
 
 uniform sampler2D shadowtex1, colortex12;
-uniform usampler3D voxelGiSampler, voxelBoxSampler, quadPoolSampler, quadHashSampler, lightGridSampler, voxelSpriteSampler;
+uniform usampler3D voxelGiSampler, quadPoolSampler, quadHashSampler, lightGridSampler;
 uniform sampler3D floodfillSampler, floodfillSamplerCopy;
-uniform sampler3D giCacheSampler, giCacheSamplerCopy;
+uniform sampler3D giCacheSampler;
 
 uniform mat4 shadowProjection, shadowModelView;
 #endif
@@ -78,7 +78,7 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 vec4 giCacheFetch(ivec3 cell) {
     if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) return vec4(0.0, 0.0, 0.0, -1.0);
 
-    return (frameCounter & 1) == 0 ? texelFetch(giCacheSamplerCopy, cell, 0) : texelFetch(giCacheSampler, cell, 0);
+    return texelFetch(giCacheSampler, cell + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), 0);
 }
 
 #include "/lib/vx/giTrace.glsl"

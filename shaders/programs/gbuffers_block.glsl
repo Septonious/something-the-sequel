@@ -41,7 +41,7 @@ uniform usampler3D voxelSampler;
 #ifdef GI
 uniform int blockEntityId;
 
-uniform sampler3D giCacheSampler, giCacheSamplerCopy;
+uniform sampler3D giCacheSampler;
 #endif
 
 uniform mat4 gbufferProjectionInverse;
@@ -129,7 +129,7 @@ void main() {
 
             if (clamp(cell, ivec3(0), ivec3(voxelVolumeSize) - 1) != cell) continue;
 
-            vec4 cached = (frameCounter & 1) == 0 ? texelFetch(giCacheSamplerCopy, cell, 0) : texelFetch(giCacheSampler, cell, 0);
+            vec4 cached = texelFetch(giCacheSampler, cell + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), 0);
             vec3 side = mix(1.0 - cacheBlend, cacheBlend, vec3(corner));
 
             if (cached.a < 0.0) continue;

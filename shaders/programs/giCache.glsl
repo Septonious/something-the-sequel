@@ -36,14 +36,13 @@ uniform vec3 cameraPosition, previousCameraPosition;
 uniform sampler2D shadowtex1;
 
 uniform sampler3D floodfillSampler, floodfillSamplerCopy;
-uniform sampler3D giCacheSampler, giCacheSamplerCopy;
+uniform sampler3D giCacheSampler;
 uniform usampler3D voxelGiSampler;
-uniform usampler3D voxelBoxSampler;
 uniform usampler3D quadPoolSampler;
 uniform usampler3D quadHashSampler;
 uniform usampler3D lightGridSampler;
 
-writeonly uniform image3D gi_cache_img, gi_cache_img_copy;
+layout(rgba16f) writeonly uniform image3D gi_cache_img;
 
 #ifdef LPV_FOG
 layout(r16f) uniform image3D fog_visibility_img;
@@ -71,6 +70,28 @@ vec3 lightDirection = sunDirection * ((timeAngle < 0.5325 || timeAngle > 0.9675)
 #include "/lib/color/lightColor.glsl"
 #include "/lib/vx/voxelization.glsl"
 #include "/lib/vx/giVoxel.glsl"
+#ifdef GI_ASVGF
+#include "/lib/vx/giReactive.glsl"
+#ifdef GI_CACHE_SURFACE
+
+float giCacheEditConfidence(vec3 position) {
+	ivec3 size = textureSize(giReactiveSampler, 0) / ivec3(3, 1, 1);
+	vec3 grid = position / 16.0 - 0.5;
+	ivec3 base = ivec3(floor(grid));
+	vec3 blend = fract(grid);
+	ivec3 bank = ivec3((1 + (frameCounter & 1)) * size.x, 0, 0);
+	float result = 0.0;
+
+	for (int i = 0; i < 8; i++) {
+		ivec3 offset = ivec3(i & 1, (i >> 1) & 1, i >> 2);
+		vec3 weight = mix(1.0 - blend, blend, vec3(offset));
+		result += texelFetch(giReactiveSampler, clamp(base + offset, ivec3(0), size - 1) + bank, 0).r * weight.x * weight.y * weight.z;
+	}
+
+	return clamp(result, 0.0, 1.0);
+}
+#endif
+#endif
 
 #ifdef GI_CACHE_TRACE
 #include "/lib/vx/giWanted.glsl"
@@ -81,7 +102,7 @@ vec4 giCacheFetch(ivec3 cell) {
 
 	if (any(lessThan(previousCell, ivec3(0))) || any(greaterThanEqual(previousCell, ivec3(voxelVolumeSize)))) return vec4(0.0, 0.0, 0.0, -1.0);
 
-	return (frameCounter & 1) == 0 ? texelFetch(giCacheSampler, previousCell, 0) : texelFetch(giCacheSamplerCopy, previousCell, 0);
+	return texelFetch(giCacheSampler, previousCell + ivec3(0, (frameCounter & 1) * (VOXEL_VOLUME_SIZE / 2), 0), 0);
 }
 
 #if defined VC_SHADOWS && defined VOLUMETRIC_CLOUDS && defined OVERWORLD
@@ -129,12 +150,24 @@ int giNthFace(uint faces, int n) {
 	return 0;
 }
 
-void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
+vec4 giCacheRead(ivec3 pos) {
 	vec4 cache = giCacheFetch(pos);
 
 	if (any(isnan(cache)) || any(isinf(cache))) cache = vec4(0.0, 0.0, 0.0, -1.0);
 
 	cache = clamp(cache, vec4(0.0, 0.0, 0.0, -1.0), vec4(64.0, 64.0, 64.0, 1.0));
+
+	return cache;
+}
+
+void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
+	vec4 cache = vec4(0.0, 0.0, 0.0, -1.0);
+
+	#if !defined GI_CACHE_TRACE && !defined GI_CACHE_SURFACE
+	if (!giSolid(pos)) cache = giCacheRead(pos);
+	#elif defined GI_CACHE_SURFACE
+	cache = giCacheRead(pos);
+	#endif
 
 	#ifdef GI_CACHE_TRACE
 	if (giSolid(pos)) return;
@@ -157,8 +190,6 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
 
 			return;
 		}
-	} else {
-		cache = vec4(0.0, 0.0, 0.0, -1.0);
 	}
 	#endif
 
@@ -180,12 +211,24 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
 		if (weights.y > 0.0) current += giTraceRadiance(origin, lampDirection, lightDirection) * weights.y;
 	}
 
-	cache = cache.a < 0.0 ? current / float(pairs) : mix(cache, current / float(pairs), dense ? 0.0625 : 0.03125);
+	float cacheAlpha = dense ? 0.0625 : 0.03125;
+	#ifdef GI_ASVGF
+	ivec3 prior = pos + ivec3(floor(cameraPosition) - floor(previousCameraPosition));
+	if (all(greaterThanEqual(prior, ivec3(0))) && all(lessThan(prior, ivec3(voxelVolumeSize)))) {
+		vec3 nowFlood = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, pos, 0).rgb : texelFetch(floodfillSampler, pos, 0).rgb;
+		vec3 oldFlood = (frameCounter & 1) == 0 ? texelFetch(floodfillSampler, prior, 0).rgb : texelFetch(floodfillSamplerCopy, prior, 0).rgb;
+		float change = maxOf(abs(nowFlood - oldFlood)) / max(max(maxOf(nowFlood), maxOf(oldFlood)), 0.0002);
+		float falling = float(maxOf(nowFlood) < maxOf(oldFlood));
+		cacheAlpha = mix(cacheAlpha, mix(0.20, 0.35, falling), smoothstep(0.15, 0.75, change));
+	}
+	cacheAlpha = max(cacheAlpha, 0.20 * giCacheEditConfidence(vec3(pos) + 0.5));
+	#endif
+	cache = cache.a < 0.0 ? current / float(pairs) : mix(cache, current / float(pairs), cacheAlpha);
 	#endif
 
 	#if defined GI_CACHE_TRACE || defined GI_CACHE_SURFACE
 	#ifdef LPV_FOG
-	vec3 fogLight = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, pos, 0).rgb : texelFetch(floodfillSampler, pos, 0).rgb;
+	vec3 fogLight = fogTurn ? ((frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, pos, 0).rgb : texelFetch(floodfillSampler, pos, 0).rgb) : vec3(0.0);
 
 	if (fogTurn && maxOf(fogLight) > 0.0001) {
 		float offsetX = giRandom();
@@ -198,15 +241,14 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
 		imageStore(fog_visibility_img, fogSlot, vec4(fogHistory >= 0.0 && fogHistory <= 1.0 ? mix(fogHistory, fogVisibility, 0.0625) : fogVisibility));
 	}
 	#endif
-	#else
-	if (giSolid(pos)) cache = vec4(0.0, 0.0, 0.0, -1.0);
 	#endif
 
-	if ((frameCounter & 1) == 0) {
-		imageStore(gi_cache_img_copy, pos, cache);
-	} else {
-		imageStore(gi_cache_img, pos, cache);
-	}
+	#ifdef GI_CACHE_TRACE
+	// The copy pass already preserved unscheduled surface cells.
+	if (solidFaces != 0u) return;
+	#endif
+
+	imageStore(gi_cache_img, pos + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), cache);
 }
 
 void main() {

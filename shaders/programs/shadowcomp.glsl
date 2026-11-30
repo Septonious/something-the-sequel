@@ -42,14 +42,16 @@ const ivec3 offsets[6] = ivec3[6](
 	ivec3( 0,  0, -1)
 );
 
-vec3 getFloodfill(sampler3D image, ivec3 previousPos) {
-	vec3 light = texelFetch(image, previousPos, 0).rgb;
-		 light += texelFetch(image, clamp(previousPos + offsets[0], 0, VOXEL_VOLUME_SIZE - 1), 0).rgb;
-		 light += texelFetch(image, clamp(previousPos + offsets[1], 0, VOXEL_VOLUME_SIZE - 1), 0).rgb;
-		 light += texelFetch(image, clamp(previousPos + offsets[2], 0, VOXEL_VOLUME_SIZE - 1), 0).rgb;
-		 light += texelFetch(image, clamp(previousPos + offsets[3], 0, VOXEL_VOLUME_SIZE - 1), 0).rgb;
-		 light += texelFetch(image, clamp(previousPos + offsets[4], 0, VOXEL_VOLUME_SIZE - 1), 0).rgb;
-		 light += texelFetch(image, clamp(previousPos + offsets[5], 0, VOXEL_VOLUME_SIZE - 1), 0).rgb;
+vec3 getFloodfill(sampler3D image, ivec3 previousPos, vec3 centreLight) {
+	ivec3 upper = textureSize(image,0)-1;
+	if (any(lessThan(previousPos,ivec3(0))) || any(greaterThan(previousPos,upper))) return vec3(0.0);
+	vec3 light = centreLight;
+		 light += texelFetch(image, clamp(previousPos + offsets[0], ivec3(0), upper), 0).rgb;
+		 light += texelFetch(image, clamp(previousPos + offsets[1], ivec3(0), upper), 0).rgb;
+		 light += texelFetch(image, clamp(previousPos + offsets[2], ivec3(0), upper), 0).rgb;
+		 light += texelFetch(image, clamp(previousPos + offsets[3], ivec3(0), upper), 0).rgb;
+		 light += texelFetch(image, clamp(previousPos + offsets[4], ivec3(0), upper), 0).rgb;
+		 light += texelFetch(image, clamp(previousPos + offsets[5], ivec3(0), upper), 0).rgb;
 	return light / 7.01;
 }
 
@@ -65,14 +67,18 @@ void main() {
 	vec3 light = vec3(0.0);
 	bool doFloodfill = voxel == 0 || (voxel >= 200 && voxel <= 216) || voxel == 1;
 
-	if ((frameCounter & 1) == 0) {
-		if (doFloodfill) {
-			light = getFloodfill(floodfillSampler, previousPos);
-		}
-	} else {
-		if (doFloodfill) {
-			light = getFloodfill(floodfillSamplerCopy, previousPos);
-		}
+	bool previousValid = all(greaterThanEqual(previousPos, ivec3(0))) && all(lessThan(previousPos, ivec3(textureSize(floodfillSampler, 0))));
+	vec4 old = vec4(0.0);
+	bool readPrevious = doFloodfill;
+	#if defined GI && defined GI_ASVGF
+	readPrevious = readPrevious || frameCounter > 1;
+	#endif
+
+	if (previousValid && readPrevious) old = (frameCounter & 1) == 0 ? texelFetch(floodfillSampler, previousPos, 0) : texelFetch(floodfillSamplerCopy, previousPos, 0);
+
+	if (previousValid && doFloodfill) {
+		if ((frameCounter & 1) == 0) light = getFloodfill(floodfillSampler, previousPos, old.rgb);
+		else light = getFloodfill(floodfillSamplerCopy, previousPos, old.rgb);
 	}
 
 	if (voxel >= 200 && voxel <= 216) {
@@ -87,7 +93,7 @@ void main() {
 		#ifdef GI
 		if (maxOf(color) > 0.0) {
 			ivec3 gridCell = pos >> 4;
-			uint slot = imageAtomicAdd(light_grid_img, ivec3(gridCell.x * 16, gridCell.yz), 1u);
+			uint slot = imageAtomicAdd(light_grid_img, ivec3(gridCell.x * GI_LIGHT_STRIDE, gridCell.yz), 1u);
 
 			if (slot >= 15u) {
 				uint pick = (uint(pos.x) * 73856093u) ^ (uint(pos.y) * 19349663u) ^ (uint(pos.z) * 83492791u) ^ (uint(frameCounter) * 2654435761u);
@@ -98,7 +104,7 @@ void main() {
 				slot = pick % (slot + 1u);
 			}
 
-			if (slot < 15u) imageStore(light_grid_img, ivec3(gridCell.x * 16 + 1 + int(slot), gridCell.yz), uvec4(uint(pos.x) | (uint(pos.y) << 10u) | (uint(pos.z) << 20u) | (uint(clamp(maxOf(color) * 3.0 + 0.5, 1.0, 3.0)) << 30u), 0u, 0u, 0u));
+			if (slot < 15u) imageStore(light_grid_img, ivec3(gridCell.x * GI_LIGHT_STRIDE + 1 + int(slot), gridCell.yz), uvec4(uint(pos.x) | (uint(pos.y) << 10u) | (uint(pos.z) << 20u) | (uint(clamp(maxOf(color) * 3.0 + 0.5, 1.0, 3.0)) << 30u), 0u, 0u, 0u));
 		}
 		#endif
 
@@ -108,6 +114,20 @@ void main() {
 		}
 		#endif
 	}
+
+	#if defined GI && defined GI_ASVGF
+	// Compare exact emitter identity at the same world voxel. Ignore newly exposed
+	// volume boundaries; sampling the previous floodfill outside the volume is invalid.
+	if (frameCounter > 1 && previousValid && all(lessThan(previousPos, ivec3(voxelVolumeSize)))) {
+		uint oldId = uint(max(old.a, 0.0) + 0.5);
+		bool wasEmitter = oldId > 1u && (oldId < 200u || oldId > 216u) && maxOf(old.rgb) > 0.0;
+		bool isEmitter = !doFloodfill && maxOf(light) > 0.0;
+		// Changes between emissive block IDs, or between different glass IDs.
+		bool glassEdit = oldId != voxel && ((oldId >= 200u && oldId <= 216u) || (voxel >= 200u && voxel <= 216u));
+		if ((wasEmitter != isEmitter) || (isEmitter && oldId != voxel) || glassEdit)
+			imageAtomicOr(light_grid_img, ivec3((pos.x >> 4) * GI_LIGHT_STRIDE + 16, pos.yz >> 4), 1u);
+	}
+	#endif
 
 	if ((frameCounter & 1) == 0) {
 		imageStore(floodfill_img_copy, pos, vec4(light, voxel));

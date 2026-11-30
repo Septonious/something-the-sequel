@@ -35,17 +35,38 @@ void main() {
     #if defined GI && defined GI_REUSE
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     ivec2 giPixels = textureSize(colortex14, 0);
+    #ifdef GI_COMPACT_HISTORY
+    ivec2 shownSize = imageSize(gi_far_img) / ivec2(2, 3);
+    ivec2 scratch = ivec2(0, shownSize.y * 2);
+    ivec2 shownOffset = ivec2(shownSize.x, shownSize.y * 2);
+    ivec2 trackColumn = ivec2(shownSize.x, 0);
+    #else
     ivec2 shownSize = imageSize(gi_far_img) / ivec2(4, 3);
+    ivec2 scratch = ivec2(shownSize.x, (1 - (frameCounter & 1)) * shownSize.y);
+    ivec2 shownOffset = shownSize * ivec2(3, 2);
+    ivec2 trackColumn = ivec2(shownSize.x * 3, 0);
+    #endif
 
     if (any(greaterThanEqual(pixel, min(giPixels, shownSize)))) return;
 
-    ivec2 stateRow = ivec2(shownSize.x * 2, (frameCounter & 1) * shownSize.y);
-    ivec2 scratch = ivec2(shownSize.x, (1 - (frameCounter & 1)) * shownSize.y);
     vec4 surface = texelFetch(colortex15, pixel, 0);
+    #ifndef GI_ASVGF
+    ivec2 stateRow = ivec2(shownSize.x * 2, (frameCounter & 1) * shownSize.y);
     float warm = imageLoad(gi_far_img, pixel + stateRow).a;
+    #endif
     float age = abs(surface.g);
+    #ifdef GI_ASVGF
+    vec4 track = imageLoad(gi_far_img, pixel + trackColumn + ivec2(0, (frameCounter & 1) * shownSize.y));
+    float change = clamp(track.a - 1.0, 0.0, 1.0);
+    #endif
     float accumulationLength = clamp(0.75 / max(frameTime, 0.001), 31.0, 250.0) * (GI_ACCUMULATION / 0.75);
+    #ifdef GI_ASVGF
+    float wideBlend = max(1.0 - smoothstep(8.0, 32.0, age), change * 0.5);
+    float widePixels = wideBlend > 0.001 ? min(48.0 / sqrt(max(age, 4.0)), 24.0) : 0.0;
+    #else
+    float wideBlend = 1.0;
     float widePixels = warm < -1.5 ? 6.0 : (warm < -0.5 ? min(96.0 / sqrt(clamp(age, 4.0, max(accumulationLength * 0.5, 4.0))), 48.0) : 0.0);
+    #endif
 
     #if GI_SHOW_PASS == 0
     vec4 shown = texelFetch(colortex14, pixel, 0);
@@ -61,28 +82,29 @@ void main() {
         float z0 = texture2D(depthtex0, coord).r;
 
         if (z0 > 0.56 && z0 < 1.0) {
-            vec3 viewPos = ToView(vec3(coord, z0));
-            vec3 normal = giViewNormal(coord, viewPos);
+            age = max(age, 1.0);
+            vec3 viewPos = giToView(vec3(coord, z0));
+            bool foliage = giIsFoliage(texture2D(colortex11, coord).r);
+            vec3 normal = foliage ? vec3(0.0, 0.0, 1.0) : giViewNormal(coord, viewPos);
             vec2 viewScale = vec2(gbufferProjectionInverse[0].x, gbufferProjectionInverse[1].y);
             int face = giStoredFace(surface);
-            bool foliage = texture2D(colortex11, coord).r > 0.5;
             vec4 wideGi = shown * min(age, 64.0);
             float wideSum = min(age, 64.0);
 
             #if GI_SHOW_PASS == 0
             float pixelSize = -viewPos.z * viewScale.y * 2.0 / giSize.y;
-            float rotation = fract(texelFetch(noisetex, pixel & 511, 0).b + 1.61803398875 * mod(float(frameCounter), 3600.0)) * 6.28318530718;
+            float rotation = 0.0;
             vec3 viewDirection = normalize(viewPos);
-            vec3 tangent = normalize(cross(normal, viewDirection + vec3(0.0, 0.001, 0.0)));
-            vec3 bitangent = cross(normal, tangent) / max(abs(dot(normal, viewDirection)), 0.15);
+            vec3 tangent = foliage ? vec3(1.0, 0.0, 0.0) : normalize(cross(normal, viewDirection + vec3(0.0, 0.001, 0.0)));
+            vec3 bitangent = foliage ? vec3(0.0, 1.0, 0.0) : cross(normal, tangent) / max(abs(dot(normal, viewDirection)), 0.15);
 
             for (int i = 0; i < giShowTaps; i++) {
-                float angle = rotation + float(i) * 2.39996323;
+                float angle = (foliage ? 0.0 : rotation) + float(i) * 2.39996323;
                 vec3 tapView = viewPos + (tangent * cos(angle) + bitangent * sin(angle)) * (sqrt((float(i) + 0.5) / float(giShowTaps)) * widePixels * pixelSize);
 
                 if (tapView.z > -0.05) continue;
 
-                ivec2 tap = ivec2(floor((tapView.xy / (-tapView.z * viewScale) * 0.5 + 0.5 + texCoord - coord) * giSize));
+                ivec2 tap = ivec2(floor((tapView.xy / (-tapView.z * viewScale) * 0.5 + 0.5 + giJitterUV(frameCounter) + texCoord - coord) * giSize));
                 float tapShare = 1.0;
             #else
             for (int i = 0; i < 25; i++) {
@@ -97,36 +119,53 @@ void main() {
 
                 vec4 tapSurface = texelFetch(colortex15, tap, 0);
 
+                if (abs(tapSurface.g) < 0.5 || giStoredFace(tapSurface) != face || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;
+
+                vec2 tapCoord = (vec2(tap) + 0.5) / giSize;
+                vec3 tapPos = vec3(((giDepthCoord(tapCoord) - giJitterUV(frameCounter)) * 2.0 - 1.0) * viewScale * abs(tapSurface.r), -abs(tapSurface.r));
+                float offset = foliage ? distance(tapPos, viewPos) / (0.5 + abs(tapSurface.r) * 0.02) : abs(dot(tapPos - viewPos, normal)) / (0.005 + abs(tapSurface.r) * 0.002);
+                float weight = clamp(1.0 - offset, 0.0, 1.0) * min(abs(tapSurface.g), 64.0) * tapShare;
+                if (offset >= 1.0) continue;
                 #if GI_SHOW_PASS == 0
                 vec4 tapGi = texelFetch(colortex14, tap, 0);
                 #else
                 vec4 tapGi = imageLoad(gi_far_img, tap + scratch);
                 #endif
+                if (any(isnan(tapGi)) || any(isinf(tapGi))) continue;
 
-                if (giStoredFace(tapSurface) != face || any(isnan(tapSurface)) || any(isinf(tapSurface)) || any(isnan(tapGi)) || any(isinf(tapGi))) continue;
+                #ifdef GI_ASVGF
+                if (change > 0.0) {
+                    vec4 tapTrack = imageLoad(gi_far_img, tap + trackColumn + ivec2(0, (frameCounter & 1) * shownSize.y));
+                    float tapChange = clamp(tapTrack.a - 1.0, 0.0, 1.0);
+                    // Reactive neighbors help bootstrap without stale ones dominating.
+                    weight = mix(weight, clamp(1.0 - offset, 0.0, 1.0) * tapShare * max(0.1, tapChange), change);
+                }
+                #endif
 
-                vec2 tapCoord = (vec2(tap) + 0.5) / giSize;
-                vec3 tapPos = vec3(((tapCoord - texCoord + coord) * 2.0 - 1.0) * viewScale * abs(tapSurface.r), -abs(tapSurface.r));
-                float offset = foliage ? distance(tapPos, viewPos) / (0.5 + abs(tapSurface.r) * 0.02) : abs(dot(tapPos - viewPos, normal)) / (0.005 + abs(tapSurface.r) * 0.002);
-                float weight = clamp(1.0 - offset, 0.0, 1.0) * min(abs(tapSurface.g), 64.0) * tapShare;
-
+                #ifdef GI_ASVGF
+                // Reactive weighting above already suppresses stale neighbors; do not suppress young samples twice.
+                #endif
                 wideGi += tapGi * weight;
                 wideSum += weight;
             }
 
             #if GI_SHOW_PASS == 1
-            wideGi += shown * min(age, 64.0) * 9.0;
-            wideSum += min(age, 64.0) * 9.0;
+            float centerWeight = min(age, 64.0) * 9.0;
+            #ifdef GI_ASVGF
+            centerWeight *= mix(1.0, 0.25, change);
+            #endif
+            wideGi += shown * centerWeight;
+            wideSum += centerWeight;
             #endif
 
-            shown = wideGi / wideSum;
+            shown = mix(shown, wideGi / wideSum, wideBlend);
         }
     }
 
     #if GI_SHOW_PASS == 0
     imageStore(gi_far_img, pixel + scratch, shown);
     #else
-    imageStore(gi_far_img, pixel + shownSize * ivec2(3, 2), shown);
+    imageStore(gi_far_img, pixel + shownOffset, shown);
     #endif
     #endif
 }

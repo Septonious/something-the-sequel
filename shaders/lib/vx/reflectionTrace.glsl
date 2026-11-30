@@ -23,7 +23,7 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 	const ivec3 brickShift = ivec3(2, 1, 2);
 	const vec3 brickSize = vec3(4.0, 2.0, 4.0);
 	ivec3 brickCount = ivec3(voxelVolumeSize) >> brickShift;
-	int brickOffset = int(voxelVolumeSize.x) * 3;
+	int brickOffset = VOXEL_VOLUME_SIZE * 6;
 	uint brickMask = 0u;
 	bool first = true;
 	bool advance = false;
@@ -73,7 +73,7 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 			if (!sameBrick) {
 				ivec3 brick = cell >> brickShift;
 
-				brickMask = texelFetch(voxelSpriteSampler, ivec3(brickOffset + brick.x, brick.yz), 0).r;
+				brickMask = texelFetch(voxelGiSampler, ivec3(brickOffset + (brick.x >> 3), brick.y * 2 + (brick.x & 1), brick.z * 4 + ((brick.x >> 1) & 3)), 0).r;
 
 				if (brickMask == 0u) {
 					pending = 1;
@@ -107,7 +107,7 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 			}
 
 			if (giVoxelNonFull(hitWord)) {
-				uint bounds = texelFetch(voxelBoxSampler, ivec3(cell.x * 2 + 1, cell.yz), 0).r;
+				uint bounds = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), 0).r;
 
 				if (bounds == 0u) continue;
 
@@ -163,7 +163,7 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 
 				if (any(lessThan(brick, ivec3(0))) || any(greaterThanEqual(brick, brickCount))) return false;
 
-				brickMask = texelFetch(voxelSpriteSampler, ivec3(brickOffset + brick.x, brick.yz), 0).r;
+				brickMask = texelFetch(voxelGiSampler, ivec3(brickOffset + (brick.x >> 3), brick.y * 2 + (brick.x & 1), brick.z * 4 + ((brick.x >> 1) & 3)), 0).r;
 
 				if (brickMask != 0u) break;
 			}
@@ -178,7 +178,7 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 			continue;
 		}
 
-		uint node = texelFetch(voxelBoxSampler, ivec3(cell.x * 2, cell.yz), 0).r;
+		uint node = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz), 0).r;
 		vec3 nearestNormal = vec3(0.0);
 		float nearest = 1000000.0;
 
