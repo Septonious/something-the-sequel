@@ -516,11 +516,16 @@ void main() {
         float reuseBest = 0.0;
         #endif
 
-        if (previousClip.w > 0.0 && clamp(previousCoord, 0.0, 1.0) == previousCoord) {
-            for (int i = 0; i < 13; i++) {
-                if (i == 4 && historyWeight > 0.0) break;
+        bool wideHistory = false;
 
-                ivec2 offset = i < 4 ? ivec2(i & 1, i >> 1) : ivec2((i - 4) % 3, (i - 4) / 3) - 1 + ivec2(round(historyBlend));
+        if (previousClip.w > 0.0 && clamp(previousCoord, 0.0, 1.0) == previousCoord) {
+            for (int i = 0; i < 29; i++) {
+                if ((i == 4 || i == 13) && historyWeight > 0.0) break;
+
+                wideHistory = i >= 13;
+
+                float wideAngle = float(i - 13) * 2.39996323;
+                ivec2 offset = i < 4 ? ivec2(i & 1, i >> 1) : (i < 13 ? ivec2((i - 4) % 3, (i - 4) / 3) - 1 + ivec2(round(historyBlend)) : ivec2(round(historyBlend + vec2(cos(wideAngle), sin(wideAngle)) * (2.5 + 7.5 * sqrt((float(i - 13) + 0.5) / 16.0)))));
                 ivec2 tap = clamp(historyBase + offset, ivec2(0), historySize - 1);
                 vec4 tapSurface = texelFetch(colortex15, tap, 0);
                 vec2 blend = mix(1.0 - historyBlend, historyBlend, vec2(offset));
@@ -594,6 +599,7 @@ void main() {
 
         if (reprojected) {
             history /= historyWeight;
+            if (wideHistory) history.g = min(history.g, 32.0);
             historyGi /= historyWeight;
             historyFar /= historyWeight;
             historyTrack = trackWeight > 0.0 ? historyTrack / trackWeight : vec4(0.0, 0.0, 0.0, -1.0);
