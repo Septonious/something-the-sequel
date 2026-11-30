@@ -347,7 +347,7 @@ const int giLampDraws = 2;
 float giLampTarget(ivec3 cell, vec3 origin, float total) {
     vec3 toLamp = vec3(cell) + 0.5 - origin;
 
-    if (total <= 0.0 || dot(toLamp, toLamp) >= float(giTraceSteps * giTraceSteps) || any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize))) || any(greaterThan(abs((cell >> 4) - (ivec3(origin) >> 4)), ivec3(2)))) return 0.0;
+    if (total <= 0.0 || dot(toLamp, toLamp) >= float(giTraceSteps * giTraceSteps) || any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize))) || any(greaterThan(abs((cell >> 4) - (ivec3(origin) >> 4)), ivec3(2))) || (dot(toLamp, toLamp) < 16.0 && giLampCount(cell >> 4) > 15u)) return 0.0;
 
     vec4 light = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, cell, 0) : texelFetch(floodfillSampler, cell, 0);
     uint word = texelFetch(voxelGiSampler, cell, 0).r;
