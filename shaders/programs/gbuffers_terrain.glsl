@@ -197,7 +197,7 @@ void main() {
     /* RENDERTARGETS: 0,9,10,11,13 */
     gl_FragData[1] = vec4(directLighting * (1.0 - leaves), albedo.a);
     gl_FragData[2] = vec4(occludableLighting * (1.0 - foliage * 0.35), albedo.a);
-    float giFoliage = max(foliage, 0.25 * float(saplings > 0.5 || mat == 10013));
+    float giFoliage = max(max(foliage, 0.25 * float(saplings > 0.5 || mat == 10013)), 0.0625 * leaves);
     gl_FragData[3] = vec4(giFoliage, giSurface, albedo.a);
     gl_FragData[4] = vec4(giReceptor, albedo.a);
     #endif

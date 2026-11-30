@@ -481,7 +481,9 @@ void main() {
     if (traced) {
         bool thin;
         vec3 worldNormal = mat3(gbufferModelViewInverse) * giViewNormal(coord, viewPos, thin);
-        bool foliage = thin || giIsFoliage(texture2D(colortex11, coord).r);
+        float marker = texture2D(colortex11, coord).r;
+        bool foliage = thin || giIsFoliage(marker);
+        bool canopy = giIsCanopy(marker);
         if (foliage || any(isnan(worldNormal))) worldNormal = vec3(0.0, 1.0, 0.0);
 
         giSeed = uint(gl_FragCoord.x) * 1973u + uint(gl_FragCoord.y) * 9277u;
@@ -569,7 +571,10 @@ void main() {
                 vec2 tapCoord = giDepthCoord((vec2(tap) + 0.5) / vec2(historySize)) - giJitterUV(frameCounter - 1);
                 vec3 tapPos = vec3((tapCoord * 2.0 - 1.0) * previousScale * abs(tapSurface.r), -abs(tapSurface.r));
 
-                if (weight <= 0.0 || abs(tapSurface.g) < 0.5 || giStoredFace(tapSurface) != face || (foliage ? distance(tapPos, previousView.xyz) : abs(dot(tapPos - previousView.xyz, previousNormal))) >= historyTolerance || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;
+                bool sameFace = giStoredFace(tapSurface) == face;
+                bool crossFace = !sameFace && canopy && wideHistory;
+
+                if (weight <= 0.0 || abs(tapSurface.g) < 0.5 || (!sameFace && !crossFace) || (foliage || crossFace ? distance(tapPos, previousView.xyz) >= 0.5 - previousView.z * 0.02 : abs(dot(tapPos - previousView.xyz, previousNormal)) >= historyTolerance) || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;
 
                 vec4 tapGi = texelFetch(colortex14, tap, 0);
                 if (any(isnan(tapGi)) || any(isinf(tapGi))) continue;
@@ -1400,7 +1405,7 @@ void main() {
         float guideSample = insideBox ? radiance * sampleWeight * freshScale : 0.0;
         float lampSample = lampTurn ? radiance * sampleWeight * freshScale : 0.0;
 
-        historyLength = clamp(history.g, 0.0, accumulationLength);
+        historyLength = clamp(history.g, 0.0, accumulationLength * (1.0 + 2.0 * (canopy ? 1.0 : smoothstep(0.05, 0.2, -viewPos.z * gbufferProjectionInverse[1].y * 2.0 / float(historySize.y)))));
         float currentAlpha = min(blendStep / (historyLength + 1.0), 1.0);
         gi = mix(historyGi, gi, currentAlpha);
         blockLuminance = mix(max(history.b, 0.0), blockLuminance, currentAlpha);

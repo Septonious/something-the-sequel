@@ -53,7 +53,14 @@ void main() {
     float warm = imageLoad(gi_far_img, pixel + stateRow).a;
     float age = abs(surface.g);
     float accumulationLength = clamp(0.75 / max(frameTime, 0.001), 31.0, 250.0) * (GI_ACCUMULATION / 0.75);
-    float far = smoothstep(0.05, 0.2, abs(surface.r) * gbufferProjectionInverse[1].y * 2.0 / float(giPixels.y));
+    vec2 giSize = vec2(giPixels);
+    vec2 texCoord = (vec2(pixel) + 0.5) / giSize;
+    vec2 viewSize = vec2(textureSize(depthtex0, 0));
+    vec2 coord = (floor(texCoord * viewSize - 0.5) + 0.5) / viewSize;
+    float marker = texture2D(colortex11, coord).r;
+    bool canopy = giIsCanopy(marker);
+    float texelBlocks = abs(surface.r) * gbufferProjectionInverse[1].y * 2.0 / float(giPixels.y);
+    float far = canopy ? smoothstep(0.01, 0.04, texelBlocks) : smoothstep(0.05, 0.2, texelBlocks);
     float widePixels = warm < -1.5 ? 6.0 : (warm < -0.5 ? min(96.0 / sqrt(clamp(age, 4.0, max(accumulationLength * 0.5, 4.0))), 48.0) : far * 4.0);
 
     #if GI_SHOW_PASS == 0
@@ -63,10 +70,6 @@ void main() {
     #endif
 
     if (widePixels > 0.0) {
-        vec2 giSize = vec2(giPixels);
-        vec2 texCoord = (vec2(pixel) + 0.5) / giSize;
-        vec2 viewSize = vec2(textureSize(depthtex0, 0));
-        vec2 coord = (floor(texCoord * viewSize - 0.5) + 0.5) / viewSize;
         float z0 = texture2D(depthtex0, coord).r;
 
         if (z0 > 0.56 && z0 < 1.0) {
@@ -75,11 +78,11 @@ void main() {
             bool foliage = true;
             vec3 normal = vec3(0.0, 0.0, 1.0);
 
-            if (warm < -0.5) {
+            if (warm < -0.5 && !canopy) {
                 bool thin;
 
                 normal = giViewNormal(coord, viewPos, thin);
-                foliage = thin || giIsFoliage(texture2D(colortex11, coord).r);
+                foliage = thin || giIsFoliage(marker);
 
                 if (foliage) normal = vec3(0.0, 0.0, 1.0);
             }
@@ -96,9 +99,11 @@ void main() {
             vec3 tangent = foliage ? vec3(1.0, 0.0, 0.0) : normalize(cross(normal, viewDirection + vec3(0.0, 0.001, 0.0)));
             vec3 bitangent = foliage ? vec3(0.0, 1.0, 0.0) : cross(normal, tangent) / max(abs(dot(normal, viewDirection)), 0.15);
 
-            for (int i = 0; i < giShowTaps; i++) {
+            int taps = warm < -0.5 ? giShowTaps : 12;
+
+            for (int i = 0; i < taps; i++) {
                 float angle = (foliage ? 0.0 : rotation) + float(i) * 2.39996323;
-                vec3 tapView = viewPos + (tangent * cos(angle) + bitangent * sin(angle)) * (sqrt((float(i) + 0.5) / float(giShowTaps)) * widePixels * pixelSize);
+                vec3 tapView = viewPos + (tangent * cos(angle) + bitangent * sin(angle)) * (sqrt((float(i) + 0.5) / float(taps)) * widePixels * pixelSize);
 
                 if (tapView.z > -0.05) continue;
 
@@ -119,12 +124,14 @@ void main() {
 
                 bool sameFace = giStoredFace(tapSurface) == face;
 
-                if (abs(tapSurface.g) < 0.5 || (!sameFace && far <= 0.0) || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;
+                float faceShare = sameFace ? 1.0 : far;
+
+                if (abs(tapSurface.g) < 0.5 || faceShare <= 0.0 || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;
 
                 vec2 tapCoord = (vec2(tap) + 0.5) / giSize;
                 vec3 tapPos = vec3(((giDepthCoord(tapCoord) - giJitterUV(frameCounter)) * 2.0 - 1.0) * viewScale * abs(tapSurface.r), -abs(tapSurface.r));
-                float offset = foliage || !sameFace ? distance(tapPos, viewPos) / (0.5 + abs(tapSurface.r) * 0.02) : abs(dot(tapPos - viewPos, normal)) / (0.005 + abs(tapSurface.r) * 0.002);
-                float weight = clamp(1.0 - offset, 0.0, 1.0) * min(abs(tapSurface.g), 64.0) * tapShare * (sameFace ? 1.0 : far);
+                float offset = foliage || !sameFace ? distance(tapPos, viewPos) / ((canopy ? 1.5 : 0.5) + abs(tapSurface.r) * 0.02) : abs(dot(tapPos - viewPos, normal)) / (0.005 + abs(tapSurface.r) * 0.002);
+                float weight = clamp(1.0 - offset, 0.0, 1.0) * min(abs(tapSurface.g), 64.0) * tapShare * faceShare;
                 if (offset >= 1.0) continue;
                 #if GI_SHOW_PASS == 0
                 vec4 tapGi = texelFetch(colortex14, tap, 0);

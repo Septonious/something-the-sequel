@@ -116,6 +116,10 @@ bool giIsFoliage(float marker) {
     return marker > 0.125;
 }
 
+bool giIsCanopy(float marker) {
+    return marker > 0.03 && marker < 0.125;
+}
+
 bool giIsParticle(float marker) {
     return marker > 0.4 && marker < 0.5;
 }
