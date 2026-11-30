@@ -53,7 +53,8 @@ void main() {
     float warm = imageLoad(gi_far_img, pixel + stateRow).a;
     float age = abs(surface.g);
     float accumulationLength = clamp(0.75 / max(frameTime, 0.001), 31.0, 250.0) * (GI_ACCUMULATION / 0.75);
-    float widePixels = warm < -1.5 ? 6.0 : (warm < -0.5 ? min(96.0 / sqrt(clamp(age, 4.0, max(accumulationLength * 0.5, 4.0))), 48.0) : 0.0);
+    float far = smoothstep(0.05, 0.2, abs(surface.r) * gbufferProjectionInverse[1].y * 2.0 / float(giPixels.y));
+    float widePixels = warm < -1.5 ? 6.0 : (warm < -0.5 ? min(96.0 / sqrt(clamp(age, 4.0, max(accumulationLength * 0.5, 4.0))), 48.0) : far * 4.0);
 
     #if GI_SHOW_PASS == 0
     vec4 shown = texelFetch(colortex14, pixel, 0);
@@ -71,10 +72,18 @@ void main() {
         if (z0 > 0.56 && z0 < 1.0) {
             age = max(age, 1.0);
             vec3 viewPos = giToView(vec3(coord, z0));
-            bool thin;
-            vec3 normal = giViewNormal(coord, viewPos, thin);
-            bool foliage = thin || giIsFoliage(texture2D(colortex11, coord).r);
-            if (foliage) normal = vec3(0.0, 0.0, 1.0);
+            bool foliage = true;
+            vec3 normal = vec3(0.0, 0.0, 1.0);
+
+            if (warm < -0.5) {
+                bool thin;
+
+                normal = giViewNormal(coord, viewPos, thin);
+                foliage = thin || giIsFoliage(texture2D(colortex11, coord).r);
+
+                if (foliage) normal = vec3(0.0, 0.0, 1.0);
+            }
+
             vec2 viewScale = vec2(gbufferProjectionInverse[0].x, gbufferProjectionInverse[1].y);
             int face = giStoredFace(surface);
             vec4 wideGi = shown * min(age, 64.0);
@@ -108,12 +117,14 @@ void main() {
 
                 vec4 tapSurface = texelFetch(colortex15, tap, 0);
 
-                if (abs(tapSurface.g) < 0.5 || giStoredFace(tapSurface) != face || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;
+                bool sameFace = giStoredFace(tapSurface) == face;
+
+                if (abs(tapSurface.g) < 0.5 || (!sameFace && far <= 0.0) || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;
 
                 vec2 tapCoord = (vec2(tap) + 0.5) / giSize;
                 vec3 tapPos = vec3(((giDepthCoord(tapCoord) - giJitterUV(frameCounter)) * 2.0 - 1.0) * viewScale * abs(tapSurface.r), -abs(tapSurface.r));
-                float offset = foliage ? distance(tapPos, viewPos) / (0.5 + abs(tapSurface.r) * 0.02) : abs(dot(tapPos - viewPos, normal)) / (0.005 + abs(tapSurface.r) * 0.002);
-                float weight = clamp(1.0 - offset, 0.0, 1.0) * min(abs(tapSurface.g), 64.0) * tapShare;
+                float offset = foliage || !sameFace ? distance(tapPos, viewPos) / (0.5 + abs(tapSurface.r) * 0.02) : abs(dot(tapPos - viewPos, normal)) / (0.005 + abs(tapSurface.r) * 0.002);
+                float weight = clamp(1.0 - offset, 0.0, 1.0) * min(abs(tapSurface.g), 64.0) * tapShare * (sameFace ? 1.0 : far);
                 if (offset >= 1.0) continue;
                 #if GI_SHOW_PASS == 0
                 vec4 tapGi = texelFetch(colortex14, tap, 0);
@@ -132,7 +143,7 @@ void main() {
             wideSum += centerWeight;
             #endif
 
-            shown = wideGi / wideSum;
+            shown = mix(shown, wideGi / wideSum, warm < -0.5 ? 1.0 : far);
         }
     }
 
