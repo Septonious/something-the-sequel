@@ -37,7 +37,7 @@ bool giQuadOpen(uint index, uint flags, vec2 point) {
 
 	ivec2 grid = clamp(ivec2(uv * 16.0), ivec2(0), ivec2(15));
 	int bit = (grid.x & 7) + (grid.y & 7) * 8;
-	uint mask = texelFetch(quadHashSampler, ivec3(int(index & 63u) * 16 + 6 + (grid.x >> 3) * 2 + (grid.y >> 3) * 4 + (bit >> 5), int((index >> 6u) & 63u), int(index >> 12u)), 0).r;
+	uint mask = texelFetch(quadHashSampler, ivec3(int(index & 63u) * 13 + 5 + (grid.x >> 3) * 2 + (grid.y >> 3) * 4 + (bit >> 5), int((index >> 6u) & 63u), int(index >> 12u)), 0).r;
 
 	return ((mask >> uint(bit & 31)) & 1u) != 0u;
 }
@@ -111,7 +111,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 			if (giVoxelLeaves(hitWord) && giRandom() < GI_LEAF_PASS) continue;
 
 			if (giVoxelNonFull(hitWord)) {
-				uint bounds = texelFetch(voxelBoxSampler, ivec3(cell.x * 2 + 1, cell.yz), 0).r;
+				uint bounds = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), 0).r;
 
 				#if GI_DEBUG == 12
 				if (bounds == 0u) {
@@ -147,7 +147,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
 		if (!walk) return false;
 
-		uint node = texelFetch(voxelBoxSampler, ivec3(cell.x * 2, cell.yz), 0).r;
+		uint node = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz), 0).r;
 		vec3 nearestNormal = vec3(0.0);
 		float nearest = 1000000.0;
 
@@ -224,13 +224,13 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 }
 
 uint giLampCount(ivec3 cell) {
-	return texelFetch(lightGridSampler, ivec3(cell.x * 16, cell.yz), 0).r & 0x7FFFFFFFu;
+	return texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE, cell.yz), 0).r & 0x7FFFFFFFu;
 }
 
 bool giLampsNear(vec3 origin) {
 	ivec3 cell = ivec3(origin) >> 4;
 
-	return any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize) >> 4)) || (texelFetch(lightGridSampler, ivec3(cell.x * 16, cell.yz), 0).r >> 31u) != 0u;
+	return any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize) >> 4)) || (texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE, cell.yz), 0).r >> 31u) != 0u;
 }
 
 float giBlockVisibility(vec3 origin) {
@@ -248,7 +248,7 @@ float giBlockVisibility(vec3 origin) {
 		uint stored = min(count, 15u);
 
 		for (uint slot = 0u; slot < stored; slot++) {
-			uint data = texelFetch(lightGridSampler, ivec3(cell.x * 16 + 1 + int(slot), cell.yz), 0).r;
+			uint data = texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 1 + int(slot), cell.yz), 0).r;
 			vec3 candidate = vec3(data & 1023u, (data >> 10u) & 1023u, (data >> 20u) & 1023u) + 0.5;
 			vec3 toLight = candidate - origin;
 			float lightDistance = length(toLight);
@@ -274,7 +274,7 @@ float giCellSphere(ivec3 cell, out vec3 centre) {
 
 	if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) return 0.765625;
 
-	uint bounds = texelFetch(voxelBoxSampler, ivec3(cell.x * 2 + 1, cell.yz), 0).r;
+	uint bounds = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), 0).r;
 
 	if (bounds == 0u) return 0.765625;
 
@@ -312,37 +312,54 @@ vec3 giConeDirection(vec3 axis, float size, vec2 point) {
 	return axis * cosine + (tangent * cos(angle) + cross(axis, tangent) * sin(angle)) * sqrt(max(1.0 - cosine * cosine, 0.0));
 }
 
+bool giLampGridInRange(ivec3 cell, ivec3 gridSize, vec3 origin, vec3 normal) {
+	if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, gridSize))) return false;
+
+	vec3 centre = vec3(cell) * 16.0 + 8.0;
+	vec3 offset = centre - origin;
+	vec3 nearest = max(abs(offset) - 8.0, 0.0);
+
+	if (dot(nearest, nearest) >= 256.0) return false;
+
+	// Upper bound of dot(normal, candidate - origin) over the stored centres.
+	return dot(normal, offset) + 7.5 * dot(abs(normal), vec3(1.0)) > -0.875 - 0.0001;
+}
+
 float giLampWeight(vec3 origin, vec3 normal, uint data, out vec3 lampCentre) {
 	lampCentre = vec3(data & 1023u, (data >> 10u) & 1023u, (data >> 20u) & 1023u) + 0.5;
 
 	vec3 toLamp = lampCentre - origin;
-	float lampDistance = length(toLamp);
+	float distanceSquared = dot(toLamp, toLamp);
 	float level = float(data >> 30u);
 
-	if (lampDistance < 0.4 || dot(normal, toLamp) + 0.875 <= 0.0) return 0.0;
+	if (distanceSquared < 0.16 || distanceSquared >= 256.0 || dot(normal, toLamp) + 0.875 <= 0.0) return 0.0;
 
-	return level * level * clamp(1.0 - lampDistance / 16.0, 0.0, 1.0) / (lampDistance * lampDistance + 0.5);
+	return level * level * (1.0 - sqrt(distanceSquared) / 16.0) / (distanceSquared + 0.5);
 }
 
-float giLampPick(vec3 origin, vec3 normal, out ivec3 lampCell) {
+float giLampPick(vec3 origin, vec3 normal, out ivec3 lampCell, out uint activeCells) {
 	ivec3 gridCell = ivec3(origin) >> 4;
 	ivec3 gridSize = ivec3(voxelVolumeSize) >> 4;
 	float total = 0.0;
 
 	lampCell = ivec3(-1);
+	activeCells = 0u;
 
 	if (!giLampsNear(origin)) return 0.0;
 
 	for (int i = 0; i < 27; i++) {
 		ivec3 cell = gridCell + ivec3(i % 3, (i / 3) % 3, i / 9) - 1;
 
-		if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, gridSize)) || distance(clamp(origin, vec3(cell) * 16.0, vec3(cell) * 16.0 + 16.0), origin) >= 16.0) continue;
+		if (!giLampGridInRange(cell, gridSize, origin, normal)) continue;
 
 		uint stored = min(giLampCount(cell), 15u);
 
+		if (stored == 0u) continue;
+		activeCells |= 1u << uint(i);
+
 		for (uint slot = 0u; slot < stored; slot++) {
 			vec3 lampCentre;
-			float weight = giLampWeight(origin, normal, texelFetch(lightGridSampler, ivec3(cell.x * 16 + 1 + int(slot), cell.yz), 0).r, lampCentre);
+			float weight = giLampWeight(origin, normal, texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 1 + int(slot), cell.yz), 0).r, lampCentre);
 
 			total += weight;
 
@@ -353,21 +370,26 @@ float giLampPick(vec3 origin, vec3 normal, out ivec3 lampCell) {
 	return total;
 }
 
-vec2 giLampDensity(vec3 origin, vec3 normal, vec3 directionA, vec3 directionB, ivec3 lampCell) {
+float giLampPick(vec3 origin, vec3 normal, out ivec3 lampCell) {
+	uint activeCells;
+
+	return giLampPick(origin, normal, lampCell, activeCells);
+}
+
+vec2 giLampDensity(vec3 origin, vec3 normal, vec3 directionA, vec3 directionB, ivec3 lampCell, uint activeCells) {
 	ivec3 gridCell = ivec3(origin) >> 4;
-	ivec3 gridSize = ivec3(voxelVolumeSize) >> 4;
 	vec2 density = vec2(0.0);
 
-	for (int i = 0; i < 27; i++) {
+	while (activeCells != 0u) {
+		int i = findLSB(activeCells);
+		activeCells &= activeCells - 1u;
 		ivec3 cell = gridCell + ivec3(i % 3, (i / 3) % 3, i / 9) - 1;
-
-		if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, gridSize)) || distance(clamp(origin, vec3(cell) * 16.0, vec3(cell) * 16.0 + 16.0), origin) >= 16.0) continue;
 
 		uint stored = min(giLampCount(cell), 15u);
 
 		for (uint slot = 0u; slot < stored; slot++) {
 			vec3 lampCentre;
-			float weight = giLampWeight(origin, normal, texelFetch(lightGridSampler, ivec3(cell.x * 16 + 1 + int(slot), cell.yz), 0).r, lampCentre);
+			float weight = giLampWeight(origin, normal, texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 1 + int(slot), cell.yz), 0).r, lampCentre);
 
 			if (weight <= 0.0) continue;
 
@@ -391,19 +413,24 @@ vec3 giHitRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, vec3
 	vec3 faceNormal = vec3(hitFace);
 	float skyLight = giVoxelSkyLight(hitWord);
 
-	vec3 hitWorld = voxelToWorld(hitPos);
-	vec3 shadowClip = projMAD(shadowProjection, mat3(shadowModelView) * hitWorld + shadowModelView[3].xyz);
-	vec3 shadowPos = ToShadow(hitWorld + faceNormal * (2.0 * shadowDistance / float(shadowMapResolution) * (length(shadowClip.xy) * shadowMapBias + (1.0 - shadowMapBias))));
-	     shadowPos.z -= 0.0512 / float(shadowMapResolution) + 2.0 / 65536.0;
-	float sunLight = pow32(skyLight * skyLight);
+	float sunFacing = clamp(dot(faceNormal, lightDirection) * 1.01 - 0.01, 0.0, 1.0);
+	float sunLight = 0.0;
 
-	if (clamp(shadowPos, 0.0, 1.0) == shadowPos) sunLight = clamp((texture2D(shadowtex1, shadowPos.xy).r - shadowPos.z) * 65536.0, 0.0, 1.0);
+	if (sunFacing > 0.0 && shadowFade > 0.0) {
+		vec3 hitWorld = voxelToWorld(hitPos);
+		vec3 shadowClip = projMAD(shadowProjection, mat3(shadowModelView) * hitWorld + shadowModelView[3].xyz);
+		vec3 shadowPos = ToShadow(hitWorld + faceNormal * (2.0 * shadowDistance / float(shadowMapResolution) * (length(shadowClip.xy) * shadowMapBias + (1.0 - shadowMapBias))));
+		     shadowPos.z -= 0.0512 / float(shadowMapResolution) + 2.0 / 65536.0;
+		sunLight = pow32(skyLight * skyLight);
 
-	sunLight *= clamp(dot(faceNormal, lightDirection) * 1.01 - 0.01, 0.0, 1.0) * (1.0 - wetness * 0.5) * shadowFade;
+		if (clamp(shadowPos, 0.0, 1.0) == shadowPos) sunLight = clamp((texture2D(shadowtex1, shadowPos.xy).r - shadowPos.z) * 65536.0, 0.0, 1.0);
 
-	#ifdef CLOUD_SHADOWS_GLSL
-	if (sunLight > 0.0) sunLight *= getCloudShadow(hitWorld + cameraPosition, lightDirection);
-	#endif
+		sunLight *= sunFacing * (1.0 - wetness * 0.5) * shadowFade;
+
+		#ifdef CLOUD_SHADOWS_GLSL
+		if (sunLight > 0.0) sunLight *= getCloudShadow(hitWorld + cameraPosition, lightDirection);
+		#endif
+	}
 
 	float vanillaDiffuse = (0.25 * faceNormal.y + 0.75) + (0.667 - abs(faceNormal.x)) * (1.0 - abs(faceNormal.y)) * 0.15;
 	      vanillaDiffuse *= vanillaDiffuse;
@@ -411,8 +438,13 @@ vec3 giHitRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, vec3
 	vec4 floodfill = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, giHitOwner, 0) : texelFetch(floodfillSampler, giHitOwner, 0);
 	vec3 blockLight = floodfill.a > 1.5 && (floodfill.a < 199.5 || floodfill.a > 216.5) ? pow(floodfill.rgb, vec3(1.0 / FLOODFILL_RADIUS)) * FLOODFILL_BRIGHTNESS * (giVoxelNonFull(hitWord) ? 10.0 : 2.0) : vec3(0.0);
 
+	#ifdef GI_GRADIENT_TRACE
+	// Replay direct emission and visibility, not the independently updated Monte Carlo cache.
+	vec3 ambient = ambientCol * clamp(skyLight * 8.0, 0.0, 1.0);
+	#else
 	vec4 cached = giCacheFetch(hitCell + hitFace);
 	vec3 ambient = cached.a < 0.0 ? vec3(0.0) : ambientCol * cached.a * clamp(skyLight * 8.0, 0.0, 1.0) + cached.rgb * GI_MULTI_BOUNCE;
+	#endif
 	vec3 lighting = mix(ambient, lightCol * (0.15 + skyLight * 0.85) * sunBounce, sunLight) + blockLight;
 	vec3 surface = giVoxelAlbedo(hitWord) * vanillaDiffuse;
 
@@ -437,7 +469,8 @@ vec4 giTraceRadiance(vec3 origin, vec3 direction, vec3 lightDirection) {
 
 vec2 giLampedDirections(vec3 origin, vec3 normal, out vec3 direction, out vec3 lampDirection) {
 	ivec3 lampCell;
-	float lampTotal = giLampPick(origin, normal, lampCell);
+	uint activeCells;
+	float lampTotal = giLampPick(origin, normal, lampCell, activeCells);
 
 	direction = giCosineDirection(normal);
 	lampDirection = direction;
@@ -451,7 +484,7 @@ vec2 giLampedDirections(vec3 origin, vec3 normal, out vec3 direction, out vec3 l
 
 	lampDirection = giConeDirection(lampAxis, lampSize, vec2(pointX, pointY));
 
-	vec2 lampDensity = giLampDensity(origin, normal, direction, lampDirection, lampCell) / lampTotal;
+	vec2 lampDensity = giLampDensity(origin, normal, direction, lampDirection, lampCell, activeCells) / lampTotal;
 	float cosineDensity = giCosinePdf(normal, direction);
 	float lampCosineDensity = giCosinePdf(normal, lampDirection);
 

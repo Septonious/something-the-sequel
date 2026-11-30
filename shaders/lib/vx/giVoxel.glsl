@@ -56,9 +56,10 @@ void updateVoxelGi(int blockId, float skyLight) {
 		voxelPos += midBlock / 64.0;
 	}
 
-	if (!isInsideVoxelVolume(voxelPos)) return;
+	// Atlas addressing must never allow an upper-bound voxel into the next field.
+	if (any(lessThan(voxelPos, vec3(0.0))) || any(greaterThanEqual(voxelPos, voxelVolumeSize))) return;
 
-	bool plant = (blockId >= 10304 && blockId <= 10319 && blockId != 10314) || (blockId >= 10035 && blockId <= 10040);
+	bool plant = blockId == 10013 || (blockId >= 10304 && blockId <= 10319 && blockId != 10314) || (blockId >= 10035 && blockId <= 10040);
 	bool corner = all(greaterThanEqual(abs(midBlock), vec3(31.5)));
 	ivec3 cell = ivec3(voxelPos);
 	ivec3 previousCell = cell + ivec3(floor(cameraPosition) - floor(previousCameraPosition));
@@ -66,11 +67,7 @@ void updateVoxelGi(int blockId, float skyLight) {
 	uint shape = 0u;
 
 	if (!plant && all(lessThan(cell, ivec3(voxelVolumeSize))) && all(greaterThanEqual(previousCell, ivec3(0))) && all(lessThan(previousCell, ivec3(voxelVolumeSize)))) {
-		if ((frameCounter & 1) == 0) {
-			shape = texelFetch(voxelShapeSamplerCopy, previousCell, 0).r;
-		} else {
-			shape = texelFetch(voxelShapeSampler, previousCell, 0).r;
-		}
+		shape = texelFetch(voxelShapeSampler, previousCell + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), 0).r;
 	}
 
 	if (shape == uint((frameCounter + 254) % 255 + 1)) {
@@ -97,7 +94,7 @@ void updateVoxelGi(int blockId, float skyLight) {
 		}
 
 		for (int i = 0; i < 16 && (quadVertex != 2 || alphaMask != uvec2(0xFFFFFFFFu)); i++) {
-			ivec3 base = ivec3(int(slot & 63u) * 16, int((slot >> 6u) & 63u), int(slot >> 12u));
+			ivec3 base = ivec3(int(slot & 63u) * 13, int((slot >> 6u) & 63u), int(slot >> 12u));
 			uint owner = imageAtomicCompSwap(quad_hash_img, base, 0u, keyA);
 
 			if (owner == 0u || owner == keyA) {
@@ -105,8 +102,8 @@ void updateVoxelGi(int blockId, float skyLight) {
 
 				if (owner == 0u || owner == keyB) {
 					if (quadVertex != 2) imageStore(quad_hash_img, base + ivec3(2 + min(quadVertex, 2), 0, 0), uvec4(entry));
-					if (alphaMask.x != 0xFFFFFFFFu) imageStore(quad_hash_img, base + ivec3(6 + int(uvCorner) * 2, 0, 0), uvec4(~alphaMask.x));
-					if (alphaMask.y != 0xFFFFFFFFu) imageStore(quad_hash_img, base + ivec3(7 + int(uvCorner) * 2, 0, 0), uvec4(~alphaMask.y));
+					if (alphaMask.x != 0xFFFFFFFFu) imageStore(quad_hash_img, base + ivec3(5 + int(uvCorner) * 2, 0, 0), uvec4(~alphaMask.x));
+					if (alphaMask.y != 0xFFFFFFFFu) imageStore(quad_hash_img, base + ivec3(6 + int(uvCorner) * 2, 0, 0), uvec4(~alphaMask.y));
 
 					break;
 				}
@@ -138,18 +135,14 @@ void updateVoxelGi(int blockId, float skyLight) {
 		uint spriteSize = uint(abs(mc_midTexCoord.x - gl_MultiTexCoord0.x) * 2.0 * atlasSize.x + 0.5);
 		uint sprite = (uint(texel.a >= 0.5) << 31u) | (uint(any(lessThan(gl_Color.rgb, vec3(0.99)))) << 30u) | (spriteLow.x << 17u) | (spriteLow.y << 4u) | uint(findMSB(max(spriteSize, 1u)));
 
-		imageAtomicMax(voxel_sprite_img, ivec3(cell.x * 3 + (gl_Normal.y > 0.5 ? 0 : (gl_Normal.y < -0.5 ? 1 : 2)), cell.yz), sprite);
+		imageAtomicMax(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE * 3 + cell.x * 3 + (gl_Normal.y > 0.5 ? 0 : (gl_Normal.y < -0.5 ? 1 : 2)), cell.yz), sprite);
 	}
 
-	if (quadVertex == 0 || head) imageAtomicOr(voxel_sprite_img, ivec3(int(voxelVolumeSize.x) * 3 + (cell.x >> 2), cell.y >> 1, cell.z >> 2), 1u << uint((cell.x & 3) | ((cell.z & 3) << 2) | ((cell.y & 1) << 4)));
+	if (quadVertex == 0 || head) imageAtomicOr(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE * 6 + (cell.x >> 5), (cell.y & ~1) + ((cell.x >> 2) & 1), (cell.z & ~3) + ((cell.x >> 3) & 3)), 1u << uint((cell.x & 3) | ((cell.z & 3) << 2) | ((cell.y & 1) << 4)));
 	#endif
 
 	if (!plant && giVoxelNonFull(word) && !giVoxelSeeThrough(word)) {
-		if ((frameCounter & 1) == 0) {
-			imageStore(voxel_shape_img, cell, uvec4(frameCounter % 255 + 1));
-		} else {
-			imageStore(voxel_shape_img_copy, cell, uvec4(frameCounter % 255 + 1));
-		}
+		imageStore(voxel_shape_img, cell + ivec3(0, (frameCounter & 1) * (VOXEL_VOLUME_SIZE / 2), 0), uvec4(frameCounter % 255 + 1));
 	}
 }
 #endif

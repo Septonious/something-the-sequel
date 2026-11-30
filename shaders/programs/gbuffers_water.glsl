@@ -70,9 +70,9 @@ uniform mat4 shadowProjection;
 uniform mat4 shadowModelView;
 
 #ifdef WORLD_SPACE_REFLECTIONS
-uniform usampler3D voxelGiSampler, voxelBoxSampler, quadPoolSampler, quadHashSampler, lightGridSampler, voxelSpriteSampler;
+uniform usampler3D voxelGiSampler, quadPoolSampler, quadHashSampler, lightGridSampler;
 uniform sampler3D floodfillSampler, floodfillSamplerCopy;
-uniform sampler3D giCacheSampler, giCacheSamplerCopy;
+uniform sampler3D giCacheSampler;
 uniform sampler2D colortex12;
 
 #if !defined SHADOW_COLOR && !defined VPS
@@ -140,7 +140,7 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 vec4 giCacheFetch(ivec3 cell) {
     if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) return vec4(0.0, 0.0, 0.0, -1.0);
 
-    return (frameCounter & 1) == 0 ? texelFetch(giCacheSamplerCopy, cell, 0) : texelFetch(giCacheSampler, cell, 0);
+    return texelFetch(giCacheSampler, cell + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), 0);
 }
 
 #include "/lib/vx/giTrace.glsl"
@@ -217,7 +217,13 @@ void main() {
         float giFade = giVolumeFade(worldPos);
 
         #ifdef GI_REUSE
+        #ifdef GI_COMPACT_HISTORY
+        ivec2 giShownSize = textureSize(giFarSampler, 0) / ivec2(2, 3);
+        ivec2 giShownAtlasOffset = giShownSize * ivec2(1, 2);
+        #else
         ivec2 giShownSize = textureSize(giFarSampler, 0) / ivec2(4, 3);
+        ivec2 giShownAtlasOffset = giShownSize * ivec2(3, 2);
+        #endif
         vec2 giShownPos = screenPos.xy * vec2(giShownSize) - 0.5;
         ivec2 giShownBase = ivec2(floor(giShownPos));
         vec2 giShownBlend = giShownPos - vec2(giShownBase);
@@ -227,7 +233,7 @@ void main() {
             ivec2 giShownOffset = ivec2(i & 1, i >> 1);
             vec2 giShownWeight = mix(1.0 - giShownBlend, giShownBlend, vec2(giShownOffset));
 
-            gi += texelFetch(giFarSampler, clamp(giShownBase + giShownOffset, ivec2(0), giShownSize - 1) + giShownSize * ivec2(3, 2), 0) * (giShownWeight.x * giShownWeight.y);
+            gi += texelFetch(giFarSampler, clamp(giShownBase + giShownOffset, ivec2(0), giShownSize - 1) + giShownAtlasOffset, 0) * (giShownWeight.x * giShownWeight.y);
         }
         #else
         vec4 gi = texture2D(colortex14, screenPos.xy);

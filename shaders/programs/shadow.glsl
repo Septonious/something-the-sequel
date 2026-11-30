@@ -91,16 +91,13 @@ uniform vec3 previousCameraPosition;
 
 uniform sampler2D tex;
 
-uniform usampler3D voxelShapeSampler, voxelShapeSamplerCopy;
+uniform usampler3D voxelShapeSampler;
 
-writeonly uniform uimage3D voxel_shape_img, voxel_shape_img_copy;
+layout(r8ui) writeonly uniform uimage3D voxel_shape_img;
 
 layout(r32ui) uniform uimage3D voxel_gi_img;
 layout(r32ui) uniform uimage3D quad_hash_img;
 
-#ifdef WORLD_SPACE_REFLECTIONS
-layout(r32ui) uniform uimage3D voxel_sprite_img;
-#endif
 #endif
 
 #ifndef VX_SUPPORT
