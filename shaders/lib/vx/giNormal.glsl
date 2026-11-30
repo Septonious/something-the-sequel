@@ -5,7 +5,7 @@
 // Jitter is applied in clip space. UV displacement is half the NDC displacement.
 vec2 giJitterUV(int frame) {
     #ifdef TAA
-    return jitterOffsets8[frame & 7] * 0.5 / vec2(textureSize(depthtex0, 0));
+    return jitterOffsets8[0] * 0.5 / vec2(textureSize(depthtex0, 0));
     #else
     return vec2(0.0);
     #endif
