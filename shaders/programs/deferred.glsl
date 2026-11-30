@@ -349,16 +349,22 @@ void main() {
 			float giContact = 0.0;
 			float giWeight = 0.0;
 			vec3 giView = giToView(vec3(texCoord, z0));
-			bool giFoliage = giIsFoliage(giSurface.r);
-			int giPixelFace = giFoliage ? 6 : giFace(mat3(gbufferModelViewInverse) * giViewNormal(texCoord, giView));
+			bool giThin;
+			vec3 giPixelNormal = mat3(gbufferModelViewInverse) * giViewNormal(texCoord, giView, giThin);
+			bool giFoliage = giThin || giIsFoliage(giSurface.r);
+			int giPixelFace = giFoliage ? 6 : giFace(giPixelNormal);
 			vec4 giFallback = vec4(0.0);
 			float fallbackContact = 0.0;
 			float fallbackWeight = 0.0;
+			float giNearest = 0.0;
 
-			for (int i = 0; i < 16; i++) {
-				vec2 giTap = giBase + vec2(i % 4, i / 4);
+			for (int i = 0; i < 40; i++) {
+				if (i == 16 && giNearest >= 5.0) break;
+
+				int wide = max(i < 28 ? i - 16 : i - 15, 0);
+				vec2 giTap = i < 16 ? giBase + vec2(i % 4, i / 4) : giBase + 1.0 + vec2(wide % 5 - 2, wide / 5 - 2) * 3.0;
 				ivec2 giTexel = ivec2(clamp(giTap, vec2(0.0), giSize - 1.0));
-				vec2 tent = max(1.0 - abs(giTap - giPos) * 0.5, 0.0);
+				vec2 tent = max(1.0 - abs(giTap - giPos) * (i < 16 ? 0.5 : 0.125), 0.0);
 				vec4 giTapSurface = texelFetch(colortex15, giTexel, 0);
 				if (abs(giTapSurface.g) < 0.5 || any(isnan(giTapSurface)) || any(isinf(giTapSurface))) continue;
 				float dz = abs(abs(giTapSurface.r) + giView.z);
@@ -380,6 +386,7 @@ void main() {
 				gi += tapGi * localWeight;
 				giContact += abs(giTapSurface.a) * localWeight;
 				giWeight += localWeight;
+				if (i < 16) giNearest = max(giNearest, localWeight);
 			}
 			float match = giFoliage ? smoothstep(0.03, 0.45, giWeight / max(fallbackWeight, 0.000001)) : float(giWeight > 0.00001);
 			vec4 fallback = fallbackWeight > 0.00001 ? giFallback / fallbackWeight : vec4(0.0, 0.0, 0.0, 1.0);
@@ -426,7 +433,8 @@ void main() {
 	if (z0 < 1.0) color = texture2D(colortex14, texCoord).rgb;
 	#elif GI_DEBUG == 11
 	if (z0 < 1.0) {
-		ivec3 giCacheCell = ivec3(worldToVoxel(worldPos) + mat3(gbufferModelViewInverse) * giViewNormal(texCoord, giToView(vec3(texCoord, z0))) * 0.5);
+		bool giCacheThin;
+		ivec3 giCacheCell = ivec3(worldToVoxel(worldPos) + mat3(gbufferModelViewInverse) * giViewNormal(texCoord, giToView(vec3(texCoord, z0)), giCacheThin) * 0.5);
 		vec4 giCache = any(lessThan(giCacheCell, ivec3(0))) || any(greaterThanEqual(giCacheCell, ivec3(voxelVolumeSize))) ? vec4(0.0, 0.0, 0.0, -1.0) : texelFetch(giCacheSampler, giCacheCell + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), 0);
 
 		color = giCache.a < 0.0 ? vec3(1.0, 0.0, 1.0) : vec3(giCache.a);

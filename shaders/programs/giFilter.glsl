@@ -12,9 +12,16 @@ uniform sampler2D colortex14;
 uniform sampler2D colortex15;
 uniform sampler2D noisetex;
 
+uniform usampler3D voxelGiSampler;
+
 uniform mat4 gbufferProjectionInverse;
+uniform mat4 gbufferModelViewInverse;
+
+uniform vec3 cameraPosition;
 
 #include "/lib/util/ToView.glsl"
+#include "/lib/vx/voxelization.glsl"
+#include "/lib/vx/giVoxel.glsl"
 #include "/lib/vx/giNormal.glsl"
 
 void main() {
@@ -30,8 +37,10 @@ void main() {
 
     if (GI_FILTER > 0.0 && z0 > 0.56 && z0 < 1.0) {
         vec3 viewPos = giToView(vec3(coord, z0));
-        bool foliage = giIsFoliage(texture2D(colortex11, coord).r);
-        vec3 normal = foliage ? vec3(0.0, 0.0, 1.0) : giViewNormal(coord, viewPos);
+        bool thin;
+        vec3 normal = giViewNormal(coord, viewPos, thin);
+        bool foliage = thin || giIsFoliage(texture2D(colortex11, coord).r);
+        if (foliage) normal = vec3(0.0, 0.0, 1.0);
         vec2 viewScale = vec2(gbufferProjectionInverse[0].x, gbufferProjectionInverse[1].y);
         vec2 giSize = vec2(textureSize(colortex14, 0));
         float pixelSize = -viewPos.z * viewScale.y * 2.0 / giSize.y;

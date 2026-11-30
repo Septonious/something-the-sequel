@@ -21,7 +21,17 @@ vec2 giDepthCoord(vec2 giUV) {
     return (floor(giUV * viewSize - 0.5) + 0.5) / viewSize;
 }
 
-vec3 giViewNormal(vec2 coord, vec3 viewPos) {
+float giDepthScale(float depth) {
+    return gbufferProjectionInverse[2].w * (depth * 2.0 - 1.0) + gbufferProjectionInverse[3].w;
+}
+
+bool giThinAxis(float scale, float ahead, float aheadFar, float behind, float behindFar, float limit) {
+    vec4 steps = scale / vec4(ahead, aheadFar, behind, behindFar) - 1.0;
+
+    return (steps.x > limit && (steps.z > limit || steps.w > limit)) || (steps.z > limit && steps.y > limit) || (steps.x < -limit && (steps.z < -limit || steps.w < -limit)) || (steps.z < -limit && steps.y < -limit);
+}
+
+vec3 giViewNormal(vec2 coord, vec3 viewPos, out bool thin) {
     vec2 pixelSize = 1.0 / vec2(textureSize(depthtex0, 0));
     vec2 stepX = vec2(pixelSize.x, 0.0);
     vec2 stepY = vec2(0.0, pixelSize.y);
@@ -30,13 +40,68 @@ vec3 giViewNormal(vec2 coord, vec3 viewPos) {
     float depthLeft = texture2D(depthtex0, coord - stepX).r;
     float depthUp = texture2D(depthtex0, coord + stepY).r;
     float depthDown = texture2D(depthtex0, coord - stepY).r;
-    bool useRight = abs(depthRight * 2.0 - texture2D(depthtex0, coord + stepX * 2.0).r - depth) < abs(depthLeft * 2.0 - texture2D(depthtex0, coord - stepX * 2.0).r - depth);
-    bool useUp = abs(depthUp * 2.0 - texture2D(depthtex0, coord + stepY * 2.0).r - depth) < abs(depthDown * 2.0 - texture2D(depthtex0, coord - stepY * 2.0).r - depth);
+    float depthRightFar = texture2D(depthtex0, coord + stepX * 2.0).r;
+    float depthLeftFar = texture2D(depthtex0, coord - stepX * 2.0).r;
+    float depthUpFar = texture2D(depthtex0, coord + stepY * 2.0).r;
+    float depthDownFar = texture2D(depthtex0, coord - stepY * 2.0).r;
+    bool useRight = abs(depthRight * 2.0 - depthRightFar - depth) < abs(depthLeft * 2.0 - depthLeftFar - depth);
+    bool useUp = abs(depthUp * 2.0 - depthUpFar - depth) < abs(depthDown * 2.0 - depthDownFar - depth);
+    float thinLimit = 8.0 * gbufferProjectionInverse[1].y * pixelSize.y;
+
+    thin = giThinAxis(giDepthScale(depth), giDepthScale(depthRight), giDepthScale(depthRightFar), giDepthScale(depthLeft), giDepthScale(depthLeftFar), thinLimit) || giThinAxis(giDepthScale(depth), giDepthScale(depthUp), giDepthScale(depthUpFar), giDepthScale(depthDown), giDepthScale(depthDownFar), thinLimit);
+
     vec3 horizontal = useRight ? giToView(vec3(coord + stepX, depthRight)) - viewPos : viewPos - giToView(vec3(coord - stepX, depthLeft));
     vec3 vertical = useUp ? giToView(vec3(coord + stepY, depthUp)) - viewPos : viewPos - giToView(vec3(coord - stepY, depthDown));
     vec3 normal = normalize(cross(horizontal, vertical));
 
-    return faceforward(normal, viewPos, normal);
+    normal = faceforward(normal, viewPos, normal);
+
+    vec3 blockDirection = mat3(gbufferModelViewInverse) * viewPos;
+    vec3 blockPos = worldToVoxel(blockDirection + gbufferModelViewInverse[3].xyz);
+
+    if (isInsideVoxelVolume(blockPos)) {
+        vec3 plane = floor(blockPos + 0.5);
+        vec3 gap = abs(blockPos - plane);
+        vec3 lean = thin ? vec3(0.0) : abs(mat3(gbufferModelViewInverse) * normal) * 0.05;
+        float fit = 0.0;
+        int face = -1;
+        bool solid = false;
+
+        for (int i = 0; i < 3; i++) {
+            if (gap[i] >= 0.05) continue;
+
+            ivec3 cell = ivec3(floor(blockPos));
+
+            cell[i] = int(plane[i]) - int(blockDirection[i] <= 0.0);
+
+            if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) continue;
+
+            uint word = texelFetch(voxelGiSampler, cell, 0).r;
+
+            if (word == 0u || (word >> 31u) != 0u) continue;
+
+            bool holed = (word >> 28u) < 4u || giVoxelLeaves(word);
+
+            if (!holed && gap[i] >= 0.004 - viewPos.z * 0.0002) continue;
+
+            solid = solid || !holed;
+
+            if (0.05 - gap[i] + lean[i] > fit) {
+                fit = 0.05 - gap[i] + lean[i];
+                face = i;
+            }
+        }
+
+        if (face >= 0 && (thin || !solid)) {
+            vec3 faceNormal = vec3(gbufferModelViewInverse[0][face], gbufferModelViewInverse[1][face], gbufferModelViewInverse[2][face]);
+
+            thin = false;
+
+            return faceforward(faceNormal, viewPos, faceNormal);
+        }
+    }
+
+    return normal;
 }
 
 int giFace(vec3 normal) {

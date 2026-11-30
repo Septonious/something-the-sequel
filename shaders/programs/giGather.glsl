@@ -252,7 +252,9 @@ vec4 giScreenTrace(vec3 viewPos, vec3 viewNormal, vec3 viewDirection, float fade
             vec3 radiance = max(pow(max(texture2D(colortex0, rayCoord).rgb, vec3(0.0)), vec3(2.2)) - texture2D(colortex10, rayCoord).rgb / (1.0 - float(sceneSurface.r > 0.5) * 0.35), vec3(0.0)) * (sceneSurface.b > 0.0 ? GI_SUN_BOUNCE : 1.0);
 
             vec4 priorSurface = texelFetch(colortex15, clamp(previousTexel, ivec2(0), textureSize(colortex15, 0) - 1), 0);
-            int sceneFace = giIsFoliage(sceneSurface.r) ? 6 : giFace(mat3(gbufferModelViewInverse) * giViewNormal(rayCoord, scenePos));
+            bool sceneThin;
+            vec3 sceneNormal = mat3(gbufferModelViewInverse) * giViewNormal(rayCoord, scenePos, sceneThin);
+            int sceneFace = sceneThin || giIsFoliage(sceneSurface.r) ? 6 : giFace(sceneNormal);
             if (previousClip.w > 0.0 && clamp(previousCoord, 0.0, 1.0) == previousCoord && abs(priorSurface.g) >= 0.5 && giStoredFace(priorSurface) == sceneFace && abs(abs(priorSurface.r) + previousView.z) < 0.025 - previousView.z * 0.01) {
                 vec3 receptor = texture2D(colortex13, rayCoord).rgb;
                 vec4 previousGi = max(texelFetch(colortex14, previousTexel, 0), vec4(0.0));
@@ -441,8 +443,9 @@ void main() {
     #endif
 
     if (traced) {
-        bool foliage = giIsFoliage(texture2D(colortex11, coord).r);
-        vec3 worldNormal = foliage ? vec3(0.0, 1.0, 0.0) : mat3(gbufferModelViewInverse) * giViewNormal(coord, viewPos);
+        bool thin;
+        vec3 worldNormal = mat3(gbufferModelViewInverse) * giViewNormal(coord, viewPos, thin);
+        bool foliage = thin || giIsFoliage(texture2D(colortex11, coord).r);
         if (foliage || any(isnan(worldNormal))) worldNormal = vec3(0.0, 1.0, 0.0);
 
         giSeed = uint(gl_FragCoord.x) * 1973u + uint(gl_FragCoord.y) * 9277u;
