@@ -14,10 +14,8 @@ uniform usampler3D quadHashSampler;
 
 layout(r32ui) uniform uimage3D voxel_gi_img;
 layout(r32ui) uniform uimage3D light_grid_img;
-#ifdef GI_ASVGF
 layout(r16f) uniform image3D gi_reactive_img;
 uniform vec3 cameraPosition, previousCameraPosition;
-#endif
 layout(rgba32ui) uniform uimage3D quad_pool_img;
 
 layout(std430, binding = 0) buffer giSurfaceList {
@@ -45,7 +43,6 @@ void main() {
 	if (slotIndex < gridSize.x * gridSize.y * gridSize.z) {
 		ivec3 grid = ivec3(slotIndex % gridSize.x, (slotIndex / gridSize.x) % gridSize.y, slotIndex / (gridSize.x * gridSize.y));
 
-		#ifdef GI_ASVGF
 		// A small coarse-grid dilation is far cheaper than a light search per pixel.
 		// A nearby edit is only a hint: correlated probes decide strong rejection.
 		float reactive = 0.0;
@@ -84,7 +81,6 @@ void main() {
 		float recovery = max(reactive, previous * 0.88);
 		ivec3 writeOffset = ivec3((1 + (frameCounter & 1)) * gridSize.x, 0, 0);
 		imageStore(gi_reactive_img, grid + writeOffset, vec4(recovery > 0.025 ? recovery : 0.0));
-		#endif
 		if ((imageLoad(light_grid_img, ivec3(grid.x * GI_LIGHT_STRIDE, grid.yz)).r & 0x7FFFFFFFu) != 0u) {
 			for (int i = 0; i < 125; i++) {
 				ivec3 neighbour = grid + ivec3(i % 5, (i / 5) % 5, i / 25) - 2;

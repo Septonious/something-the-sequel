@@ -178,7 +178,7 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define GI_RAY_RATE 1 //[1 2 4]
 #define GI_REUSE
 //#define GI_SPATIAL_REUSE
-#define GI_ASVGF
+//#define GI_ASVGF
 #if defined GI_REUSE && defined GI_ASVGF && !defined GI_SPATIAL_REUSE
 #define GI_COMPACT_HISTORY
 #endif
@@ -188,11 +188,7 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define GI_LEAF_PASS 0.50 //[0.00 0.25 0.50 0.75 1.00]
 #define GI_CACHE_RANGE 0.20 //[0.00 0.10 0.20 0.30 0.40 0.50 0.75 1.00]
 // One additional word in each cleared light-grid cell holds the emitter edit bit.
-#ifdef GI_ASVGF
 #define GI_LIGHT_STRIDE 17
-#else
-#define GI_LIGHT_STRIDE 16
-#endif
 #define GI_DEBUG 0 //[0 1 2 3 4 5 6 7 8 9 11 12]
 
 // Tonemap //

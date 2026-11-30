@@ -77,8 +77,8 @@ uniform float frameTimeCounter;
 #include "/lib/vx/giNormal.glsl"
 #ifdef GI_ASVGF
 #include "/lib/vx/giGradient.glsl"
-#include "/lib/vx/giReactive.glsl"
 #endif
+#include "/lib/vx/giReactive.glsl"
 
 ivec3 giGuideCell(uint code) {
     return ivec3(code & 255u, (code >> 8u) & 127u, (code >> 15u) & 255u);
@@ -497,11 +497,11 @@ void main() {
 
         face = foliage ? 6 : giFace(worldNormal);
         float temporalChange = 0.0;
-        #ifdef GI_ASVGF
         editHint = inVolume ? giEditConfidence(voxelPos) : 0.0;
+        #ifdef GI_ASVGF
         if (inVolume && !foliage) gradientChange = giGradConfidence(ivec2(gl_FragCoord.xy), textureSize(colortex14, 0), worldPos, worldNormal, -viewPos.z * gbufferProjectionInverse[1].y * 2.0 / float(textureSize(colortex14, 0).y), face);
-        temporalChange = max(gradientChange * 0.25, editHint * 0.65);
         #endif
+        temporalChange = max(gradientChange * 0.25, editHint * 0.65);
 
         #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
         float storeScale = exp2(-clamp(round(log2(-viewPos.z * gbufferProjectionInverse[1].y * 8.0 / float(textureSize(colortex14, 0).y))), -4.0, 0.0));
@@ -782,7 +782,6 @@ void main() {
             }
         }
 
-        #ifdef GI_ASVGF
         // A persistent low-confidence gradient is not a sequence of new edits.
         float previousReaction = reprojected ? clamp(historyTrack.a - 1.0, 0.0, 1.0) : 0.0;
         if (editHint < 0.1 && previousReaction > 0.10 && temporalChange < previousReaction + 0.15) temporalChange = 0.0;
@@ -805,13 +804,10 @@ void main() {
                 }
             }
         }
-        #endif
 
         // Retain a short recovery window after a detected lighting change.
         float reactiveHistory = temporalChange;
-        #ifdef GI_ASVGF
         if (reprojected && historyTrack.a >= 1.0) reactiveHistory = max(reactiveHistory, clamp(historyTrack.a - 1.0, 0.0, 1.0) * 0.90);
-        #endif
 
         #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
         float historyCap = 250.0;
@@ -840,13 +836,11 @@ void main() {
 
             warm = ownState.a < -1.5 ? 2 : (ownState.a < -0.5 ? 1 : 0);
 
-            #ifdef GI_ASVGF
             if (temporalChange > 0.15 && (historyTrack.a < 1.15 || temporalChange > clamp(historyTrack.a - 1.0, 0.0, 1.0) + 0.15 || warm == 2)) {
                 ownPoint = vec4(0.0);
                 ownState = vec4(0.0);
                 warm = 1;
             }
-            #endif
             if (warm != 0 && ownState.b >= reuseCap) {
                 vec4 shownTap = imageLoad(gi_far_img, min(reuseTap, farSize - 1) + farSize * ivec2(3, 2));
 
@@ -1451,8 +1445,11 @@ void main() {
             trackState.a = 1.0 + reactiveHistory;
             trackState.r = floodNow; // Compare consecutive measurements, not a delayed moving average.
         }
-        #elif defined GI_REUSE
+        #else
+        if (trackState.a >= 0.0) trackState.a = 1.0 + reactiveHistory;
+        #ifdef GI_REUSE
         trackState.b = restoreValue >= 0.0 ? restoreValue : checkValue;
+        #endif
         #endif
         uvec4 guideState = uvec4(0u, 0u, 0u, floatBitsToUint(guideSample) & ~7u);
 
