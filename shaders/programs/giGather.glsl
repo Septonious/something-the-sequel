@@ -472,12 +472,18 @@ void main() {
 
         #ifdef GI_REUSE
         float storeScale = exp2(-clamp(round(log2(-viewPos.z * gbufferProjectionInverse[1].y * 8.0 / float(textureSize(colortex14, 0).y))), -4.0, 0.0));
-        ivec3 storeCell = ivec3(floor(cameraPosition)) * int(storeScale) + ivec3(floor((worldPos + fract(cameraPosition) - worldNormal * 0.01) * storeScale + (vec3(giRandom(), giRandom(), giRandom()) - 0.5) * (1.0 - abs(worldNormal))));
+        ivec3 storeLocal = ivec3(floor((worldPos + fract(cameraPosition) - worldNormal * 0.01) * storeScale + (vec3(giRandom(), giRandom(), giRandom()) - 0.5) * (1.0 - abs(worldNormal))));
+        ivec3 storeCell = ivec3(floor(cameraPosition)) * int(storeScale) + storeLocal;
+        vec3 storeAnchor = (vec3(storeLocal) + 0.5) / storeScale + voxelVolumeSize * 0.5;
         uint storeHash = (uint(storeCell.x) * 73856093u) ^ (uint(storeCell.y) * 19349663u) ^ (uint(storeCell.z) * 83492791u) ^ (uint(face) * 2654435761u) ^ (uint(storeScale) * 668265263u);
-        int storeWidth = farSize.x * 3 / 2;
+        int storeWidth = farSize.x;
         int storeSlot = int(storeHash % uint(storeWidth * farSize.y));
-        ivec2 storeTexel = ivec2((storeSlot % storeWidth) * 2, farSize.y * 2 + storeSlot / storeWidth);
+        ivec2 storeTexel = ivec2((storeSlot % storeWidth) * 3, farSize.y * 2 + storeSlot / storeWidth);
         float storeCheck = float((storeHash * 2246822519u) >> 8u);
+        vec4 restorePoint = vec4(0.0);
+        float restoreLight = 0.0;
+        float restoreValue = -1.0;
+        bool restoreTurn = false;
         int warm = 1;
         #endif
 
@@ -649,6 +655,13 @@ void main() {
                 history = vec4(0.0, 64.0, storedSurface.g, storedSurface.b);
                 warm = 2;
 
+                vec4 storedPoint = imageLoad(gi_far_img, storeTexel + ivec2(2, 0));
+
+                if (GI_RAY_RATE == 1 && storedPoint.a >= 0.0 && !any(isnan(storedPoint)) && !any(isinf(storedPoint))) {
+                    restorePoint = vec4(storedPoint.a < 5.5 ? storeAnchor + storedPoint.xyz : storedPoint.xyz, floor(storedPoint.a));
+                    restoreLight = 0.00001 * exp2(fract(storedPoint.a) * 32.0);
+                }
+
                 if (storedSurface.a > 0.0 && floodNow >= 0.0) historyTrack.r = storedSurface.a;
             } else {
                 history.g = 0.0;
@@ -741,8 +754,40 @@ void main() {
                 warm = 0;
             }
 
+            float restoreStage = GI_RAY_RATE == 1 && warm == 2 && ownState.b > 0.5 && ownState.b < 2.5 ? (ownState.b < 1.5 ? 7.0 : 10.0) : -8.0;
+
+            if (restoreStage > 0.0) {
+                float restoreSum = 0.0;
+                float restoreCount = 0.0;
+
+                for (int i = 0; i < 16; i++) {
+                    float angle = float(i) * 2.39996323;
+                    ivec2 tap = clamp(reuseTap + ivec2(round(vec2(cos(angle), sin(angle)) * (sqrt((float(i) + 0.5) / 16.0) * (restoreStage < 8.0 ? 24.0 : 8.0)))), ivec2(0), farSize - 1);
+                    float tapCheck = imageLoad(gi_far_img, tap + farRead + trackColumn).b - restoreStage;
+
+                    if (tapCheck >= 0.0 && tapCheck <= 1.0) {
+                        restoreSum += tapCheck;
+                        restoreCount += 1.0;
+                    }
+                }
+
+                if (restoreStage < 8.0) {
+                    restoreValue = restoreCount > 3.5 ? 10.0 + restoreSum / restoreCount : 0.0;
+                } else if (restoreSum < giCheckBand * restoreCount) {
+                    warm = 1;
+                    history = vec4(0.0, 0.0, 0.0, 1.0 / 32.25);
+                    historyGi = vec4(0.0);
+                    historyFar = vec4(0.0);
+                }
+            }
+
             ownState.b = min(ownState.b, reuseCap);
             ownState.b = max(ownState.b * (1.0 - historyCut) * sampleKeep, min(ownState.b, 1.0));
+            ownDirection = giReuseDirection(ownPoint, origin);
+            ownShare = giCosinePdf(worldNormal, ownDirection);
+        } else if (restoreLight > 0.0) {
+            ownPoint = restorePoint;
+            ownState = vec4(restoreLight, 1.0, 1.0, -2.0);
             ownDirection = giReuseDirection(ownPoint, origin);
             ownShare = giCosinePdf(worldNormal, ownDirection);
         }
@@ -797,7 +842,11 @@ void main() {
         bool darkTurn = false;
         bool checkTurn = checkPhase == 0 && reprojected && warm == 0 && inVolume && ownState.r > 0.0 && ownState.b > 0.0 && (ownPoint.a < 5.5 || ownPoint.a > 6.5) && cameraPosition == previousCameraPosition && gbufferModelView == gbufferPreviousModelView;
 
-        if (checkTurn) reuseTurn = true;
+        restoreTurn = !reprojected && warm == 2 && restoreLight > 0.0 && inVolume;
+
+        if (checkTurn || restoreTurn) reuseTurn = true;
+
+        if (restoreTurn) checkTurn = true;
 
         if (reuseTurn) {
             vec4 tapPoints[giReuseTaps + 1];
@@ -864,6 +913,7 @@ void main() {
             if (!(reuseSum > 0.0) || !(reuseRadiance > 0.0)) {
                 reuseTurn = false;
                 checkTurn = false;
+                restoreTurn = false;
                 darkTurn = reuseCount > 0.0;
             }
         }
@@ -1124,9 +1174,13 @@ void main() {
         float tracedShare = giCosinePdf(worldNormal, direction);
         float checkValue = checkPhase == 1 && checkCount > 0.0 ? 4.0 + checkSum / checkCount : 0.0;
 
-        if (checkTurn && screenHit.a < 0.0 && !(hit && giVoxelLeaves(hitWord))) checkValue = 1.0 + clamp(radiance / ownState.r, 0.0, 2.0);
+        if (checkTurn && screenHit.a < 0.0 && !(hit && giVoxelLeaves(hitWord)) && !(restoreTurn && hit && (ownPoint.a > 6.5 || hitDistance < distance(ownPoint.xyz, origin) - 0.02 - 0.01 * hitDistance))) checkValue = (restoreTurn ? 7.0 : 1.0) + clamp(radiance / ownState.r, 0.0, restoreTurn ? 1.0 : 2.0);
 
-        if (reuseTurn) {
+        if (restoreTurn) {
+            candidateWeight = 0.0;
+            keptPoint = vec4(0.0);
+            keptState.b = 1.0;
+        } else if (reuseTurn) {
             if (radiance > 2.0 * reuseRadiance) sampleWeight *= 2.0 * reuseRadiance / radiance;
 
             candidateWeight = 0.0;
@@ -1142,7 +1196,7 @@ void main() {
             float tracedWeight = radiance * sampleWeight;
             float mergedSum = tracedWeight + ownWeight;
 
-            keptState.b = ownState.b + 1.0;
+            keptState.b = reprojected ? ownState.b + 1.0 : 1.0;
 
             if (tracedWeight > 0.0 && giRandom() * mergedSum < tracedWeight) {
                 if (tracedShare > 0.0) keptState.rg = vec2(radiance, mergedSum / (keptState.b * radiance * tracedShare));
@@ -1249,7 +1303,7 @@ void main() {
         if (trackState.a >= 0.0 && historyTrack.a >= 0.0) trackState.g = mix(historyTrack.g, lampSample, min(traceStep / (clamp(history.g, 0.0, 250.0) + 1.0), 1.0));
 
         #ifdef GI_REUSE
-        trackState.b = checkValue;
+        trackState.b = restoreValue >= 0.0 ? restoreValue : checkValue;
         #endif
 
         uvec4 guideState = uvec4(0u, 0u, 0u, floatBitsToUint(guideSample) & ~7u);
@@ -1267,6 +1321,7 @@ void main() {
         if (history.g > 32.0 && warm == 0 && ((int(gl_FragCoord.x) + int(gl_FragCoord.y) + frameCounter) & 7) == 0) {
             imageStore(gi_far_img, storeTexel, historyGi);
             imageStore(gi_far_img, storeTexel + ivec2(1, 0), vec4(storeCheck, max(history.b, 0.0), inverseHitDistance, trackState.a < 0.0 ? 0.0 : trackState.r + 0.000001));
+            imageStore(gi_far_img, storeTexel + ivec2(2, 0), keptState.r > 0.0 && (keptPoint.a < 5.5 || keptPoint.a > 6.5) ? vec4(keptPoint.a < 5.5 ? keptPoint.xyz - storeAnchor : keptPoint.xyz, floor(keptPoint.a + 0.5) + clamp(log2(keptState.r / 0.00001) / 32.0, 0.0, 0.999)) : vec4(0.0, 0.0, 0.0, -1.0));
         }
         #endif
 
