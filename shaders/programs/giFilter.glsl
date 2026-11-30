@@ -11,9 +11,6 @@ uniform sampler2D colortex11;
 uniform sampler2D colortex14;
 uniform sampler2D colortex15;
 uniform sampler2D noisetex;
-#ifdef GI_ASVGF
-uniform sampler2D giFarSampler;
-#endif
 
 uniform mat4 gbufferProjectionInverse;
 
@@ -53,34 +50,12 @@ void main() {
         float blockLuminance = surface.b;
         float inverseHitDistance = abs(surface.a);
         float weightSum = 1.0;
-        #ifdef GI_ASVGF
-        #ifdef GI_COMPACT_HISTORY
-        ivec2 trackSize = textureSize(giFarSampler, 0) / ivec2(2, 3);
-        ivec2 trackOffset = ivec2(trackSize.x, (frameCounter & 1) * trackSize.y);
-        #elif defined GI_REUSE
-        ivec2 trackSize = textureSize(giFarSampler, 0) / ivec2(4, 3);
-        ivec2 trackOffset = ivec2(trackSize.x * 3, (frameCounter & 1) * trackSize.y);
-        #else
-        ivec2 trackSize = textureSize(giFarSampler, 0) / ivec2(2, 2);
-        ivec2 trackOffset = ivec2(trackSize.x, (frameCounter & 1) * trackSize.y);
-        #endif
-        ivec2 centerPixel = clamp(ivec2(texCoord * giSize), ivec2(0), trackSize - 1);
-        vec4 track = texelFetch(giFarSampler, centerPixel + trackOffset, 0);
-        const vec3 lum = vec3(0.2126, 0.7152, 0.0722);
-        float centerLum = dot(gi.rgb, lum);
-        float variance = max(track.b - centerLum * centerLum, 0.0);
-        float sigma = sqrt(variance) + max(0.03, centerLum * 0.15);
-        float change = clamp(track.a - 1.0, 0.0, 1.0);
-        #endif
         int taps = foliage ? 24 : 12;
 
         for (int i = 0; i < taps; i++) {
             float angle = rotation + float(i) * 2.39996323;
             vec3 tapView = viewPos + (tangent * cos(angle) + bitangent * sin(angle)) * (sqrt((float(i) + 0.5) / float(taps)) * radius);
             vec2 tapCoord = (floor((tapView.xy / (-tapView.z * viewScale) * 0.5 + 0.5 + giJitterUV(frameCounter) + texCoord - coord) * giSize) + 0.5) / giSize;
-            #ifdef GI_ASVGF
-            if (any(lessThan(tapCoord, vec2(0.0))) || any(greaterThanEqual(tapCoord, vec2(1.0)))) continue;
-            #endif
             vec4 tapSurface = texture2D(colortex15, tapCoord);
 
             if (abs(tapSurface.g) < 0.5 || giStoredFace(tapSurface) != face || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;
@@ -94,16 +69,6 @@ void main() {
             vec4 tapGi = texture2D(colortex14, tapCoord);
             if (any(isnan(tapGi)) || any(isinf(tapGi))) continue;
 
-            #ifdef GI_ASVGF
-            ivec2 tapPixel = ivec2(tapCoord * giSize);
-            if (any(greaterThanEqual(tapPixel, trackSize))) continue;
-            if (track.a >= 0.0 && abs(surface.g) > 4.0 && !foliage) {
-                vec4 tapTrack = texelFetch(giFarSampler, tapPixel + trackOffset, 0);
-                if (tapTrack.a >= 0.0) weight *= exp(-abs(dot(tapGi.rgb, lum) - centerLum) / (3.0 * sigma));
-            }
-            // Avoid a second age penalty that isolates freshly reset receivers.
-            if (change > 0.15) weight = mix(weight, max(weight, clamp(1.0 - offset, 0.0, 1.0) * blur * 0.5), change);
-            #endif
             gi += tapGi * weight;
             blockLuminance += tapSurface.b * weight;
             inverseHitDistance += abs(tapSurface.a) * weight;

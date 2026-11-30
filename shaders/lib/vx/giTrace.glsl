@@ -438,13 +438,8 @@ vec3 giHitRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, vec3
 	vec4 floodfill = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, giHitOwner, 0) : texelFetch(floodfillSampler, giHitOwner, 0);
 	vec3 blockLight = floodfill.a > 1.5 && (floodfill.a < 199.5 || floodfill.a > 216.5) ? pow(floodfill.rgb, vec3(1.0 / FLOODFILL_RADIUS)) * FLOODFILL_BRIGHTNESS * (giVoxelNonFull(hitWord) ? 10.0 : 2.0) : vec3(0.0);
 
-	#ifdef GI_GRADIENT_TRACE
-	// Replay direct emission and visibility, not the independently updated Monte Carlo cache.
-	vec3 ambient = ambientCol * clamp(skyLight * 8.0, 0.0, 1.0);
-	#else
 	vec4 cached = giCacheFetch(hitCell + hitFace);
 	vec3 ambient = cached.a < 0.0 ? vec3(0.0) : ambientCol * cached.a * clamp(skyLight * 8.0, 0.0, 1.0) + cached.rgb * GI_MULTI_BOUNCE;
-	#endif
 	vec3 lighting = mix(ambient, lightCol * (0.15 + skyLight * 0.85) * sunBounce, sunLight) + blockLight;
 	vec3 surface = giVoxelAlbedo(hitWord) * vanillaDiffuse;
 

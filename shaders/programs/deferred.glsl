@@ -340,13 +340,8 @@ void main() {
 			vec3 giSurface = texture2D(colortex11, texCoord).rgb;
 			vec2 giSize = vec2(textureSize(colortex14, 0));
 			#ifdef GI_REUSE
-			#ifdef GI_COMPACT_HISTORY
-			ivec2 shownSize = textureSize(giFarSampler, 0) / ivec2(2, 3);
-			ivec2 shownOffset = shownSize * ivec2(1, 2);
-			#else
 			ivec2 shownSize = textureSize(giFarSampler, 0) / ivec2(4, 3);
 			ivec2 shownOffset = shownSize * ivec2(3, 2);
-			#endif
 			#endif
 			vec2 giPos = (texCoord * vec2(textureSize(depthtex0, 0)) - (float(GI_RESOLUTION / 4) + 0.5)) / float(GI_RESOLUTION);
 			vec2 giBase = floor(giPos) - 1.0;

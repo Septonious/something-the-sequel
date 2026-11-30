@@ -15,7 +15,6 @@ uniform usampler3D quadHashSampler;
 layout(r32ui) uniform uimage3D voxel_gi_img;
 layout(r32ui) uniform uimage3D light_grid_img;
 layout(r16f) uniform image3D gi_reactive_img;
-uniform vec3 cameraPosition, previousCameraPosition;
 layout(rgba32ui) uniform uimage3D quad_pool_img;
 
 layout(std430, binding = 0) buffer giSurfaceList {
@@ -60,27 +59,6 @@ void main() {
 		}
 		imageStore(gi_reactive_img, grid, vec4(reactive));
 
-		// Surface-cache work is staggered over four (or sixteen) frames. Keep
-		// the edit signal alive in a separate, tiny ping-pong grid for that work.
-		float previous = 0.0;
-		if (frameCounter > 1) {
-			vec3 previousGrid = vec3(grid) + (floor(cameraPosition) - floor(previousCameraPosition)) / 16.0;
-			ivec3 previousBase = ivec3(floor(previousGrid));
-			vec3 blend = fract(previousGrid);
-			ivec3 readOffset = ivec3((2 - (frameCounter & 1)) * gridSize.x, 0, 0);
-
-			for (int i = 0; i < 8; i++) {
-				ivec3 offset = ivec3(i & 1, (i >> 1) & 1, i >> 2);
-				ivec3 tap = previousBase + offset;
-				if (any(lessThan(tap, ivec3(0))) || any(greaterThanEqual(tap, gridSize))) continue;
-				vec3 weight = mix(1.0 - blend, blend, vec3(offset));
-				float value = imageLoad(gi_reactive_img, tap + readOffset).r;
-				if (!isnan(value) && !isinf(value)) previous += clamp(value, 0.0, 1.0) * weight.x * weight.y * weight.z;
-			}
-		}
-		float recovery = max(reactive, previous * 0.88);
-		ivec3 writeOffset = ivec3((1 + (frameCounter & 1)) * gridSize.x, 0, 0);
-		imageStore(gi_reactive_img, grid + writeOffset, vec4(recovery > 0.025 ? recovery : 0.0));
 		if ((imageLoad(light_grid_img, ivec3(grid.x * GI_LIGHT_STRIDE, grid.yz)).r & 0x7FFFFFFFu) != 0u) {
 			for (int i = 0; i < 125; i++) {
 				ivec3 neighbour = grid + ivec3(i % 5, (i / 5) % 5, i / 25) - 2;

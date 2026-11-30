@@ -70,28 +70,6 @@ vec3 lightDirection = sunDirection * ((timeAngle < 0.5325 || timeAngle > 0.9675)
 #include "/lib/color/lightColor.glsl"
 #include "/lib/vx/voxelization.glsl"
 #include "/lib/vx/giVoxel.glsl"
-#ifdef GI_ASVGF
-#include "/lib/vx/giReactive.glsl"
-#ifdef GI_CACHE_SURFACE
-
-float giCacheEditConfidence(vec3 position) {
-	ivec3 size = textureSize(giReactiveSampler, 0) / ivec3(3, 1, 1);
-	vec3 grid = position / 16.0 - 0.5;
-	ivec3 base = ivec3(floor(grid));
-	vec3 blend = fract(grid);
-	ivec3 bank = ivec3((1 + (frameCounter & 1)) * size.x, 0, 0);
-	float result = 0.0;
-
-	for (int i = 0; i < 8; i++) {
-		ivec3 offset = ivec3(i & 1, (i >> 1) & 1, i >> 2);
-		vec3 weight = mix(1.0 - blend, blend, vec3(offset));
-		result += texelFetch(giReactiveSampler, clamp(base + offset, ivec3(0), size - 1) + bank, 0).r * weight.x * weight.y * weight.z;
-	}
-
-	return clamp(result, 0.0, 1.0);
-}
-#endif
-#endif
 
 #ifdef GI_CACHE_TRACE
 #include "/lib/vx/giWanted.glsl"
@@ -212,17 +190,6 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
 	}
 
 	float cacheAlpha = dense ? 0.0625 : 0.03125;
-	#ifdef GI_ASVGF
-	ivec3 prior = pos + ivec3(floor(cameraPosition) - floor(previousCameraPosition));
-	if (all(greaterThanEqual(prior, ivec3(0))) && all(lessThan(prior, ivec3(voxelVolumeSize)))) {
-		vec3 nowFlood = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, pos, 0).rgb : texelFetch(floodfillSampler, pos, 0).rgb;
-		vec3 oldFlood = (frameCounter & 1) == 0 ? texelFetch(floodfillSampler, prior, 0).rgb : texelFetch(floodfillSamplerCopy, prior, 0).rgb;
-		float change = maxOf(abs(nowFlood - oldFlood)) / max(max(maxOf(nowFlood), maxOf(oldFlood)), 0.0002);
-		float falling = float(maxOf(nowFlood) < maxOf(oldFlood));
-		cacheAlpha = mix(cacheAlpha, mix(0.20, 0.35, falling), smoothstep(0.15, 0.75, change));
-	}
-	cacheAlpha = max(cacheAlpha, 0.20 * giCacheEditConfidence(vec3(pos) + 0.5));
-	#endif
 	cache = cache.a < 0.0 ? current / float(pairs) : mix(cache, current / float(pairs), cacheAlpha);
 	#endif
 

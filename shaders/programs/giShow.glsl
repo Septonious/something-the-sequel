@@ -35,38 +35,18 @@ void main() {
     #if defined GI && defined GI_REUSE
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     ivec2 giPixels = textureSize(colortex14, 0);
-    #ifdef GI_COMPACT_HISTORY
-    ivec2 shownSize = imageSize(gi_far_img) / ivec2(2, 3);
-    ivec2 scratch = ivec2(0, shownSize.y * 2);
-    ivec2 shownOffset = ivec2(shownSize.x, shownSize.y * 2);
-    ivec2 trackColumn = ivec2(shownSize.x, 0);
-    #else
     ivec2 shownSize = imageSize(gi_far_img) / ivec2(4, 3);
     ivec2 scratch = ivec2(shownSize.x, (1 - (frameCounter & 1)) * shownSize.y);
     ivec2 shownOffset = shownSize * ivec2(3, 2);
-    ivec2 trackColumn = ivec2(shownSize.x * 3, 0);
-    #endif
 
     if (any(greaterThanEqual(pixel, min(giPixels, shownSize)))) return;
 
     vec4 surface = texelFetch(colortex15, pixel, 0);
-    #ifndef GI_ASVGF
     ivec2 stateRow = ivec2(shownSize.x * 2, (frameCounter & 1) * shownSize.y);
     float warm = imageLoad(gi_far_img, pixel + stateRow).a;
-    #endif
     float age = abs(surface.g);
-    #ifdef GI_ASVGF
-    vec4 track = imageLoad(gi_far_img, pixel + trackColumn + ivec2(0, (frameCounter & 1) * shownSize.y));
-    float change = clamp(track.a - 1.0, 0.0, 1.0);
-    #endif
     float accumulationLength = clamp(0.75 / max(frameTime, 0.001), 31.0, 250.0) * (GI_ACCUMULATION / 0.75);
-    #ifdef GI_ASVGF
-    float wideBlend = max(1.0 - smoothstep(8.0, 32.0, age), change * 0.5);
-    float widePixels = wideBlend > 0.001 ? min(48.0 / sqrt(max(age, 4.0)), 24.0) : 0.0;
-    #else
-    float wideBlend = 1.0;
     float widePixels = warm < -1.5 ? 6.0 : (warm < -0.5 ? min(96.0 / sqrt(clamp(age, 4.0, max(accumulationLength * 0.5, 4.0))), 48.0) : 0.0);
-    #endif
 
     #if GI_SHOW_PASS == 0
     vec4 shown = texelFetch(colortex14, pixel, 0);
@@ -133,32 +113,17 @@ void main() {
                 #endif
                 if (any(isnan(tapGi)) || any(isinf(tapGi))) continue;
 
-                #ifdef GI_ASVGF
-                if (change > 0.0) {
-                    vec4 tapTrack = imageLoad(gi_far_img, tap + trackColumn + ivec2(0, (frameCounter & 1) * shownSize.y));
-                    float tapChange = clamp(tapTrack.a - 1.0, 0.0, 1.0);
-                    // Reactive neighbors help bootstrap without stale ones dominating.
-                    weight = mix(weight, clamp(1.0 - offset, 0.0, 1.0) * tapShare * max(0.1, tapChange), change);
-                }
-                #endif
-
-                #ifdef GI_ASVGF
-                // Reactive weighting above already suppresses stale neighbors; do not suppress young samples twice.
-                #endif
                 wideGi += tapGi * weight;
                 wideSum += weight;
             }
 
             #if GI_SHOW_PASS == 1
             float centerWeight = min(age, 64.0) * 9.0;
-            #ifdef GI_ASVGF
-            centerWeight *= mix(1.0, 0.25, change);
-            #endif
             wideGi += shown * centerWeight;
             wideSum += centerWeight;
             #endif
 
-            shown = mix(shown, wideGi / wideSum, wideBlend);
+            shown = wideGi / wideSum;
         }
     }
 

@@ -217,13 +217,8 @@ void main() {
         float giFade = giVolumeFade(worldPos);
 
         #ifdef GI_REUSE
-        #ifdef GI_COMPACT_HISTORY
-        ivec2 giShownSize = textureSize(giFarSampler, 0) / ivec2(2, 3);
-        ivec2 giShownAtlasOffset = giShownSize * ivec2(1, 2);
-        #else
         ivec2 giShownSize = textureSize(giFarSampler, 0) / ivec2(4, 3);
         ivec2 giShownAtlasOffset = giShownSize * ivec2(3, 2);
-        #endif
         vec2 giShownPos = screenPos.xy * vec2(giShownSize) - 0.5;
         ivec2 giShownBase = ivec2(floor(giShownPos));
         vec2 giShownBlend = giShownPos - vec2(giShownBase);

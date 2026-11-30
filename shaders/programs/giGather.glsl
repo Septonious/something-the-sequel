@@ -75,9 +75,6 @@ uniform float frameTimeCounter;
 
 #include "/lib/vx/giTrace.glsl"
 #include "/lib/vx/giNormal.glsl"
-#ifdef GI_ASVGF
-#include "/lib/vx/giGradient.glsl"
-#endif
 #include "/lib/vx/giReactive.glsl"
 
 ivec3 giGuideCell(uint code) {
@@ -130,7 +127,7 @@ bool giCellEmits(ivec3 cell) {
     return light.a > 1.5 && (light.a < 199.5 || light.a > 216.5) && maxOf(light.rgb) > 0.0;
 }
 
-#if defined GI_REUSE && !defined GI_COMPACT_HISTORY
+#ifdef GI_REUSE
 const float giReuseSpread = 0.3;
 const float giReuseRadius = 16.0;
 const int giReuseTaps = 3;
@@ -426,10 +423,7 @@ void main() {
     return;
     #endif
 
-    #ifdef GI_COMPACT_HISTORY
-    ivec2 farSize = imageSize(gi_far_img) / ivec2(2, 3);
-    ivec2 trackColumn = ivec2(farSize.x, 0);
-    #elif defined GI_REUSE
+    #ifdef GI_REUSE
     ivec2 farSize = imageSize(gi_far_img) / ivec2(4, 3);
     ivec2 trackColumn = ivec2(farSize.x * 3, 0);
     #else
@@ -474,8 +468,6 @@ void main() {
         vec4 historyFar = vec4(0.0);
         vec4 farSpread = vec4(0.0);
         vec4 historyTrack = vec4(0.0);
-        float gradientChange = 0.0;
-        float editHint = 0.0;
         ivec2 acceptedTap = ivec2(0);
         float acceptedWeight = 0.0;
         float floodNow = giFloodfillNearby(voxelPos + worldNormal * 0.5);
@@ -484,11 +476,7 @@ void main() {
         float sampleKeep = 1.0;
         float checkSum = 0.0;
         float checkCount = 0.0;
-        #ifdef GI_ASVGF
-        int checkPhase = -1;
-        #else
         int checkPhase = GI_RAY_RATE == 1 ? frameCounter & 15 : -1;
-        #endif
         float checkBase = checkPhase == 1 ? 1.0 : (checkPhase == 2 ? 4.0 : -8.0);
         bool fresh = false;
         float freshScale = 1.0;
@@ -496,14 +484,9 @@ void main() {
         float historyTolerance = foliage ? 0.5 - previousView.z * 0.02 : 0.005 - previousView.z * 0.002;
 
         face = foliage ? 6 : giFace(worldNormal);
-        float temporalChange = 0.0;
-        editHint = inVolume ? giEditConfidence(voxelPos) : 0.0;
-        #ifdef GI_ASVGF
-        if (inVolume && !foliage) gradientChange = giGradConfidence(ivec2(gl_FragCoord.xy), textureSize(colortex14, 0), worldPos, worldNormal, -viewPos.z * gbufferProjectionInverse[1].y * 2.0 / float(textureSize(colortex14, 0).y), face);
-        #endif
-        temporalChange = max(gradientChange * 0.25, editHint * 0.65);
+        float temporalChange = inVolume ? giEditConfidence(voxelPos) * 0.65 : 0.0;
 
-        #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
+        #ifdef GI_REUSE
         float storeScale = exp2(-clamp(round(log2(-viewPos.z * gbufferProjectionInverse[1].y * 8.0 / float(textureSize(colortex14, 0).y))), -4.0, 0.0));
         ivec3 storeLocal = ivec3(floor((worldPos + fract(cameraPosition) - worldNormal * 0.01) * storeScale + (vec3(giRandom(), giRandom(), giRandom()) - 0.5) * (1.0 - abs(worldNormal))));
         ivec3 storeCell = ivec3(floor(cameraPosition)) * int(storeScale) + storeLocal;
@@ -525,7 +508,7 @@ void main() {
         ivec2 historyBase = ivec2(floor(historyPos));
         vec2 historyBlend = historyPos - vec2(historyBase);
 
-        #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
+        #ifdef GI_REUSE
         ivec2 reuseTap = ivec2(0);
         float reuseBest = 0.0;
         #endif
@@ -568,7 +551,7 @@ void main() {
                     trackWeight += weight;
                 }
 
-                #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
+                #ifdef GI_REUSE
                 if (weight > reuseBest) {
                     reuseBest = weight;
                     reuseTap = tap;
@@ -627,16 +610,6 @@ void main() {
                 historyFar.rgb *= checkSum / checkCount;
             }
 
-            #ifdef GI_ASVGF
-            if (floodNow >= 0.0 && historyTrack.a >= 0.0) {
-                float relativeFlood = abs(floodNow - historyTrack.r) / max(max(floodNow, historyTrack.r), 0.0002);
-                float floodChange = smoothstep(0.18, 0.75, relativeFlood);
-                // A rising LPV front can cross the threshold for several frames.
-                // Do not keep restarting convergence while the same edit settles.
-                if (floodNow > historyTrack.r && historyTrack.a > 1.15 && editHint < 0.1) floodChange = 0.0;
-                temporalChange = max(temporalChange, floodChange);
-            }
-            #endif
             if (floodNow >= 0.0 && historyTrack.a >= 0.0) {
                 if (historyTrack.r > giFloodFloor && floodNow < historyTrack.r * giFloodBand) {
                     float blockScale = floodNow / (historyTrack.r * giFloodBand);
@@ -664,22 +637,13 @@ void main() {
                 }
             }
         } else {
-            #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
-            #ifdef GI_ASVGF
-            vec4 storedGi = vec4(0.0), storedSurface = vec4(0.0);
-            bool stored = false;
-            #else
+            #ifdef GI_REUSE
             vec4 storedGi = imageLoad(gi_far_img, storeTexel);
             vec4 storedSurface = imageLoad(gi_far_img, storeTexel + ivec2(1, 0));
             bool stored = !foliage && temporalChange < 0.15 && storedSurface.r == storeCheck && !any(isnan(storedGi)) && !any(isinf(storedGi)) && !any(isnan(storedSurface)) && !any(isinf(storedSurface)) && (floodNow < 0.0 || (storedSurface.a > 0.0 && floodNow >= storedSurface.a * giFloodBand - giFloodFloor && floodNow <= storedSurface.a / giFloodBand + giFloodFloor && !(storedSurface.a <= giFloodFloor * 2.0 && storedSurface.g > 0.25 * dot(storedGi.rgb, luminance))));
-            #endif
             int seeds = 0;
             #else
-            #ifdef GI_COMPACT_HISTORY
-            const int seeds = 0;
-            #else
             int seeds = clamp(previousCoord, 0.0, 1.0) == previousCoord ? 1 : 2;
-            #endif
             #endif
 
             for (int i = 0; i < seeds; i++) {
@@ -704,13 +668,10 @@ void main() {
             if (any(isnan(historyGi)) || any(isinf(historyGi))) historyGi = vec4(0.0, 0.0, 0.0, 1.0);
 
             history = vec4(0.0, 4.0, 0.0, 1.0 / 32.25);
-            #ifdef GI_COMPACT_HISTORY
-            history.g = 0.0;
-            #endif
 
             historyTrack = vec4(floodNow, 0.0, 0.0, floodNow >= 0.0 ? 1.0 : -1.0);
 
-            #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
+            #ifdef GI_REUSE
             if (stored) {
                 historyGi = storedGi;
                 history = vec4(0.0, 64.0, storedSurface.g, storedSurface.b);
@@ -764,9 +725,6 @@ void main() {
             }
 
             if (vanished > 0.25 * slotTotal) {
-                #ifdef GI_ASVGF
-                temporalChange = max(temporalChange, clamp(vanished / max(slotTotal, 0.000001), 0.0, 1.0));
-                #endif
                 float blockScale = 1.0 - vanished / slotTotal;
                 float historyLight = dot(historyGi.rgb, luminance);
                 float blockShare = historyLight > 0.000001 ? clamp(max(history.b, 0.0) / historyLight, 0.0, 1.0) : 0.0;
@@ -782,9 +740,6 @@ void main() {
             }
         }
 
-        // A persistent low-confidence gradient is not a sequence of new edits.
-        float previousReaction = reprojected ? clamp(historyTrack.a - 1.0, 0.0, 1.0) : 0.0;
-        if (editHint < 0.1 && previousReaction > 0.10 && temporalChange < previousReaction + 0.15) temporalChange = 0.0;
         if (temporalChange < 0.08) temporalChange = 0.0;
         // Invalidate dependent histories once, then allow real samples to accumulate.
         if (temporalChange > 0.0) {
@@ -809,13 +764,13 @@ void main() {
         float reactiveHistory = temporalChange;
         if (reprojected && historyTrack.a >= 1.0) reactiveHistory = max(reactiveHistory, clamp(historyTrack.a - 1.0, 0.0, 1.0) * 0.90);
 
-        #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
+        #ifdef GI_REUSE
         float historyCap = 250.0;
         #else
         float historyCap = accumulationLength;
         #endif
 
-        #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
+        #ifdef GI_REUSE
         ivec2 reusePixel = min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite;
         vec4 ownPoint = vec4(0.0);
         vec4 ownState = vec4(0.0);
@@ -844,7 +799,6 @@ void main() {
             if (warm != 0 && ownState.b >= reuseCap) {
                 vec4 shownTap = imageLoad(gi_far_img, min(reuseTap, farSize - 1) + farSize * ivec2(3, 2));
 
-                #ifndef GI_ASVGF
                 if (!any(isnan(shownTap)) && !any(isinf(shownTap))) {
                     float warmLight = dot(historyGi.rgb, luminance);
 
@@ -853,7 +807,6 @@ void main() {
                 }
 
                 if (warm == 1) history.g = accumulationLength;
-                #endif
 
                 warm = 0;
             }
@@ -919,7 +872,7 @@ void main() {
             imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite, vec4(historyFar.rgb, min(historyFar.a, accumulationLength * 2.0)));
             imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite + trackColumn, historyTrack.a >= 0.0 ? vec4(historyTrack.r, historyTrack.g, historyTrack.b, 1.0 + reactiveHistory) : vec4(floodNow, 0.0, 0.0, floodNow >= 0.0 ? 1.0 : -1.0));
 
-            #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
+            #ifdef GI_REUSE
             imageStore(gi_far_img, reusePixel + ivec2(farSize.x, 0), ownPoint);
             imageStore(gi_far_img, reusePixel + ivec2(farSize.x * 2, 0), ownState);
             #endif
@@ -931,10 +884,7 @@ void main() {
         }
         #endif
 
-        #ifdef GI_COMPACT_HISTORY
-        fresh = history.g < 8.0 || reactiveHistory > 0.05;
-        #endif
-        #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
+        #ifdef GI_REUSE
         vec4 reusePoint = ownPoint;
         vec3 reuseDirection = ownDirection;
         float reuseRadiance = ownState.r;
@@ -945,11 +895,7 @@ void main() {
         fresh = warm == 1;
 
         bool reuseParity = (((int(gl_FragCoord.x) >> 3) + (int(gl_FragCoord.y) >> 3) + (frameCounter >> (GI_RAY_RATE / 2))) & 1) == 1;
-        #if defined GI_SPATIAL_REUSE || !defined GI_ASVGF
         bool reuseTurn = !foliage && reprojected && reuseParity && warm == 0 && reactiveHistory < 0.05;
-        #else
-        bool reuseTurn = false;
-        #endif
         bool darkTurn = false;
         bool checkTurn = checkPhase == 0 && !foliage && reprojected && warm == 0 && inVolume && ownState.r > 0.0 && ownState.b > 0.0 && (ownPoint.a < 5.5 || ownPoint.a > 6.5) && cameraPosition == previousCameraPosition && gbufferModelView == gbufferPreviousModelView;
 
@@ -1051,7 +997,7 @@ void main() {
 
         for (int i = 0; i < 3; i++) {
             slotCells[i] = giGuideCell(guide[i]) + cellShift;
-            #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
+            #ifdef GI_REUSE
             slotWeights[i] = giGuideWeight(guide[i]) * (reuseTurn ? 1.0 : 0.98);
             #else
             slotWeights[i] = giGuideWeight(guide[i]) * 0.98;
@@ -1084,7 +1030,7 @@ void main() {
         vec3 lampLow = vec3(0.0);
         vec3 lampHigh = vec3(0.0);
 
-        #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
+        #ifdef GI_REUSE
         bool lampSearch = inVolume && !reuseTurn;
         #else
         bool lampSearch = inVolume;
@@ -1219,7 +1165,7 @@ void main() {
 
         if (!lampTurn) sampleWeight /= 1.0 - lampChance;
 
-        #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
+        #ifdef GI_REUSE
         if (reuseTurn) {
             direction = reuseDirection;
             sampleWeight = reuseSum / reuseRadiance;
@@ -1270,7 +1216,7 @@ void main() {
             blockLuminance = 0.0;
         }
 
-        #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
+        #ifdef GI_REUSE
         if (reuseTurn && (reusePoint.a > 6.5 ? hit : !hit || abs(hitDistance - distance(reusePoint.xyz, origin)) > (reusePoint.a > 5.5 ? 0.15 + 0.1 * hitDistance : 0.02 + 0.01 * hitDistance) || (reusePoint.a < 5.5 && (hitFace == ivec3(0) || giFace(vec3(hitFace)) != int(reusePoint.a + 0.5))))) {
             gi = vec4(0.0);
             blockLuminance = 0.0;
@@ -1284,7 +1230,7 @@ void main() {
         if (dot(giPassLight, luminance) * GI_STRENGTH > radiance * 0.5) candidateCell = giPassCell;
         if (lampTurn) candidateCell = lampCell;
 
-        #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
+        #ifdef GI_REUSE
         vec4 keptPoint = hit ? vec4(origin + direction * hitDistance, hitFace == ivec3(0) ? 6.0 : float(giFace(vec3(hitFace)))) : vec4(direction, 7.0);
         vec4 keptState = vec4(0.0);
         vec4 tracedPoint = keptPoint;
@@ -1324,13 +1270,8 @@ void main() {
             }
         }
 
-        #if defined GI_SPATIAL_REUSE || !defined GI_ASVGF
         float blendStep = foliage || reactiveHistory > 0.05 ? 1.0 : (warm == 1 ? 1.0 : (warm == 2 ? 0.0 : (reuseParity ? 2.0 : 0.0)));
         float traceStep = reuseTurn ? 0.0 : (foliage || reactiveHistory > 0.05 || warm != 0 ? 1.0 : 2.0);
-        #else
-        const float blendStep = 1.0;
-        const float traceStep = 1.0;
-        #endif
 
         keptState.a = -float(warm);
 
@@ -1347,7 +1288,6 @@ void main() {
             blockLuminance = 0.0;
         }
 
-        #if defined GI_SPATIAL_REUSE || !defined GI_ASVGF
         if (!foliage && reactiveHistory < 0.05 && fresh && radiance * sampleWeight > 0.25 * historyRadiance && (tracedPoint.a < 5.5 || tracedPoint.a > 6.5)) {
             float nearReach = clamp(giReuseSpread / (clamp(history.a, 1.0 / 32.25, 4.0) * (-viewPos.z * gbufferProjectionInverse[1].y * 2.0 / float(historySize.y))), 1.5, giReuseRadius);
             float nearAngle = giRandom() * 6.28318530718;
@@ -1371,7 +1311,6 @@ void main() {
                 }
             }
         }
-        #endif
         #else
         const float blendStep = 1.0;
         const float traceStep = 1.0;
@@ -1408,12 +1347,7 @@ void main() {
             blockLuminance = 0.0;
         }
 
-        #ifdef GI_ASVGF
-        float farBlend = smoothstep(4.0, 20.0, history.g) * (1.0 - reactiveHistory);
-        vec3 farShown = (farLight + farSpread.rgb) / (1.0 + farSpread.a) * farBlend;
-        #else
         vec3 farShown = fresh ? vec3(0.0) : (farLight + farSpread.rgb) / (1.0 + farSpread.a) * (1.0 - temporalChange);
-        #endif
 
         gi.rgb += farShown;
         blockLuminance += dot(farShown, luminance);
@@ -1423,13 +1357,6 @@ void main() {
 
         historyLength = clamp(history.g, 0.0, accumulationLength);
         float currentAlpha = min(blendStep / (historyLength + 1.0), 1.0);
-        #ifdef GI_ASVGF
-        if (blendStep > 0.0) currentAlpha = max(currentAlpha, temporalChange);
-        float currentMoment = clamp(dot(gi.rgb, luminance), 0.0, 256.0);
-        float oldMoment = clamp(dot(historyGi.rgb, luminance), 0.0, 256.0);
-        float oldMoment2 = historyTrack.a >= 0.0 ? max(historyTrack.b, oldMoment * oldMoment) : currentMoment * currentMoment;
-        float moment2 = mix(oldMoment2, currentMoment * currentMoment, currentAlpha);
-        #endif
         gi = mix(historyGi, gi, currentAlpha);
         blockLuminance = mix(max(history.b, 0.0), blockLuminance, currentAlpha);
         inverseHitDistance = mix(clamp(history.a, 1.0 / 32.25, 4.0), inverseHitDistance, min(traceStep / (historyLength + 1.0), 1.0));
@@ -1439,17 +1366,9 @@ void main() {
 
         if (trackState.a >= 0.0 && historyTrack.a >= 0.0) trackState.g = mix(historyTrack.g, lampSample, min(traceStep / (clamp(history.g, 0.0, 250.0) + 1.0), 1.0));
 
-        #ifdef GI_ASVGF
-        if (trackState.a >= 0.0) {
-            trackState.b = moment2;
-            trackState.a = 1.0 + reactiveHistory;
-            trackState.r = floodNow; // Compare consecutive measurements, not a delayed moving average.
-        }
-        #else
         if (trackState.a >= 0.0) trackState.a = 1.0 + reactiveHistory;
         #ifdef GI_REUSE
         trackState.b = restoreValue >= 0.0 ? restoreValue : checkValue;
-        #endif
         #endif
         uvec4 guideState = uvec4(0u, 0u, 0u, floatBitsToUint(guideSample) & ~7u);
 
@@ -1462,7 +1381,7 @@ void main() {
         imageStore(gi_guide_img, guidePixel + guideWrite, inVolume ? guideState : uvec4(0u));
         imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite + trackColumn, trackState);
 
-         #if defined GI_REUSE && !defined GI_ASVGF
+        #ifdef GI_REUSE
         if (!foliage && reactiveHistory < 0.05 && history.g > 32.0 && warm == 0 && ((int(gl_FragCoord.x) + int(gl_FragCoord.y) + frameCounter) & 7) == 0) {
             imageStore(gi_far_img, storeTexel, historyGi);
             imageStore(gi_far_img, storeTexel + ivec2(1, 0), vec4(storeCheck, max(history.b, 0.0), inverseHitDistance, trackState.a < 0.0 ? 0.0 : trackState.r + 0.000001));
@@ -1470,17 +1389,13 @@ void main() {
         }
         #endif
 
-        #ifdef GI_ASVGF
-        historyLength = min(clamp(history.g, 0.0, historyCap) + max(blendStep, float(temporalChange > 0.0)), historyCap);
-        #else
         historyLength = clamp(history.g, 0.0, historyCap) + 1.0;
-        #endif
     } else {
         imageStore(gi_guide_img, min(ivec2(gl_FragCoord.xy), imageSize(gi_guide_img) / ivec2(1, 2) - 1) + ivec2(0, (frameCounter & 1) * (imageSize(gi_guide_img).y / 2)), uvec4(0u));
         imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite, vec4(0.0));
         imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite + trackColumn, vec4(0.0, 0.0, 0.0, -1.0));
 
-        #if defined GI_REUSE && !defined GI_COMPACT_HISTORY
+        #ifdef GI_REUSE
         imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite + ivec2(farSize.x, 0), vec4(0.0));
         imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite + ivec2(farSize.x * 2, 0), vec4(0.0));
         #endif
