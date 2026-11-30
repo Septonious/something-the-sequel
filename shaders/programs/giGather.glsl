@@ -442,6 +442,42 @@ void main() {
     traced = traced && inVolume;
     #endif
 
+    if (traced && giIsParticle(texture2D(colortex11, coord).r)) {
+        ivec2 carrySize = textureSize(colortex15, 0);
+        ivec2 carried = min(ivec2(gl_FragCoord.xy), carrySize - 1);
+        vec4 carriedSurface = texelFetch(colortex15, carried, 0);
+        vec4 carriedClip = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(ToWorld(viewPos * (abs(carriedSurface.r) / -viewPos.z)) + cameraPosition - previousCameraPosition, 1.0));
+        vec2 carriedCoord = carriedClip.xy / max(carriedClip.w, 0.00001) * 0.5 + 0.5 + giJitterUV(frameCounter - 1) + texCoord - coord;
+
+        if (abs(carriedSurface.g) >= 0.5 && carriedClip.w > 0.0 && clamp(carriedCoord, 0.0, 1.0) == carriedCoord) carried = min(ivec2(carriedCoord * vec2(carrySize)), carrySize - 1);
+
+        ivec2 carryTarget = min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite;
+        ivec2 carrySource = min(carried, farSize - 1) + farRead;
+        ivec2 guideSize = imageSize(gi_guide_img) / ivec2(1, 2);
+        ivec3 cellShift = ivec3(floor(previousCameraPosition) - floor(cameraPosition));
+        uvec4 guide = imageLoad(gi_guide_img, min(carried, guideSize - 1) + ivec2(0, (1 - (frameCounter & 1)) * guideSize.y));
+
+        for (int i = 0; i < 3; i++) guide[i] = giGuidePack(giGuideCell(guide[i]) + cellShift, giGuideWeight(guide[i]), 0.5);
+
+        imageStore(gi_guide_img, min(ivec2(gl_FragCoord.xy), guideSize - 1) + ivec2(0, (frameCounter & 1) * guideSize.y), guide);
+        imageStore(gi_far_img, carryTarget, imageLoad(gi_far_img, carrySource));
+        imageStore(gi_far_img, carryTarget + trackColumn, imageLoad(gi_far_img, carrySource + trackColumn));
+
+        #ifdef GI_REUSE
+        vec4 carriedPoint = imageLoad(gi_far_img, carrySource + ivec2(farSize.x, 0));
+
+        if (carriedPoint.a < 6.5) carriedPoint.xyz += vec3(cellShift);
+
+        imageStore(gi_far_img, carryTarget + ivec2(farSize.x, 0), carriedPoint);
+        imageStore(gi_far_img, carryTarget + ivec2(farSize.x * 2, 0), imageLoad(gi_far_img, carrySource + ivec2(farSize.x * 2, 0)));
+        #endif
+
+        gl_FragData[0] = texelFetch(colortex14, carried, 0);
+        gl_FragData[1] = texelFetch(colortex15, carried, 0);
+
+        return;
+    }
+
     if (traced) {
         bool thin;
         vec3 worldNormal = mat3(gbufferModelViewInverse) * giViewNormal(coord, viewPos, thin);

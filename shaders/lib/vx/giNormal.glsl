@@ -116,6 +116,10 @@ bool giIsFoliage(float marker) {
     return marker > 0.125;
 }
 
+bool giIsParticle(float marker) {
+    return marker > 0.4 && marker < 0.5;
+}
+
 int giStoredFace(vec4 surface) {
     return int(surface.r < 0.0) + int(surface.g < 0.0) * 2 + int(surface.a < 0.0) * 4;
 }

@@ -35,11 +35,13 @@ void main() {
     z0 = 1.0;
     #endif
 
-    if (GI_FILTER > 0.0 && z0 > 0.56 && z0 < 1.0) {
+    float marker = texture2D(colortex11, coord).r;
+
+    if (GI_FILTER > 0.0 && z0 > 0.56 && z0 < 1.0 && !giIsParticle(marker)) {
         vec3 viewPos = giToView(vec3(coord, z0));
         bool thin;
         vec3 normal = giViewNormal(coord, viewPos, thin);
-        bool foliage = thin || giIsFoliage(texture2D(colortex11, coord).r);
+        bool foliage = thin || giIsFoliage(marker);
         if (foliage) normal = vec3(0.0, 0.0, 1.0);
         vec2 viewScale = vec2(gbufferProjectionInverse[0].x, gbufferProjectionInverse[1].y);
         vec2 giSize = vec2(textureSize(colortex14, 0));

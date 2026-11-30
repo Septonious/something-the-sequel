@@ -146,7 +146,7 @@ void main() {
     /* RENDERTARGETS: 0,9,10,11,13 */
     gl_FragData[1] = vec4(0.0, 0.0, 0.0, albedo.a);
     gl_FragData[2] = vec4(0.0, 0.0, 0.0, albedo.a);
-    gl_FragData[3] = vec4(0.0, 0.0, 0.0, albedo.a);
+    gl_FragData[3] = vec4(0.45, 0.0, 0.0, albedo.a);
     gl_FragData[4] = vec4(0.0, 0.0, 0.0, albedo.a);
     #endif
 }
