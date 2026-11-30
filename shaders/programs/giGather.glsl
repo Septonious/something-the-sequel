@@ -457,6 +457,7 @@ void main() {
         float floodNow = giFloodfillNearby(voxelPos + worldNormal * 0.5);
         float trackWeight = 0.0;
         float historyCut = 0.0;
+        float sampleKeep = 1.0;
         bool fresh = false;
         float freshScale = 1.0;
         float historyWeight = 0.0;
@@ -554,6 +555,7 @@ void main() {
             float previousTilt = max(abs(dot(previousNormal, previousView.xyz)) / previousRange, 0.02);
 
             history.g *= min(range * range * previousTilt / (previousRange * previousRange * tilt), 1.0);
+            sampleKeep = min(range * range * previousTilt * gbufferProjectionInverse[1].y * gbufferProjectionInverse[1].y / (previousRange * previousRange * tilt * previousScale.y * previousScale.y), 1.0);
 
             if (floodNow >= 0.0 && historyTrack.a >= 0.0) {
                 if (historyTrack.r > giFloodFloor && floodNow < historyTrack.r * giFloodBand) {
@@ -715,7 +717,7 @@ void main() {
             }
 
             ownState.b = min(ownState.b, reuseCap);
-            ownState.b = max(ownState.b * (1.0 - historyCut), min(ownState.b, 1.0));
+            ownState.b = max(ownState.b * (1.0 - historyCut) * sampleKeep, min(ownState.b, 1.0));
             ownDirection = giReuseDirection(ownPoint, origin);
             ownShare = giCosinePdf(worldNormal, ownDirection);
         }
