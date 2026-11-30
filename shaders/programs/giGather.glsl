@@ -97,7 +97,7 @@ const float giCheckBand = 0.8;
 
 float giFloodfillNearby(vec3 position) {
     vec3 base = floor(position - 0.5);
-    vec3 blend = position - 0.5 - base;
+    vec3 blend = clamp((position - 0.5 - base - 0.02) / 0.96, 0.0, 1.0);
     float total = 0.0;
     float weight = 0.0;
 
