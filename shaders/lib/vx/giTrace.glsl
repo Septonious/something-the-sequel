@@ -517,6 +517,9 @@ float giReflectionEmission(int id, vec3 albedo) {
 vec3 giHitRadianceWithAlbedo(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, vec3 lightDirection, float sunBounce, vec3 albedo) {
 	vec3 faceNormal = dot(giHitNormal, giHitNormal) > 0.5 ? giHitNormal : vec3(hitFace);
 	float skyLight = giVoxelSkyLight(hitWord);
+	#ifdef GENERATED_REFLECTION_TRACE
+	if (!giVoxelNonFull(hitWord)) skyLight = float((texelFetch(voxelGiSampler, giFaceLightAddress(giHitOwner), 0).r >> giFaceLightShift(hitFace)) & 15u) / 15.0;
+	#endif
 
 	float sunFacing = clamp(dot(faceNormal, lightDirection) * 1.01 - 0.01, 0.0, 1.0);
 	float sunLight = 0.0;

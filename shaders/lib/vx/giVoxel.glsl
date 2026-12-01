@@ -26,6 +26,16 @@ vec3 giVoxelAlbedo(uint word) {
 	return pow(albedo, vec3(2.2));
 }
 
+#ifdef WORLD_SPACE_REFLECTIONS
+ivec3 giFaceLightAddress(ivec3 cell) {
+	return ivec3(VOXEL_VOLUME_SIZE * 6 + VOXEL_VOLUME_SIZE / 32 + cell.x, cell.yz);
+}
+
+uint giFaceLightShift(ivec3 face) {
+	return uint(4 * ((face.x != 0 ? 0 : (face.y != 0 ? 2 : 4)) + int(face.x + face.y + face.z < 0)));
+}
+#endif
+
 #if defined VSH && defined SHADOW
 #if defined GI_BRICK_TRAVERSAL || defined WORLD_SPACE_REFLECTIONS
 #include "/lib/vx/giBrick.glsl"
@@ -188,6 +198,7 @@ void updateVoxelGi(int blockId, float skyLight) {
 		uint sprite = (uint(texel.a >= 0.5) << 31u) | (uint(any(lessThan(gl_Color.rgb, vec3(0.99)))) << 30u) | (spriteLow.x << 17u) | (spriteLow.y << 4u) | uint(findMSB(max(spriteSize, 1u)));
 
 		imageAtomicMax(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE * 3 + cell.x * 3 + (gl_Normal.y > 0.5 ? 0 : (gl_Normal.y < -0.5 ? 1 : 2)), cell.yz), sprite);
+		imageAtomicOr(voxel_gi_img, giFaceLightAddress(cell), uint(clamp(skyLight, 0.0, 1.0) * 15.0 + 0.5) << giFaceLightShift(ivec3(round(gl_Normal))));
 	}
 
 	#endif
