@@ -2,6 +2,6 @@
 
 #define VSH
 #define OVERWORLD
-#define BLOOM_TILE_INDEX 4
+#define BLOOM_TILE_INDEX 3
 
 #include "/programs/bloomDownsample.glsl"

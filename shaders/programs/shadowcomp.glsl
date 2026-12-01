@@ -42,16 +42,31 @@ const ivec3 offsets[6] = ivec3[6](
 	ivec3( 0,  0, -1)
 );
 
+#if defined GI && defined GI_VOLUME_TILING
+shared vec3 floodTile[512];
+vec3 floodPreviousTap(sampler3D image, ivec3 previousPos, ivec3 offset, ivec3 upper) {
+    ivec3 target = clamp(previousPos + offset, ivec3(0), upper);
+    ivec3 local = ivec3(gl_LocalInvocationID) + target - previousPos;
+    if (all(greaterThanEqual(local, ivec3(0))) && all(lessThan(local, ivec3(8))))
+        return floodTile[local.x + 8 * (local.y + 8 * local.z)];
+    return texelFetch(image, target, 0).rgb;
+}
+#else
+vec3 floodPreviousTap(sampler3D image, ivec3 previousPos, ivec3 offset, ivec3 upper) {
+    return texelFetch(image, clamp(previousPos + offset, ivec3(0), upper), 0).rgb;
+}
+#endif
+
 vec3 getFloodfill(sampler3D image, ivec3 previousPos, vec3 centreLight) {
 	ivec3 upper = textureSize(image,0)-1;
 	if (any(lessThan(previousPos,ivec3(0))) || any(greaterThan(previousPos,upper))) return vec3(0.0);
 	vec3 light = centreLight;
-		 light += texelFetch(image, clamp(previousPos + offsets[0], ivec3(0), upper), 0).rgb;
-		 light += texelFetch(image, clamp(previousPos + offsets[1], ivec3(0), upper), 0).rgb;
-		 light += texelFetch(image, clamp(previousPos + offsets[2], ivec3(0), upper), 0).rgb;
-		 light += texelFetch(image, clamp(previousPos + offsets[3], ivec3(0), upper), 0).rgb;
-		 light += texelFetch(image, clamp(previousPos + offsets[4], ivec3(0), upper), 0).rgb;
-		 light += texelFetch(image, clamp(previousPos + offsets[5], ivec3(0), upper), 0).rgb;
+		 light += floodPreviousTap(image, previousPos, offsets[0], upper);
+		 light += floodPreviousTap(image, previousPos, offsets[1], upper);
+		 light += floodPreviousTap(image, previousPos, offsets[2], upper);
+		 light += floodPreviousTap(image, previousPos, offsets[3], upper);
+		 light += floodPreviousTap(image, previousPos, offsets[4], upper);
+		 light += floodPreviousTap(image, previousPos, offsets[5], upper);
 	return light / 7.01;
 }
 
@@ -62,7 +77,7 @@ vec3 getFloodfill(sampler3D image, ivec3 previousPos, vec3 centreLight) {
 //Program//
 void main() {
 	ivec3 pos = ivec3(gl_GlobalInvocationID);
-	ivec3 previousPos = ivec3(vec3(pos) - floor(previousCameraPosition) + floor(cameraPosition));
+	ivec3 previousPos = pos + ivec3(floor(cameraPosition) - floor(previousCameraPosition));
 	uint voxel = texelFetch(voxelSampler, pos, 0).r;
 	vec3 light = vec3(0.0);
 	bool doFloodfill = voxel == 0 || (voxel >= 200 && voxel <= 216) || voxel == 1;
@@ -74,7 +89,14 @@ void main() {
 	readPrevious = readPrevious || frameCounter > 1;
 	#endif
 
-	if (previousValid && readPrevious) old = (frameCounter & 1) == 0 ? texelFetch(floodfillSampler, previousPos, 0) : texelFetch(floodfillSamplerCopy, previousPos, 0);
+	#if defined GI && defined GI_VOLUME_TILING
+    // Every invocation participates in the barrier, including solids and newly exposed cells.
+    if (previousValid) old = (frameCounter & 1) == 0 ? texelFetch(floodfillSampler, previousPos, 0) : texelFetch(floodfillSamplerCopy, previousPos, 0);
+    floodTile[gl_LocalInvocationIndex] = old.rgb;
+    barrier();
+    #else
+    if (previousValid && readPrevious) old = (frameCounter & 1) == 0 ? texelFetch(floodfillSampler, previousPos, 0) : texelFetch(floodfillSamplerCopy, previousPos, 0);
+    #endif
 
 	if (previousValid && doFloodfill) {
 		if ((frameCounter & 1) == 0) light = getFloodfill(floodfillSampler, previousPos, old.rgb);

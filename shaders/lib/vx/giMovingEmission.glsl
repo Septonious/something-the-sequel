@@ -1,5 +1,6 @@
 #ifndef SOLAS_GI_MOVING_EMISSION
 #define SOLAS_GI_MOVING_EMISSION
+// This marker covers the complete dynamic model. Only nonzero encoded RGB emits.
 const float giMovingMarker = 1.0 / 65535.0;
 const float giMovingScale = 256.0;
 const float giMovingAreaReference = 64.0;

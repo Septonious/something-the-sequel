@@ -13,10 +13,7 @@ uniform float frameTime;
 uniform vec3 cameraPosition, previousCameraPosition;
 
 uniform sampler2D depthtex0;
-uniform sampler2D colortex0;
-uniform sampler2D colortex10;
 uniform sampler2D colortex11;
-uniform sampler2D colortex13;
 uniform sampler2D colortex14;
 uniform sampler2D colortex15;
 uniform sampler2D shadowtex1;
@@ -76,6 +73,7 @@ uniform float frameTimeCounter;
 #include "/lib/vx/giTrace.glsl"
 #define GI_VOXEL_NORMALS
 #include "/lib/vx/giNormal.glsl"
+#include "/lib/vx/giHistoryReconstruct.glsl"
 #include "/lib/vx/giReactive.glsl"
 #include "/lib/vx/giEmission.glsl"
 #include "/lib/vx/giMovingEmission.glsl"
@@ -424,7 +422,7 @@ void main() {
 
     traced = traced && inVolume;
 
-    if (traced && giIsParticle(texture2D(colortex11, coord).r)) {
+    if (traced && giIsTransientSurface(texture2D(colortex11, coord).r)) {
         ivec2 carrySize = textureSize(colortex15, 0);
         ivec2 carried = min(ivec2(gl_FragCoord.xy), carrySize - 1);
         vec4 carriedSurface = texelFetch(colortex15, carried, 0);
@@ -545,6 +543,14 @@ void main() {
 
         bool wideHistory = false;
         float historyPlaneConfidence = 0.0;
+        int coreHistoryCount = 0;
+        vec2 motionPixels = (previousCoord - texCoord) * vec2(historySize);
+        bool historyAxisX = abs(motionPixels.x) >= abs(motionPixels.y);
+        float historyT = historyAxisX ? historyBlend.x : historyBlend.y;
+        float historyOther = historyAxisX ? historyBlend.y : historyBlend.x;
+        bool reconstructDetail = !rawFrame && !foliage && !canopy && max(abs(motionPixels.x), abs(motionPixels.y)) > 0.05 && historyT > 0.05 && historyT < 0.95;
+        vec4 historyLine0 = vec4(0.0), historyLine1 = vec4(0.0);
+        vec4 historyLow = vec4(1e30), historyHigh = vec4(-1e30);
 
         if (!rawFrame && previousClip.w > 0.0 && clamp(previousCoord, 0.0, 1.0) == previousCoord) {
             for (int i = 0; i < 29; i++) {
@@ -574,6 +580,17 @@ void main() {
                 vec4 tapGi = texelFetch(colortex14, tap, 0);
                 if (any(isnan(tapGi)) || any(isinf(tapGi))) continue;
                 historyPlaneConfidence = max(historyPlaneConfidence, planeConfidence);
+                if (reconstructDetail && i < 4 && planeConfidence > 0.99 && abs(tapSurface.g) >= 32.0) {
+                    vec4 value = vec4(tapGi.rgb, max(tapSurface.b, 0.0));
+                    int major = historyAxisX ? offset.x : offset.y;
+                    int minor = historyAxisX ? offset.y : offset.x;
+                    float otherWeight = minor == 0 ? 1.0 - historyOther : historyOther;
+                    if (major == 0) historyLine0 += value * otherWeight;
+                    else historyLine1 += value * otherWeight;
+                    historyLow = min(historyLow, value);
+                    historyHigh = max(historyHigh, value);
+                    coreHistoryCount++;
+                }
 
                 vec4 tapFar = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead);
                 vec4 tapTrack = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead + trackColumn);
@@ -638,8 +655,38 @@ void main() {
         if (reprojected) {
             history /= historyWeight;
             if (wideHistory) history.g = min(history.g, 32.0);
-            history.g *= historyPlaneConfidence;
+            // Geometric confidence limits how much history we trust; do not compound
+            // the same uncertainty every frame while tracking a valid surface.
+            if (foliage || canopy || wideHistory) history.g *= historyPlaneConfidence;
+            else history.g = min(history.g, mix(8.0, 250.0, historyPlaneConfidence));
             historyGi /= historyWeight;
+            // Linear interpolation of a subpixel-shifted history acts as a blur
+            // every frame. Reconstruct the dominant axis with four extra taps,
+            // only when all eight taps lie on the same mature surface.
+            if (reconstructDetail && coreHistoryCount == 4 && !wideHistory && historyWeight > 0.99 && temporalChange < 0.08) {
+                vec4 outside0 = vec4(0.0), outside1 = vec4(0.0);
+                bool complete = true;
+                for (int i = 0; i < 4; ++i) {
+                    int major = i < 2 ? -1 : 2;
+                    int minor = i & 1;
+                    ivec2 tap = historyBase + (historyAxisX ? ivec2(major, minor) : ivec2(minor, major));
+                    if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, historySize))) { complete = false; break; }
+                    vec4 tapSurface = texelFetch(colortex15, tap, 0);
+                    vec2 tapCoord = giDepthCoord((vec2(tap) + 0.5) / vec2(historySize)) - giJitterUV(frameCounter - 1);
+                    vec3 tapPos = vec3((tapCoord * 2.0 - 1.0) * previousScale * abs(tapSurface.r), -abs(tapSurface.r));
+                    if (any(isnan(tapSurface)) || any(isinf(tapSurface)) || abs(tapSurface.g) < 32.0 || giStoredFace(tapSurface) != face || abs(dot(tapPos - previousView.xyz, previousNormal)) > historyTolerance * 0.5) { complete = false; break; }
+                    vec4 tapGi = texelFetch(colortex14, tap, 0);
+                    if (any(isnan(tapGi)) || any(isinf(tapGi))) { complete = false; break; }
+                    vec4 value = vec4(tapGi.rgb, max(tapSurface.b, 0.0)) * (minor == 0 ? 1.0 - historyOther : historyOther);
+                    if (i < 2) outside0 += value;
+                    else outside1 += value;
+                }
+                if (complete) {
+                    vec4 detail = giBoundedHistoryReconstruct(outside0, historyLine0, historyLine1, outside1, historyT, historyLow, historyHigh);
+                    historyGi.rgb = detail.rgb;
+                    history.b = detail.a;
+                }
+            }
             historyFar /= historyWeight;
             historyTrack = trackWeight > 0.0 ? historyTrack / trackWeight : vec4(0.0, 0.0, 0.0, -1.0);
 
@@ -649,8 +696,11 @@ void main() {
             float tilt = max(abs(dot(viewNormal, viewPos)) / range, 0.02);
             float previousTilt = max(abs(dot(previousNormal, previousView.xyz)) / previousRange, 0.02);
 
-            history.g *= min(range * range * previousTilt / (previousRange * previousRange * tilt), 1.0);
             sampleKeep = min(range * range * previousTilt * gbufferProjectionInverse[1].y * gbufferProjectionInverse[1].y / (previousRange * previousRange * tilt * previousScale.y * previousScale.y), 1.0);
+            // A small change in footprint is not an edit. Limit history on large
+            // magnification changes, while keeping the stricter reservoir bound.
+            if (foliage || canopy || wideHistory) history.g *= min(range * range * previousTilt / (previousRange * previousRange * tilt), 1.0);
+            else history.g = min(history.g, mix(8.0, 250.0, smoothstep(0.25, 0.9, sampleKeep)));
 
             if (checkPhase == 2 && checkCount > 3.5 && (checkSum < giCheckBand * checkCount || checkSum * giCheckBand > checkCount)) {
                 float ratio = clamp(checkSum / checkCount, 0.0, 2.0);
@@ -1441,8 +1491,9 @@ void main() {
 
         historyLength = clamp(history.g, 0.0, accumulationLength * (1.0 + 2.0 * (canopy ? 1.0 : smoothstep(0.05, 0.2, -viewPos.z * gbufferProjectionInverse[1].y * 2.0 / float(historySize.y)))));
         // Independent, occluded near-light paths need more samples after settling.
-        // Edits retain their existing rapid history cuts; movement uses normal response.
-        if (localFactor > 0.0 && reactiveHistory < 0.05 && cameraPosition == previousCameraPosition && gbufferModelView == gbufferPreviousModelView)
+        // Edits retain their existing rapid history cuts. Valid reprojected
+        // surfaces keep the same near-light window while the camera moves.
+        if (localFactor > 0.0 && reactiveHistory < 0.05 && reprojected)
             historyLength = max(historyLength, min(history.g, min(accumulationLength * (1.0 + 3.0 * localFactor), 250.0)));
         float currentAlpha = rawFrame ? 1.0 : min(blendStep / (historyLength + 1.0), 1.0);
         gi = mix(historyGi, gi, currentAlpha);

@@ -9,7 +9,7 @@ in vec2 texCoord;
 uniform float viewWidth, viewHeight;
 
 #if BLOOM_TILE_INDEX == 0
-uniform sampler2D colortex3;
+uniform sampler2D colortex1;
 #else
 uniform sampler2D colortex0;
 #endif
@@ -42,7 +42,7 @@ void main() {
     vec3 bloom = vec3(0.0);
 
     #if BLOOM_TILE_INDEX == 0
-        #define BLOOM_SAMPLE(coord) texture2DLod(colortex3, coord, 0.0).rgb
+        #define BLOOM_SAMPLE(coord) texture2DLod(colortex1, coord, 0.0).rgb
     #else
         #define BLOOM_SAMPLE(coord) texture2DLod(colortex0, coord, 0.0).rgb
     #endif

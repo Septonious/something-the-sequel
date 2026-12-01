@@ -27,6 +27,24 @@ vec3 giVoxelAlbedo(uint word) {
 }
 
 #if defined VSH && defined SHADOW
+#if defined GI_BRICK_TRAVERSAL || defined WORLD_SPACE_REFLECTIONS
+#include "/lib/vx/giBrick.glsl"
+#endif
+
+// The base word is monotonically accumulated in an atlas cleared each frame.
+// Exactly the first nonzero writer sets the occupancy bit. This covers every
+// write path (including invisible emitters), not just the first quad vertex.
+void giWriteVoxelWord(ivec3 cell, uint word) {
+    #if defined GI_BRICK_TRAVERSAL || defined WORLD_SPACE_REFLECTIONS
+    uint previous = imageAtomicMax(voxel_gi_img, cell, word);
+    if (previous == 0u && word != 0u) {
+        imageAtomicOr(voxel_gi_img, giBrickAddress(cell >> giBrickShift), giBrickBit(cell));
+    }
+    #else
+    imageAtomicMax(voxel_gi_img, cell, word);
+    #endif
+}
+
 const uint giQuadSlots = VOXEL_VOLUME_SIZE == 256 ? 1048576u : (VOXEL_VOLUME_SIZE == 192 ? 524288u : 262144u);
 
 uint giHash(uint value) {
@@ -63,7 +81,7 @@ void updateVoxelGi(int blockId, float skyLight) {
 	// Atlas addressing must never allow an upper-bound voxel into the next field.
 	if (any(lessThan(voxelPos, vec3(0.0))) || any(greaterThanEqual(voxelPos, voxelVolumeSize))) return;
     if(blockId>=10110 && blockId<=10124) {
-        imageAtomicMax(voxel_gi_img,ivec3(voxelPos),(1u<<26u)|(uint(clamp(skyLight,0.0,1.0)*15.0+0.5)<<21u));
+        giWriteVoxelWord(ivec3(voxelPos),(1u<<26u)|(uint(clamp(skyLight,0.0,1.0)*15.0+0.5)<<21u));
         return;
     }
 
@@ -160,7 +178,7 @@ void updateVoxelGi(int blockId, float skyLight) {
 	uint kind = corner ? (seeThrough ? 0u : (cutout ? priority : 4u | priority)) : (seeThrough ? 12u | priority : 8u | priority);
 	uint word = (kind << 28u) | (uint(blockId == 10314) << 27u) | (uint(plant) << 26u) | (uint(blockId == 20301 || blockId == 20320) << 25u) | (uint(clamp(skyLight, 0.0, 1.0) * 15.0 + 0.5) << 21u) | (albedo.r << 14u) | (albedo.g << 7u) | albedo.b;
 
-	imageAtomicMax(voxel_gi_img, ivec3(voxelPos), word);
+	giWriteVoxelWord(cell, word);
 
 	#ifdef WORLD_SPACE_REFLECTIONS
 	if (corner && !entityModel) {
@@ -172,7 +190,6 @@ void updateVoxelGi(int blockId, float skyLight) {
 		imageAtomicMax(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE * 3 + cell.x * 3 + (gl_Normal.y > 0.5 ? 0 : (gl_Normal.y < -0.5 ? 1 : 2)), cell.yz), sprite);
 	}
 
-	if (quadVertex == 0 || entityModel) imageAtomicOr(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE * 6 + (cell.x >> 5), (cell.y & ~1) + ((cell.x >> 2) & 1), (cell.z & ~3) + ((cell.x >> 3) & 3)), 1u << uint((cell.x & 3) | ((cell.z & 3) << 2) | ((cell.y & 1) << 4)));
 	#endif
 
 	if (!plant && giVoxelNonFull(word) && !giVoxelSeeThrough(word)) {

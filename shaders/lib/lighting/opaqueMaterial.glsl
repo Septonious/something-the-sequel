@@ -1,0 +1,59 @@
+#ifndef SOLAS_OPAQUE_MATERIAL
+#define SOLAS_OPAQUE_MATERIAL
+#include "/lib/util/octNormal.glsl"
+
+// Staging layout (only before deferred7):
+// 0 = unlit gamma-encoded albedo; 9 = two oct normals, negative alpha is the tag.
+// 10 = emission, shading-normal length, subsurface. 11 = GI marker, smoothness,
+// packed flags/metalness, packed GI emission. 13 = lightmap, vertex alpha, AO.
+// Deferred7 consumes 11.gb locally and writes the resolved receptor into 13
+// only for moving-emitter PT. Marker/emission (11.r/a) never need rewriting.
+const int MATERIAL_TERRAIN = 1;
+const int MATERIAL_ENTITY = 2;
+const int MATERIAL_BLOCK = 3;
+const int MATERIAL_LEAF_OR_HEAD = 4;
+const int MATERIAL_FOLIAGE = 8;
+const int MATERIAL_F0 = 16;
+
+struct OpaqueMaterial {
+    vec3 shadingNormal;
+    vec3 geometryNormal;
+    vec2 lightmap;
+    float vertexAlpha;
+    float vanillaAo;
+    float emission;
+    float smoothness;
+    float metalness;
+    float subsurface;
+    int flags;
+};
+vec3 materialSafeNormal(vec3 n) {
+    float n2 = dot(n,n);
+    return n2 > 1e-12 ? n * inversesqrt(n2) : vec3(0.0,0.0,1.0);
+}
+vec4 materialNormals(vec3 shading, vec3 geometry) {
+    vec2 a = pbrOctEncode(materialSafeNormal(shading));
+    vec2 b = pbrOctEncode(materialSafeNormal(geometry));
+    return vec4(a,b.x,-1.0-b.y);
+}
+bool materialIsOpaque(vec4 normals) { return normals.a <= -1.0; }
+float materialFlags(int flags,float metalness) {
+    uint m=uint(clamp(metalness,0.0,1.0)*2047.0+0.5);
+    return float((m << 5u) | uint(flags & 31))/65535.0;
+}
+OpaqueMaterial materialDecode(vec4 normals,vec3 parameters,vec4 metadata,vec4 lighting) {
+    OpaqueMaterial m;
+    uint bits=uint(metadata.b*65535.0+0.5);
+    m.shadingNormal=pbrOctDecode(normals.rg)*parameters.g;
+    m.geometryNormal=pbrOctDecode(vec2(normals.b,-1.0-normals.a));
+    m.lightmap=lighting.rg;
+    m.vertexAlpha=lighting.b;
+    m.vanillaAo=lighting.a;
+    m.emission=parameters.r;
+    m.smoothness=metadata.g;
+    m.metalness=float(bits >> 5u)/2047.0;
+    m.subsurface=parameters.b;
+    m.flags=int(bits & 31u);
+    return m;
+}
+#endif

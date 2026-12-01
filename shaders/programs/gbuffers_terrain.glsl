@@ -9,6 +9,10 @@ in vec4 color;
 in vec3 normal;
 in vec2 texCoord, lmCoord;
 flat in int mat;
+#if defined GI && defined GI_FAR_COLOR_BLUR
+flat in float giVanillaEmission;
+#include "/lib/vx/giFarSource.glsl"
+#endif
 #ifdef GENERATED_NORMALS
 in vec3 tangent, binormal;
 flat in vec2 midCoord, absMidCoordPos;
@@ -62,37 +66,14 @@ uniform mat4 shadowProjection;
 uniform mat4 shadowModelView;
 
 // Global Variables //
-#if defined OVERWORLD
-const vec2 sunRotationData = vec2(cos(sunPathRotation * 0.01745329251994), -sin(sunPathRotation * 0.01745329251994));
-float fractTimeAngle = fract(timeAngle - 0.25);
-float ang = (fractTimeAngle + (cos(fractTimeAngle * 3.14159265358979) * -0.5 + 0.5 - fractTimeAngle) / 3.0) * 6.28318530717959;
-vec3 sunVec = normalize((gbufferModelView * vec4(vec3(-sin(ang), cos(ang) * sunRotationData) * 2000.0, 1.0)).xyz);
-#elif defined END
-const vec2 sunRotationData = vec2(cos(sunPathRotation * 0.01745329251994), -sin(sunPathRotation * 0.01745329251994));
-vec3 sunVec = normalize((gbufferModelView * vec4(1.0, sunRotationData * 2000.0, 1.0)).xyz);
-#else
-vec3 sunVec = vec3(0.0);
-#endif
-
-vec3 upVec = normalize(gbufferModelView[1].xyz);
-vec3 eastVec = normalize(gbufferModelView[0].xyz);
-
-#ifdef OVERWORLD
-float eBS = eyeBrightnessSmooth.y / 240.0;
-float caveFactor = mix(clamp((cameraPosition.y - 56.0) / 16.0, float(sign(isEyeInWater)), 1.0), 1.0, eBS);
-float sunVisibility = clamp((dot( sunVec, upVec) + 0.15) * 3.0, 0.0, 1.0);
-float moonVisibility = clamp((dot(-sunVec, upVec) + 0.15) * 3.0, 0.0, 1.0);
-vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.0);
-#endif
+#include "/lib/lighting/frameLighting.glsl"
 
 // Includes //
 #include "/lib/util/bayerDithering.glsl"
 #include "/lib/util/transformMacros.glsl"
 #include "/lib/util/ToNDC.glsl"
 #include "/lib/util/ToWorld.glsl"
-#include "/lib/util/ToShadow.glsl"
 #include "/lib/color/lightColor.glsl"
-#include "/lib/pbr/ggx.glsl"
 
 #ifdef VX_SUPPORT
 #include "/lib/vx/blocklightColor.glsl"
@@ -100,14 +81,12 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 #include "/lib/vx/voxelization.glsl"
 #endif
 
-#include "/lib/lighting/lightning.glsl"
-#include "/lib/lighting/shadows.glsl"
 
 #if AO_TYPE == 0 && defined VX_SUPPORT
 #include "/lib/lighting/aoLattice.glsl"
 #endif
 
-#include "/lib/lighting/gbuffersLighting.glsl"
+#include "/lib/lighting/opaqueOutput.glsl"
 
 #if defined GENERATED_EMISSION || defined GENERATED_SPECULAR
 #include "/lib/pbr/generatedPBR.glsl"
@@ -142,8 +121,7 @@ void main() {
 	float saplings = float(mat == 10317);
 	float foliage = float(mat >= 10304 && mat <= 10319 || mat >= 10035 && mat <= 10040) * (1.0 - leaves) * (1.0 - saplings);
 	float subsurface = leaves + foliage * 0.6 + saplings * 0.4;
-    float emission = 0.0, smoothness = 0.0, metalness = 0.0, f0 = 0.0, ao = 1.0, porosity = 0.5, parallaxShadow = 0.0;
-    vec3 fresnel3 = vec3(0.0);
+    float emission = 0.0, smoothness = 0.0, metalness = 0.0, f0 = 0.0;
 
 	if (foliage > 0.5) {
 		float foliageNormalDistance = min(1.0, length(viewPos.xz) / shadowDistance);
@@ -154,8 +132,6 @@ void main() {
     if (subsurface < 0.1 && mat != 10013) generateNormals(newNormal, albedoTexture.rgb, viewPos, mat);
     #endif
 	float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
-	float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
-	float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
 
 	#if defined GENERATED_EMISSION || defined GENERATED_SPECULAR
 	float generatedEmission = emission;
@@ -207,46 +183,33 @@ void main() {
     float labEmission = texture2D(specular, texCoord).a * 255.0;
     emission = max(emission, labEmission < 254.5 ? labEmission / 254.0 : 0.0);
     #endif
-    vec3 shadow = vec3(0.0);
-    gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission, smoothness, parallaxShadow, metalness, f0);
-
+    float marker = foliage;
+    float packedEmission = 0.0;
     #ifdef GI
+    vec3 emitted = opaqueEmission(albedo.rgb,emission);
     int sourceId = mat - 10000;
-    if (emission > 0.0 && isInsideVoxelVolume(worldToVoxel(worldPos)) && giCalibratedSource(sourceId)) giEmission = giSourcePixel(sourceId, getBlocklightColor(sourceId), giEmission / EMISSION_STRENGTH);
-    #endif
-    /* DRAWBUFFERS:0 */
-    gl_FragData[0] = albedo;
-
-    #ifdef SCREEN_SPACE_SHADOWS
-    /* DRAWBUFFERS:09 */
-    gl_FragData[1] = vec4(directLighting * (1.0 - leaves), albedo.a);
-    #endif
-
-    #if AO_TYPE == 1 || AO_TYPE == 2
-    #ifdef SCREEN_SPACE_SHADOWS
-    /* RENDERTARGETS: 0,9,10,11 */
-    gl_FragData[2] = vec4(occludableLighting * (1.0 - foliage * 0.35), albedo.a);
-    gl_FragData[3] = vec4(foliage, 0.0, 0.0, albedo.a);
-    #else
-    /* RENDERTARGETS: 0,10,11 */
-    gl_FragData[1] = vec4(occludableLighting * (1.0 - foliage * 0.35), albedo.a);
-    gl_FragData[2] = vec4(foliage, 0.0, 0.0, albedo.a);
+    if (emission > 0.0 && isInsideVoxelVolume(worldToVoxel(worldPos)) && giCalibratedSource(sourceId))
+        emitted = giSourcePixel(sourceId,getBlocklightColor(sourceId),emitted/EMISSION_STRENGTH);
+    packedEmission = giPackEmission(emitted);
+    marker = min(max(max(foliage,0.25*float(saplings > 0.5 || mat == 10013)),0.0625*leaves),0.99);
+    #ifdef GI_FAR_COLOR_BLUR
+    marker = giFarSourceMarker(marker,giVanillaEmission > 0.0 && giVoxelBorder(worldToVoxel(worldPos)) < 32.0);
     #endif
     #endif
-
-    #ifdef GI
-    /* RENDERTARGETS: 0,9,10,11,13 */
-    gl_FragData[1] = vec4(directLighting * (1.0 - leaves), albedo.a);
-    gl_FragData[2] = vec4(occludableLighting * (1.0 - foliage * 0.35), albedo.a);
-    float giFoliage = max(max(foliage, 0.25 * float(saplings > 0.5 || mat == 10013)), 0.0625 * leaves);
-    gl_FragData[3] = vec4(min(giFoliage, 0.99), giSurface, giPackEmission(giEmission));
-    gl_FragData[4] = vec4(giReceptor, giFarBlockIntensity);
+    float vanillaAo = pow2(color.a);
+    #if AO_TYPE == 0 && defined VX_SUPPORT
+    vanillaAo = pow2(getAoLattice(worldPos));
     #endif
-
+    int flags = MATERIAL_TERRAIN | (leaves > 0.5 ? MATERIAL_LEAF_OR_HEAD : 0)
+        | (foliage > 0.5 ? MATERIAL_FOLIAGE : 0) | (f0 > 0.0 ? MATERIAL_F0 : 0);
+    vec4 reflectionData = vec4(0.0);
     #ifdef GENERATED_MATERIAL_DATA
-    vec4 puddleData = pbrEncodeTerrain(normalize(newNormal), normalize(mat3(gbufferModelViewInverse) * normal), reflectionSmoothness, lightmap.y, reflectance, puddle);
-    #include "/lib/pbr/puddleTarget.glsl"
+    reflectionData = pbrEncodeTerrain(materialSafeNormal(newNormal),materialSafeNormal(mat3(gbufferModelViewInverse)*normal),reflectionSmoothness,lightmap.y,reflectance,puddle);
+    /* RENDERTARGETS: 0,9,10,11,13,7,4 */
+    #else
+    /* RENDERTARGETS: 0,9,10,11,13,4 */
     #endif
+    writeOpaqueMaterial(albedo,newNormal,normal,lightmap,color.a,vanillaAo,emission,smoothness,metalness,subsurface,flags,marker,packedEmission,reflectionData);
 }
 
 #endif
@@ -262,6 +225,9 @@ out vec4 color;
 out vec3 normal;
 out vec2 texCoord, lmCoord;
 flat out int mat;
+#if defined GI && defined GI_FAR_COLOR_BLUR
+flat out float giVanillaEmission;
+#endif
 #ifdef GENERATED_NORMALS
 out vec3 tangent, binormal;
 flat out vec2 midCoord, absMidCoordPos;
@@ -296,8 +262,8 @@ attribute vec4 mc_Entity;
 attribute vec4 mc_midTexCoord;
 #endif
 
-#if AO_TYPE == 0 && defined VX_SUPPORT
-attribute vec3 at_midBlock;
+#if (AO_TYPE == 0 && defined VX_SUPPORT) || (defined GI && defined GI_FAR_COLOR_BLUR && defined IRIS_FEATURE_BLOCK_EMISSION_ATTRIBUTE)
+attribute vec4 at_midBlock;
 #endif
 
 // Includes //
@@ -327,9 +293,17 @@ void main() {
     #endif
 
     mat = int(mc_Entity.x + 0.5);
+    #if defined GI && defined GI_FAR_COLOR_BLUR
+    #ifdef IRIS_FEATURE_BLOCK_EMISSION_ATTRIBUTE
+    giVanillaEmission = at_midBlock.w;
+    #else
+    // No reliable block-emission attribute: keep vanilla lightmap uncolored.
+    giVanillaEmission = 0.0;
+    #endif
+    #endif
 
     #if AO_TYPE == 0 && defined VX_SUPPORT
-    aoFull = float(all(greaterThanEqual(abs(at_midBlock), vec3(31.0))));
+    aoFull = float(all(greaterThanEqual(abs(at_midBlock.xyz), vec3(31.0))));
     #endif
 
 	//Position

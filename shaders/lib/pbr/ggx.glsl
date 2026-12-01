@@ -62,7 +62,7 @@ vec3 SchlickFresnel(float cosTheta, vec3 F0) {
 
 vec3 resolveF0(float f0, float metalness, vec3 albedoColor) {
     #ifdef GBUFFERS_WATER
-    return vec3(f0 * f0 * 0.08);
+    return vec3(clamp(f0,0.0,1.0));
     #else
     return mix(vec3(clamp(f0, 0.0, 1.0)), clamp(pow(clamp(albedoColor, 0.0, 1.0), vec3(2.2)) * 0.86, vec3(0.0), vec3(0.88)), clamp(metalness, 0.0, 1.0));
     #endif

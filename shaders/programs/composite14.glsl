@@ -9,7 +9,7 @@ in vec2 texCoord;
 
 // Uniforms //
 uniform sampler2D colortex0;
-uniform sampler2D colortex3;
+uniform sampler2D colortex1;
 
 const bool colortex1Clear = false;
 
@@ -36,7 +36,7 @@ float caveFactor = mix(clamp((cameraPosition.y - 56.0) / 16.0, float(sign(isEyeI
 
 // Main //
 void main() {
-    vec3 color = texture2DLod(colortex3, texCoord, 0.0).rgb;
+    vec3 color = texture2DLod(colortex1, texCoord, 0.0).rgb;
 
     #ifdef BLOOM
     getBloom(color, texCoord);

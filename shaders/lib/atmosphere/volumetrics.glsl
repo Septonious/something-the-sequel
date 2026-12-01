@@ -62,6 +62,24 @@ float getVolumetricShadow(vec3 shadowPos) {
     if (shadowPos.x <= 0.0 || shadowPos.x >= 1.0 || shadowPos.y <= 0.0 || shadowPos.y >= 1.0 || shadowPos.z <= 0.0 || shadowPos.z >= 1.0) return 0.0;
     return shadow2D(shadowtex0, shadowPos).r;
 }
+
+float getUnderwaterVolumetricShadow(vec3 shadowPos, float allVisibility) {
+    if (any(lessThanEqual(shadowPos, vec3(0.0))) || any(greaterThanEqual(shadowPos, vec3(1.0)))) return 0.0;
+    if (allVisibility >= 0.999) return allVisibility;
+    // shadowtex1 excludes translucent surfaces. Recover light behind water,
+    // but do not recover light behind an opaque terrain blocker.
+    float opaqueVisibility = clamp((texture2D(shadowtex1, shadowPos.xy).r - shadowPos.z) * 65536.0, 0.0, 1.0);
+    float transmission = 0.75;
+    #if defined SHADOW_COLOR && defined WATER_CAUSTICS
+    if (opaqueVisibility > allVisibility) {
+        // Reuse the caustic modulation already rendered into the shadow map.
+        // The modulation stays bounded; no additional water noise evaluation.
+        vec3 transmitted = texture2D(shadowcolor0, shadowPos.xy).rgb;
+        transmission = clamp(0.20 + maxOf(transmitted) * 0.85, 0.20, 1.35);
+    }
+    #endif
+    return allVisibility + max(opaqueVisibility - allVisibility, 0.0) * transmission;
+}
 #endif
 
 vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
@@ -101,13 +119,25 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
 
     vec3 nSkyColor = normalize(skyColor + vec3(0.000001)) * fmix(vec3(1.0), biomeColor, sunVisibility * isSpecificBiome);
     vec3 vlColor = fmix(lightCol, nSkyColor, timeBrightness * 0.75) * vlIntensity * 0.10;
+    // Water is a denser scattering medium. Keep the same raymarch and
+    // shadow lookups, but integrate its scattering over a shorter interval.
+    bool underwater = isEyeInWater == 1;
+    float vlDensity = underwater ? 0.060 : 0.0075;
+    if (underwater) {
+        // Do not inherit the air-only VoL^1.5 and cave-factor gates: underwater
+        // shafts remain visible when looking across or away from the sun.
+        float phase = 0.55 + 0.95 * pow4(VoL);
+        float waterIntensity = VL_STRENGTH * shadowFade * mix(VL_NIGHT * 0.18,
+            mix(VL_MORNING_EVENING, VL_DAY, timeBrightness), sunVisibility);
+        vlColor = lightCol * vec3(0.35, 0.78, 1.0) * (waterIntensity * phase * 0.35);
+    }
     bool doVolumetricLight = maxOf(vlColor) > 0.0001;
 
     #if !defined LPV_FOG || !defined VX_SUPPORT
     if (!doVolumetricLight) return vec4(0.0, 0.0, 0.0, 1.0);
     #endif
 
-    const float vlMaxDistance = shadowDistance;
+    float vlMaxDistance = underwater ? min(float(shadowDistance),64.0) : float(shadowDistance);
     float vlRatio = exp2(log2(vlMaxDistance + 1.0) / VL_STEPS);
     float vlSegmentStart = 0.0;
     float vlSegmentEnd = 0.0;
@@ -142,7 +172,7 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
             float sampleDistance = mix(vlSegmentStart, vlEnd, sampleJitter);
             vec3 sampleWorldPos = nWorldPos * sampleDistance;
             vec3 samplePosition = sampleWorldPos + cameraPosition;
-            float vlStepTransmittance = exp(-0.0075 * vlStepLength);
+            float vlStepTransmittance = exp(-vlDensity * vlStepLength);
             float vlStepWeight = vlTransmittance * (1.0 - vlStepTransmittance);
                   vlTransmittance *= vlStepTransmittance;
 
@@ -159,10 +189,11 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
                 if (shadowDistanceFade > 0.001) {
                     vec3 shadowPos = getVolumetricShadowPosition(shadowRayStart, shadowRayDirection, sampleDistance);
                     float terrainVisibility = getVolumetricShadow(shadowPos);
+                    if (underwater) terrainVisibility = getUnderwaterVolumetricShadow(shadowPos, terrainVisibility);
                     directVisibility = vec3(terrainVisibility * shadowDistanceFade);
 
                     #if defined SHADOW_COLOR && defined VL_COLOR_SHADOWS
-                    if (terrainVisibility < 1.0 && wetness < 0.5 && shadowPos.x > 0.0 && shadowPos.x < 1.0 && shadowPos.y > 0.0 && shadowPos.y < 1.0 && shadowPos.z > 0.0 && shadowPos.z < 1.0) {
+                    if (!underwater && terrainVisibility < 1.0 && wetness < 0.5 && shadowPos.x > 0.0 && shadowPos.x < 1.0 && shadowPos.y > 0.0 && shadowPos.y < 1.0 && shadowPos.z > 0.0 && shadowPos.z < 1.0) {
                         float translucentDepth = texture2D(shadowtex1, shadowPos.xy).r;
                         if (translucentDepth > shadowPos.z) {
                             vec3 shadowColor = texture2D(shadowcolor0, shadowPos.xy).rgb;
@@ -177,7 +208,7 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
                       vlSample += coloredLight;
                 #endif
                 #ifdef VL_SCREEN_OCCLUSION
-                if (maxOf(vlSample) > 0.0001 && worldLightVec.y < 0.35) vlSample *= volumetricScreenVisibility(sampleWorldPos, worldLightVec);
+                if (!underwater && maxOf(vlSample) > 0.0001 && worldLightVec.y < 0.35) vlSample *= volumetricScreenVisibility(sampleWorldPos, worldLightVec);
                 #endif
 
                 #if defined VC_SHADOWS && defined VOLUMETRIC_CLOUDS

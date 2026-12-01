@@ -1,3 +1,6 @@
+#ifndef CLOUD_PASS
+#define SOLAS_DEFERRED_LIGHTING
+#endif
 #include "/lib/common.glsl"
 
 #ifdef FSH
@@ -17,7 +20,7 @@ uniform int moonPhase;
 uniform int worldTime;
 #endif
 
-#if defined VOLUMETRIC_CLOUDS || defined CIRRUS_CLOUDS
+#if defined VOLUMETRIC_CLOUDS || defined CIRRUS_CLOUDS || defined SOLAS_DEFERRED_LIGHTING
 uniform float shadowFade;
 #endif
 
@@ -57,22 +60,29 @@ uniform sampler2D colortex5;
 uniform sampler2D colortex6;
 #endif
 
+#ifdef SOLAS_DEFERRED_LIGHTING
+uniform sampler2D colortex4, colortex9, colortex10, colortex11, colortex13;
+uniform vec4 lightningBoltPosition;
+uniform mat4 shadowProjection, shadowModelView;
+#if defined VX_SUPPORT && !defined GI
+uniform sampler3D floodfillSampler, floodfillSamplerCopy;
+#endif
+#endif
 #ifdef SCREEN_SPACE_SHADOWS
-uniform sampler2D colortex9;
 uniform mat4 gbufferProjection;
 #endif
 
 #if AO_TYPE == 1 || AO_TYPE == 2
-uniform sampler2D colortex10;
 uniform sampler2D colortex12;
 #endif
 
 #ifdef GI
-uniform sampler2D colortex11;
+#ifndef SOLAS_DEFERRED_LIGHTING
+uniform sampler2D colortex11, colortex13;
+#endif
 #ifdef GENERATED_MATERIAL_DATA
 uniform sampler2D colortex7;
 #endif
-uniform sampler2D colortex13;
 uniform sampler2D colortex14;
 uniform sampler2D colortex15;
 
@@ -93,28 +103,7 @@ uniform mat4 gbufferProjectionInverse;
 // Pipeline Options //
 
 // Global Variables //
-#if defined OVERWORLD
-const vec2 sunRotationData = vec2(cos(sunPathRotation * 0.01745329251994), -sin(sunPathRotation * 0.01745329251994));
-float fractTimeAngle = fract(timeAngle - 0.25);
-float ang = (fractTimeAngle + (cos(fractTimeAngle * 3.14159265358979) * -0.5 + 0.5 - fractTimeAngle) / 3.0) * 6.28318530717959;
-vec3 sunVec = normalize((gbufferModelView * vec4(vec3(-sin(ang), cos(ang) * sunRotationData) * 2000.0, 1.0)).xyz);
-#elif defined END
-const vec2 sunRotationData = vec2(cos(sunPathRotation * 0.01745329251994), -sin(sunPathRotation * 0.01745329251994));
-vec3 sunVec = normalize((gbufferModelView * vec4(1.0, sunRotationData * 2000.0, 1.0)).xyz);
-#else
-vec3 sunVec = vec3(0.0);
-#endif
-
-vec3 upVec = normalize(gbufferModelView[1].xyz);
-vec3 eastVec = normalize(gbufferModelView[0].xyz);
-
-#ifdef OVERWORLD
-float eBS = eyeBrightnessSmooth.y / 240.0;
-float caveFactor = mix(clamp((cameraPosition.y - 56.0) / 16.0, float(sign(isEyeInWater)), 1.0), 1.0, eBS);
-float sunVisibility = clamp((dot( sunVec, upVec) + 0.15) * 3.0, 0.0, 1.0);
-float moonVisibility = clamp((dot(-sunVec, upVec) + 0.15) * 3.0, 0.0, 1.0);
-vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.0);
-#endif
+#include "/lib/lighting/frameLighting.glsl"
 
 // Includes //
 #include "/lib/util/bayerDithering.glsl"
@@ -156,8 +145,10 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 #include "/lib/lighting/screenSpaceShadows.glsl"
 #endif
 
-#ifdef GI
+#if defined GI || (defined VX_SUPPORT && defined SOLAS_DEFERRED_LIGHTING)
 #include "/lib/vx/voxelization.glsl"
+#endif
+#ifdef GI
 #include "/lib/vx/giVoxel.glsl"
 #define GI_VOXEL_NORMALS
 #include "/lib/vx/giNormal.glsl"
@@ -167,9 +158,26 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 #endif
 #endif
 
+#ifdef SOLAS_DEFERRED_LIGHTING
+#include "/lib/lighting/opaqueMaterial.glsl"
+#include "/lib/util/transformMacros.glsl"
+#include "/lib/util/ToShadow.glsl"
+#include "/lib/pbr/ggx.glsl"
+#include "/lib/lighting/lightning.glsl"
+#include "/lib/lighting/shadows.glsl"
+#include "/lib/lighting/surfaceLighting.glsl"
+#ifdef TAA
+#ifndef GI
+#include "/lib/antialiasing/jitterPattern.glsl"
+#endif
+#endif
+#include "/lib/lighting/opaqueResolve.glsl"
+#endif
+
 // Main //
 #ifdef CLOUD_PASS
 void main() {
+    #ifdef VOLUMETRIC_CLOUDS
     ivec2 pixel = getVolumetricPixel();
     vec2 coord = (vec2(pixel) + 0.5) / vec2(textureSize(depthtex0, 0));
     float z0 = texelFetch(depthtex0, pixel, 0).r;
@@ -189,10 +197,17 @@ void main() {
     /* RENDERTARGETS: 5,6 */
     gl_FragData[0] = vec4(vc.rgb * vc.a, vc.a);
     gl_FragData[1].rg = cloudRange * vc.a;
+    #else
+    /* RENDERTARGETS: 5,6 */
+    gl_FragData[0]=vec4(0.0);
+    gl_FragData[1]=vec4(0.0);
+    #endif
 }
 #else
 void main() {
-    vec3 color = texture2D(colortex0, texCoord).rgb;
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    vec3 color = texelFetch(colortex0, pixel, 0).rgb;
+    vec4 resolvedSurface = vec4(0.0), resolvedReceptor = vec4(0.0);
     #ifdef GI
          color = max(color, vec3(0.0));
     #endif
@@ -288,25 +303,48 @@ void main() {
     }
 
 	if (z0 < 1.0) {
+        vec4 stagedNormal = texelFetch(colortex9,pixel,0);
+        vec4 stagedMeta = texelFetch(colortex11,pixel,0);
+        vec4 stagedLight = texelFetch(colortex13,pixel,0);
+        vec3 directContribution = vec3(0.0), occludableContribution = vec3(0.0);
+        vec3 surfaceView = opaqueViewPosition(texCoord,z0);
+        vec3 surfaceWorld = ToWorld(surfaceView);
+        vec3 linearColor;
+        if (materialIsOpaque(stagedNormal)) {
+            OpaqueMaterial surface = materialDecode(stagedNormal,texelFetch(colortex10,pixel,0).rgb,stagedMeta,stagedLight);
+            linearColor = resolveOpaqueSurface(color,texCoord,z0,surfaceView,surfaceWorld,surface,stagedMeta,
+                resolvedSurface,resolvedReceptor,directContribution,occludableContribution);
+        } else {
+            // Specialized forward surfaces are already lit. Do not reinterpret their RGB as albedo.
+            linearColor = pow(max(color,vec3(0.0)),vec3(2.2));
+            resolvedSurface = stagedMeta;
+            resolvedReceptor = stagedLight;
+            #ifdef SCREEN_SPACE_SHADOWS
+            directContribution = max(stagedNormal.rgb,vec3(0.0));
+            #endif
+            #if AO_TYPE == 1 || AO_TYPE == 2
+            occludableContribution = texelFetch(colortex10,pixel,0).rgb;
+            #endif
+        }
 		#ifdef GI
 		float giScreenShadow = 1.0;
 		float giOcclusion = 0.0;
 		#endif
 
 		#ifdef SCREEN_SPACE_SHADOWS
-		vec3 directLighting = texture2D(colortex9, texCoord).rgb;
-		if (z0 > 0.56 && maxOf(directLighting) > 0.0) {
+		vec3 directLight = directContribution;
+		if (z0 > 0.56 && maxOf(directLight) > 0.0) {
 			float screenSpaceShadow = getScreenSpaceShadow(viewPos, blueNoiseDither);
 			#ifdef GI
 			giScreenShadow = screenSpaceShadow;
 			#endif
-			if (screenSpaceShadow < 1.0) color = pow(max(pow(color, vec3(2.2)) - directLighting * (1.0 - screenSpaceShadow), vec3(0.0)), vec3(1.0 / 2.2));
+			if (screenSpaceShadow < 1.0) linearColor = max(linearColor - directLight * (1.0 - screenSpaceShadow), vec3(0.0));
 		}
 		#endif
 
 		#if AO_TYPE == 1 || AO_TYPE == 2
-		vec3 occludableLighting = texture2D(colortex10, texCoord).rgb;
-		if (z0 > 0.56 && maxOf(occludableLighting) > 0.0) {
+		vec3 occludableLight = occludableContribution;
+		if (z0 > 0.56 && maxOf(occludableLight) > 0.0) {
 			vec2 aoSize = vec2(textureSize(colortex12, 0));
 			vec2 aoPos = (texCoord * vec2(textureSize(depthtex0, 0)) - 0.5) * 0.5;
 			vec2 aoBase = floor(aoPos) - 1.0;
@@ -323,33 +361,33 @@ void main() {
 			}
 
 			#ifdef GI
-			giOcclusion = occlusion / occlusionWeight;
+			giOcclusion = occlusion / max(occlusionWeight,1e-8);
 			#endif
 
-			color = pow(max(pow(color, vec3(2.2)) - occludableLighting * (occlusion / occlusionWeight), vec3(0.0)), vec3(1.0 / 2.2));
+			linearColor = max(linearColor - occludableLight * (occlusion / max(occlusionWeight,1e-8)), vec3(0.0));
 		}
 		#endif
 
 		#ifdef GI
-		vec3 giReceptor = texture2D(colortex13, texCoord).rgb;
-		     giReceptor *= giReceptor;
-		bool giInside = isInsideVoxelVolume(worldToVoxel(ToWorld(giToView(vec3(texCoord,z0)))));
-        float giFade = float(giInside);
+		vec3 receptor = resolvedReceptor.rgb;
+		     receptor *= receptor;
+		float giFade = giVolumeWeight(worldToVoxel(surfaceWorld));
+        bool giInside = giFade > 0.0;
 
 		#if GI_DEBUG == 7
-		if (texCoord.x > 0.5) giReceptor = vec3(0.0);
+		if (texCoord.x > 0.5) receptor = vec3(0.0);
 		#endif
 
-        if (z0 > 0.56 && maxOf(giReceptor) > 0.0 && !giInside) {
-            float level = texelFetch(colortex13, ivec2(gl_FragCoord.xy), 0).a;
-            vec3 farLight = blockLightCol * (level * level * 4.5);
+        if (z0 > 0.56 && maxOf(receptor) > 0.0 && giFade < 1.0) {
+            float level = resolvedReceptor.a;
+            vec3 farLight = blockLightCol * (level * level * (4.5 * GI_FALLBACK_STRENGTH));
             #ifdef GI_FAR_COLOR_BLUR
-            farLight = giFarTint(farLight, texCoord, -giToView(vec3(texCoord,z0)).z);
+            farLight = giFarTint(farLight, texCoord, -surfaceView.z);
             #endif
-            color = pow(max(pow(color, vec3(2.2)) + giReceptor * farLight, vec3(0.0)), vec3(1.0 / 2.2));
+            linearColor = max(linearColor + receptor * farLight * (1.0 - giFade),vec3(0.0));
         }
-        if (z0 > 0.56 && maxOf(giReceptor) > 0.0 && giInside) {
-			vec3 giSurface = texture2D(colortex11, texCoord).rgb;
+        if (z0 > 0.56 && maxOf(receptor) > 0.0 && giInside) {
+			vec3 surfaceMeta = resolvedSurface.rgb;
 			vec2 giSize = vec2(textureSize(colortex14, 0));
 			#ifdef GI_REUSE
 			ivec2 shownSize = textureSize(giFarSampler, 0) / ivec2(4, 3);
@@ -360,15 +398,18 @@ void main() {
 			vec4 gi = vec4(0.0);
 			float giContact = 0.0;
 			float giWeight = 0.0;
-			vec3 giView = giToView(vec3(texCoord, z0));
+			vec3 giView = surfaceView;
 			bool giThin;
 			vec3 giPixelNormal = mat3(gbufferModelViewInverse) * giViewNormal(texCoord, giView, giThin);
-			bool giFoliage = giThin || giIsFoliage(giSurface.r);
+			bool giFoliage = giThin || giIsFoliage(surfaceMeta.r);
 			int giPixelFace = giFoliage ? 6 : giFace(giPixelNormal);
 			vec4 giFallback = vec4(0.0);
 			float fallbackContact = 0.0;
 			float fallbackWeight = 0.0;
 			float giNearest = 0.0;
+            vec3 giViewNormalPlane = mat3(gbufferModelView) * giPixelNormal;
+            float pixelSize = -giView.z * gbufferProjectionInverse[1].y * 2.0 / giSize.y;
+            float tolerance = giFoliage ? max(0.35, pixelSize * 3.0) : max(0.04, pixelSize * 2.0);
 
 			for (int i = 0; i < 40; i++) {
 				if (i == 16 && giNearest >= 5.0) break;
@@ -377,13 +418,12 @@ void main() {
 				vec2 giTap = i < 16 ? giBase + vec2(i % 4, i / 4) : giBase + 1.0 + vec2(wide % 5 - 2, wide / 5 - 2) * 3.0;
 				ivec2 giTexel = ivec2(clamp(giTap, vec2(0.0), giSize - 1.0));
 				vec2 tent = max(1.0 - abs(giTap - giPos) * (i < 16 ? 0.5 : 0.125), 0.0);
-				vec4 giTapSurface = texelFetch(colortex15, giTexel, 0);
+				if (tent.x <= 0.0 || tent.y <= 0.0) continue;
+                vec4 giTapSurface = texelFetch(colortex15, giTexel, 0);
 				if (abs(giTapSurface.g) < 0.5 || any(isnan(giTapSurface)) || any(isinf(giTapSurface))) continue;
 				vec2 tapUV = giDepthCoord((vec2(giTexel) + 0.5) / giSize) - giJitterUV(frameCounter);
                 vec3 tapView = vec3((tapUV * 2.0 - 1.0) * vec2(gbufferProjectionInverse[0].x, gbufferProjectionInverse[1].y) * abs(giTapSurface.r), -abs(giTapSurface.r));
-                float dz = giFoliage ? distance(tapView, giView) : abs(dot(tapView - giView, mat3(gbufferModelView) * giPixelNormal));
-				float pixelSize = -giView.z * gbufferProjectionInverse[1].y * 2.0 / giSize.y;
-				float tolerance = giFoliage ? max(0.35, pixelSize * 3.0) : max(0.04, pixelSize * 2.0);
+                float dz = giFoliage ? distance(tapView, giView) : abs(dot(tapView - giView, giViewNormalPlane));
 				float weight = tent.x * tent.y / (0.01 + dz / -giView.z);
 				float localWeight = weight * exp(-dz / tolerance);
 				#ifdef GI_REUSE
@@ -421,25 +461,27 @@ void main() {
 			gi = vec4(0.0);
 			#endif
 
-			float receptorWeight = max(1.0 - giSurface.b * giScreenShadow - (1.0 - float(giSurface.r > 0.5) * 0.35) * giOcclusion, 0.0);
-			float lightWeight = max(1.0 - (1.0 - float(giSurface.r > 0.5) * 0.35) * giOcclusion, 0.0);
+			float receptorWeight = max(1.0 - surfaceMeta.b * giScreenShadow - (1.0 - float(surfaceMeta.r > 0.5) * 0.35) * giOcclusion, 0.0);
+			float lightWeight = max(1.0 - (1.0 - float(surfaceMeta.r > 0.5) * 0.35) * giOcclusion, 0.0);
 			#if AO_TYPE == 3
             // Near-hit contact is a bounded visibility proxy, not a second diffuse shadow.
             gi.a *= pow(giContact, AO_STRENGTH * giFade);
             giContact = 1.0;
             #endif
-            vec3 giDelta = giAmbientDelta(gi * giContact, giSurface.g, giFade, viewPos);
+            vec3 giDelta = giAmbientDelta(gi * giContact, surfaceMeta.g, 1.0, viewPos);
 
 			#if GI_DEBUG == 8
-			color = vec3(gi.a);
+			linearColor = pow(max(vec3(gi.a),vec3(0.0)),vec3(2.2));
 			#elif GI_DEBUG == 9
-			color = pow(gi.rgb, vec3(1.0 / 2.2));
+			linearColor = max(gi.rgb,vec3(0.0));
 			#else
-			color = pow(max(pow(color, vec3(2.2)) + giReceptor * receptorWeight * giDelta + giReceptor * (lightWeight - receptorWeight) * gi.rgb * GI_STRENGTH * giContact, vec3(0.0)), vec3(1.0 / 2.2));
+			linearColor = max(linearColor + giFade * (receptor * receptorWeight * giDelta + receptor * (lightWeight - receptorWeight) * gi.rgb * GI_STRENGTH * giContact),vec3(0.0));
 			#endif
 		}
 		#endif
 
+        color = pow(max(linearColor,vec3(0.0)),vec3(1.0/2.2));
+        if(materialIsOpaque(stagedNormal)) color += texelFetch(colortex4,pixel,0).rgb;
 		Fog(color, viewPos, atmosphereColor, z0);
 	}
 
@@ -452,11 +494,11 @@ void main() {
 
 	#ifdef GI
 	#if GI_DEBUG == 1
-	if (z0 < 1.0) color = texture2D(colortex13, texCoord).rgb;
+	if (z0 < 1.0) color = resolvedReceptor.rgb;
 	#elif GI_DEBUG == 2
-	if (z0 < 1.0) color = vec3(texture2D(colortex11, texCoord).g);
+	if (z0 < 1.0) color = vec3(resolvedSurface.g);
 	#elif GI_DEBUG == 3
-	if (z0 < 1.0) color = vec3(texture2D(colortex11, texCoord).b);
+	if (z0 < 1.0) color = vec3(resolvedSurface.b);
 	#elif GI_DEBUG == 12
 	if (z0 < 1.0) color = texture2D(colortex14, texCoord).rgb;
 	#elif GI_DEBUG == 11
@@ -484,7 +526,16 @@ void main() {
 	#endif
 	#endif
 
-    /* DRAWBUFFERS:0456 */
+    // Marker/emission in colortex11 already have the final representation.
+    // Only the moving-light pass needs the full-resolution diffuse receptor later.
+    #if defined GI && defined GI_DYNAMIC_LIGHTS
+    /* RENDERTARGETS: 0,4,5,6,13,9 */
+    gl_FragData[4]=resolvedReceptor;
+    gl_FragData[5]=vec4(0.0);
+    #else
+    /* RENDERTARGETS: 0,4,5,6,9 */
+    gl_FragData[4]=vec4(0.0);
+    #endif
     gl_FragData[0].rgb = color;
 	gl_FragData[1].rgb = pow(color.rgb, vec3(0.125)) * 0.5;
 	gl_FragData[2] = vc;

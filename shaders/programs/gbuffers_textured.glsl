@@ -53,28 +53,7 @@ uniform mat4 shadowProjection;
 uniform mat4 shadowModelView;
 
 // Global Variables //
-#if defined OVERWORLD
-const vec2 sunRotationData = vec2(cos(sunPathRotation * 0.01745329251994), -sin(sunPathRotation * 0.01745329251994));
-float fractTimeAngle = fract(timeAngle - 0.25);
-float ang = (fractTimeAngle + (cos(fractTimeAngle * 3.14159265358979) * -0.5 + 0.5 - fractTimeAngle) / 3.0) * 6.28318530717959;
-vec3 sunVec = normalize((gbufferModelView * vec4(vec3(-sin(ang), cos(ang) * sunRotationData) * 2000.0, 1.0)).xyz);
-#elif defined END
-const vec2 sunRotationData = vec2(cos(sunPathRotation * 0.01745329251994), -sin(sunPathRotation * 0.01745329251994));
-vec3 sunVec = normalize((gbufferModelView * vec4(1.0, sunRotationData * 2000.0, 1.0)).xyz);
-#else
-vec3 sunVec = vec3(0.0);
-#endif
-
-vec3 upVec = normalize(gbufferModelView[1].xyz);
-vec3 eastVec = normalize(gbufferModelView[0].xyz);
-
-#ifdef OVERWORLD
-float eBS = eyeBrightnessSmooth.y / 240.0;
-float caveFactor = mix(clamp((cameraPosition.y - 56.0) / 16.0, float(sign(isEyeInWater)), 1.0), 1.0, eBS);
-float sunVisibility = clamp((dot( sunVec, upVec) + 0.15) * 3.0, 0.0, 1.0);
-float moonVisibility = clamp((dot(-sunVec, upVec) + 0.15) * 3.0, 0.0, 1.0);
-vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.0);
-#endif
+#include "/lib/lighting/frameLighting.glsl"
 
 // Includes //
 #include "/lib/util/bayerDithering.glsl"
@@ -145,7 +124,7 @@ void main() {
     #endif
 
     vec3 shadow = vec3(0.0);
-    gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission, 0.0, 0.0, 0.0, 0.0);
+    gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission, 0.0, 0.0, 0.0);
 
     //Fog
     #if defined OVERWORLD
@@ -159,45 +138,34 @@ void main() {
 
     Fog(albedo.rgb, viewPos, atmosphereColor, 0.0);
 
-    /* DRAWBUFFERS:0 */
     gl_FragData[0] = albedo;
-    #if defined GI && defined GI_PARTICLE_LATE
+    #ifdef GI_PARTICLE_LATE
+    #ifdef GI
     /* RENDERTARGETS: 0,11 */
-    // Reserved marker: written only after all static GI/reflection passes.
     #if defined GI_DYNAMIC_LIGHTS && defined GI_FIREWORK_LIGHTS
     gl_FragData[1] = vec4(1.0, giPackMovingDepth(gl_FragCoord.z), giPackMovingEmission(giEmission * albedo.a));
     #else
-    gl_FragData[1] = vec4(1.0, 0.0, 0.0, 0.0);
+    gl_FragData[1] = vec4(1.0,0.0,0.0,0.0);
     #endif
-    #endif
-
-    #if defined SCREEN_SPACE_SHADOWS && !defined GI_PARTICLE_LATE
-    /* DRAWBUFFERS:09 */
-    gl_FragData[1] = vec4(0.0, 0.0, 0.0, albedo.a);
-    #endif
-
-    #if (AO_TYPE == 1 || AO_TYPE == 2) && !defined GI_PARTICLE_LATE
-    #ifdef SCREEN_SPACE_SHADOWS
-    /* RENDERTARGETS: 0,9,10,11 */
-    gl_FragData[2] = vec4(0.0, 0.0, 0.0, albedo.a);
-    gl_FragData[3] = vec4(0.0, 0.0, 0.0, albedo.a);
     #else
-    /* RENDERTARGETS: 0,10,11 */
-    gl_FragData[1] = vec4(0.0, 0.0, 0.0, albedo.a);
-    gl_FragData[2] = vec4(0.0, 0.0, 0.0, albedo.a);
+    /* RENDERTARGETS: 0 */
     #endif
+    #else
+    #ifdef GENERATED_MATERIAL_DATA
+    /* RENDERTARGETS: 0,9,10,11,13,7,4 */
+    gl_FragData[5] = vec4(0.0);
+    #else
+    /* RENDERTARGETS: 0,9,10,11,13,4 */
     #endif
-
-    #if defined GI && !defined GI_PARTICLE_LATE
-    /* RENDERTARGETS: 0,9,10,11,13 */
-    gl_FragData[1] = vec4(0.0, 0.0, 0.0, albedo.a);
-    gl_FragData[2] = vec4(0.0, 0.0, 0.0, albedo.a);
+    gl_FragData[1] = vec4(0.0);
+    gl_FragData[2] = vec4(0.0);
     gl_FragData[3] = vec4(0.0);
     gl_FragData[4] = vec4(0.0);
+    #ifdef GENERATED_MATERIAL_DATA
+    gl_FragData[6]=vec4(0.0);
+    #else
+    gl_FragData[5]=vec4(0.0);
     #endif
-    #if defined GENERATED_MATERIAL_DATA && !defined GI_PARTICLE_LATE
-    vec4 puddleData = vec4(0.0);
-    #include "/lib/pbr/puddleTarget.glsl"
     #endif
 }
 

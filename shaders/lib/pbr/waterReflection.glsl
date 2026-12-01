@@ -1,9 +1,8 @@
 vec3 getUnderwaterReflectionFog(vec3 colour, vec3 direction, float pathLength) {
 	vec3 colorMult = vec3(1.0);
 	vec4 waterFog = getWaterFog(colorMult, direction * pathLength);
-	vec3 fogged = mix(sqrt(pow(colour, vec3(2.2)) * colorMult), sqrt(waterFog.rgb), waterFog.a);
-
-	return pow(fogged * fogged, vec3(1.0 / 2.2));
+	vec3 fogged = mix(pow(max(colour,vec3(0.0)),vec3(2.2))*colorMult,waterFog.rgb,waterFog.a);
+    return pow(max(fogged,vec3(0.0)),vec3(1.0/2.2));
 }
 
 vec3 getSnellWindow(vec3 worldPos, vec3 viewPos, vec3 nViewPos, vec3 newNormal, float skyLightMap) {
@@ -14,9 +13,7 @@ vec3 getSnellWindow(vec3 worldPos, vec3 viewPos, vec3 nViewPos, vec3 newNormal, 
 	#ifdef WORLD_SPACE_REFLECTIONS
 	float dither = Bayer8(gl_FragCoord.xy);
 
-	#ifdef TAA
-	dither = fract(dither + frameTimeCounter * 16.0);
-	#endif
+	// Stable spatial phase; avoid animated visibility thresholds on water.
 
 	float traceDistance = 0.0;
 	vec4 voxelHit = voxelReflectionTrace(texture, worldToVoxel(worldPos) - mat3(gbufferModelViewInverse) * normal * 0.05, worldRefraction, mat3(gbufferModelViewInverse) * lightVec, length(viewPos), traceDistance);
@@ -43,11 +40,9 @@ void getReflection(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, in vec3
 	float border = 0.0;
 	float dither = Bayer8(gl_FragCoord.xy);
 
-	#ifdef TAA
-	dither = fract(dither + frameTimeCounter * 16.0);
-	#endif
+	// Stable spatial phase; avoid animated visibility thresholds on water.
 
-	vec4 reflectPos = rayTrace(depthtex1, viewPos, newNormal, dither, fresnel, border, 6, 30, 0.1, 2.0);
+	vec4 reflectPos = rayTrace(depthtex1, viewPos, newNormal, dither, fresnel, border, 5, 24, 0.1, 2.0);
 
 	border = clamp(13.333 * (1.0 - border), 0.0, 1.0);
 

@@ -27,17 +27,13 @@ vec3 giMovingPixel(ivec2 p) {
     // Projected world-space pixel area is proportional to squared view depth.
     return radiance * (giMovingScale / giMovingAreaReference) * (view.z * view.z);
 }
-ivec2 giMovingTileSize(ivec2 base) {return max(base/16,ivec2(1));}
+ivec2 giMovingTileSize(ivec2 base) {
+    ivec2 size = max(base / 16, ivec2(1));
+    // Smallest existing queue is 2 MiB. Keep every tile in the allocation,
+    // even for an extreme render resolution (the workgroup grid may be larger).
+    while (size.x * size.y > 524252) size = max(size / 2, ivec2(1));
+    return size;
+}
 void giMovingTileBounds(ivec2 tile,ivec2 base,ivec2 tiles,out ivec2 lo,out ivec2 hi) {lo=tile*base/tiles;hi=(tile+1)*base/tiles;}
 float giMovingWeight(vec3 c) {return dot(max(c,vec3(0.0)),vec3(1.0));}
-// Encode a positive tile sum in exact integer digits of the existing R11G11B10 target.
-// Dropping 12 low mantissa bits keeps relative error below 2^-11 without range loss.
-vec3 giPackMovingWeight(float w) {
-    uint bits = floatBitsToUint(max(w, 0.0)) >> 12u;
-    return vec3(bits & 127u, (bits >> 7u) & 127u, bits >> 14u);
-}
-float giUnpackMovingWeight(vec3 v) {
-    uvec3 b = uvec3(v + 0.5);
-    return uintBitsToFloat((b.x | (b.y << 7u) | (b.z << 14u)) << 12u);
-}
 #endif

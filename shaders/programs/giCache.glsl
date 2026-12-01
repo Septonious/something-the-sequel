@@ -4,7 +4,7 @@
 layout (local_size_x = 64) in;
 
 const ivec3 workGroups = ivec3(1, 1, 1);
-#elif defined GI_CACHE_TRACE
+#else
 layout (local_size_x = 16, local_size_y = 1, local_size_z = 32) in;
 
 #if VOXEL_VOLUME_SIZE == 128
@@ -14,16 +14,7 @@ const ivec3 workGroups = ivec3(3, 96, 6);
 #else
 const ivec3 workGroups = ivec3(4, 128, 8);
 #endif
-#else
-layout (local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 
-#if VOXEL_VOLUME_SIZE == 128
-const ivec3 workGroups = ivec3(16, 8, 16);
-#elif VOXEL_VOLUME_SIZE == 192
-const ivec3 workGroups = ivec3(24, 12, 24);
-#else
-const ivec3 workGroups = ivec3(32, 16, 32);
-#endif
 #endif
 
 uniform int frameCounter;
@@ -98,7 +89,7 @@ float giCacheEditConfidence(vec3 position) {
 #endif
 
 vec4 giCacheFetch(ivec3 cell) {
-	ivec3 previousCell = ivec3(vec3(cell) - floor(previousCameraPosition) + floor(cameraPosition));
+	ivec3 previousCell = cell + ivec3(floor(cameraPosition) - floor(previousCameraPosition));
 
 	if (any(lessThan(previousCell, ivec3(0))) || any(greaterThanEqual(previousCell, ivec3(voxelVolumeSize)))) return vec4(0.0, 0.0, 0.0, -1.0);
 
@@ -115,6 +106,40 @@ uniform float frameTimeCounter;
 float giCacheBounceScale = 1.0;
 #endif
 #include "/lib/vx/giTrace.glsl"
+
+// The trace dispatch owns 64 x 1 x 32 voxels per workgroup. The occupancy
+// halo covers 18 x 2 x 10 bricks, including all six face neighbours.
+#if defined GI_CACHE_TRACE && defined GI_VOLUME_TILING && (defined GI_BRICK_TRAVERSAL || defined WORLD_SPACE_REFLECTIONS) && !defined LPV_FOG
+#define GI_CACHE_OCCUPANCY_TILE
+#include "/lib/vx/giBrick.glsl"
+shared uint cacheBrickTile[360];
+ivec3 cacheBrickBase;
+int cacheBrickAdjacent;
+void giLoadCacheBricks() {
+    ivec3 group = ivec3(gl_WorkGroupID);
+    cacheBrickBase = ivec3(group.x * 16 - 1, group.y >> 1, group.z * 8 - 1);
+    cacheBrickAdjacent = (group.y & 1) == 0 ? -1 : 1;
+    uint i = gl_LocalInvocationIndex;
+    if (i < 360u) {
+        ivec3 b = cacheBrickBase + ivec3(int(i % 18u), int((i / 18u) % 2u) * cacheBrickAdjacent, int(i / 36u));
+        ivec3 limit = ivec3(voxelVolumeSize) >> giBrickShift;
+        cacheBrickTile[i] = any(lessThan(b, ivec3(0))) || any(greaterThanEqual(b, limit)) ? 0u : texelFetch(voxelGiSampler, giBrickAddress(b), 0).r;
+    }
+    barrier();
+}
+bool giCacheOccupied(ivec3 cell) {
+    ivec3 b = (cell >> giBrickShift) - cacheBrickBase;
+    int i = b.x + 18 * (abs(b.y) + 2 * b.z);
+    return (cacheBrickTile[i] & giBrickBit(cell)) != 0u;
+}
+bool giCacheHasNeighbour(ivec3 pos) {
+    for (int i = 0; i < 6; ++i) {
+        ivec3 off = ivec3(i == 0, i == 1, i == 2) - ivec3(i == 3, i == 4, i == 5);
+        if (giCacheOccupied(pos + off)) return true;
+    }
+    return false;
+}
+#endif
 
 bool giSolid(ivec3 cell) {
 	if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) return false;
@@ -163,24 +188,26 @@ vec4 giCacheRead(ivec3 pos) {
 	return cache;
 }
 
+void giCacheStore(ivec3 pos, vec4 cache) {
+    imageStore(gi_cache_img, pos + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), cache);
+}
+
 void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
-	vec4 cache = vec4(0.0, 0.0, 0.0, -1.0);
+    vec4 cache = vec4(0.0, 0.0, 0.0, -1.0);
+    #ifdef GI_CACHE_SURFACE
+    cache = giCacheRead(pos);
+    #endif
 
-	#if !defined GI_CACHE_TRACE && !defined GI_CACHE_SURFACE
-	if (!giSolid(pos)) cache = giCacheRead(pos);
-	#elif defined GI_CACHE_SURFACE
-	cache = giCacheRead(pos);
-	#endif
-
-	#ifdef GI_CACHE_TRACE
-	if (giSolid(pos)) return;
-
+    #ifdef GI_CACHE_TRACE
+    // The scheduler already classified the centre voxel. Copy only if this
+    // cell owns a surface; scheduled empty cells are invalidated below.
 	giSeed = uint(pos.x) * 1973u + uint(pos.y) * 9277u + uint(pos.z) * 26699u + uint(frameCounter) * 4099u;
 	giRandom();
 
 	uint solidFaces = giSolidFaces(pos);
 
 	if (solidFaces != 0u) {
+        giCacheStore(pos, giCacheRead(pos));
 		bool slow = !dense && !giWanted(pos) && !all(lessThan(abs(vec3(pos) + 0.5 - voxelVolumeSize * 0.5), vec3(48.0)));
         #ifdef GI_EDIT_RECOVERY
         // Temporarily promote edited distant surface cells to the normal 4-frame
@@ -232,6 +259,14 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
 	giCacheBounceScale = 1.0 - 0.85 * max(editConfidence, fallingConfidence);
 	#endif
 
+    // Use fewer independent samples only for established, non-reactive dense cells.
+    // Match old exponential forgetting per traced pair; edits and initialization
+    // keep the original four-pair budget and fast response.
+    if (dense && cache.a >= 0.0 && cacheAlpha <= 0.065 && GI_CACHE_SAMPLES < 4) {
+        pairs = GI_CACHE_SAMPLES;
+        cacheAlpha = 1.0 - pow(1.0 - cacheAlpha, float(pairs) * 0.25);
+    }
+
 	for (int i = 0; i < pairs; i++) {
 		int face = giNthFace(solidFaces, (firstFace + i) % bitCount(solidFaces));
 		vec3 normal = -vec3(ivec3(face == 0, face == 1, face == 2) - ivec3(face == 3, face == 4, face == 5));
@@ -275,11 +310,11 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
 	#endif
 
 	#ifdef GI_CACHE_TRACE
-	// The copy pass already preserved unscheduled surface cells.
+	// The scheduler already copied surface cells.
 	if (solidFaces != 0u) return;
 	#endif
 
-	imageStore(gi_cache_img, pos + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), cache);
+	giCacheStore(pos, cache);
 }
 
 void main() {
@@ -291,17 +326,37 @@ void main() {
 	giSeed = job.y;
 	giCacheCell(ivec3(job.x & 511u, (job.x >> 9u) & 511u, (job.x >> 18u) & 511u), int((job.x >> 27u) & 7u), ((job.x >> 30u) & 1u) != 0u, (job.x >> 31u) != 0u);
 	#elif defined GI_CACHE_TRACE
+	#ifdef GI_CACHE_OCCUPANCY_TILE
+    giLoadCacheBricks();
+    #endif
 	ivec3 base = ivec3(gl_GlobalInvocationID);
 	int phase = (-(base.y * 3 + base.z * 5 + frameCounter)) & 3;
 
 	for (int i = 0; i < 4; i++) {
 		ivec3 pos = ivec3(base.x * 4 + i, base.yz);
 
-		bool dense = giCacheDense(pos) && giWanted(pos);
-
-		if (i == phase || dense) giCacheCell(pos, -1, i == phase, dense);
-	}
-	#else
-	giCacheCell(ivec3(gl_GlobalInvocationID), -1, true, false);
-	#endif
+        #ifdef GI_CACHE_OCCUPANCY_TILE
+        bool solid = giCacheOccupied(pos) && giSolid(pos);
+        #else
+        bool solid = giSolid(pos);
+        #endif
+        if (solid) {
+            giCacheStore(pos, vec4(0.0, 0.0, 0.0, -1.0));
+            continue;
+        }
+        bool dense = giCacheDense(pos) && giWanted(pos);
+        bool scheduled = i == phase || dense;
+        if (!scheduled) {
+            giCacheStore(pos, giCacheRead(pos));
+            continue;
+        }
+        #ifdef GI_CACHE_OCCUPANCY_TILE
+        if (!giCacheHasNeighbour(pos)) {
+            giCacheStore(pos, vec4(0.0, 0.0, 0.0, -1.0));
+            continue;
+        }
+        #endif
+        giCacheCell(pos, -1, i == phase, dense);
+    }
+    #endif
 }

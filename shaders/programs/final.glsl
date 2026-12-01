@@ -26,46 +26,45 @@ const float voxelDistance = 192.0;
 const float voxelDistance = 256.0;
 #endif
 const float wetnessHalflife = 128.0;
+const bool colortex3Clear = false;
 const vec4 colortex7ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 
-#ifdef GI
+const vec4 colortex4ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
+const vec4 colortex9ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
+const vec4 colortex10ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 const vec4 colortex11ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 const vec4 colortex13ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 /*
-const int colortex0Format = RGB16F;
 const int colortex11Format = RGBA16;
 const int colortex13Format = RGBA8;
+*/
+#ifdef GI
+/*
+const int colortex0Format = RGB16F;
 const int colortex14Format = RGBA32F;
 const int colortex15Format = RGBA32F;
 */
 #else
 /*
-const int colortex0Format = R11F_G11F_B10F; //Main HDR scene
-const int colortex11Format = R8;
+const int colortex0Format = RGB16F; // Keep opaque material precision without GI
 */
 #endif
 
 /*
-const int colortex1Format = R11F_G11F_B10F; //Tonemapped / final scene
+const int colortex1Format = R11F_G11F_B10F; //Resolved HDR / tonemapped final scene
 const int colortex2Format = RGBA16F; //HDR TAA history
 const int colortex4Format = R11F_G11F_B10F; //Reflections / auxiliary HDR
 const int colortex5Format = RGBA16F;
 const int colortex6Format = RG16F;
 const int colortex7Format = RGBA16;
 const int colortex8Format = RGBA16F;
-const int colortex9Format = R11F_G11F_B10F;
+const int colortex9Format = RGBA16F; // Staged normal pair + signed material tag; later transient PT
 const int colortex10Format = R11F_G11F_B10F;
 */
 
-#if defined GI && defined GI_FAR_COLOR_BLUR
-/*
-const int colortex3Format = RGBA16F;
-*/
-#else
 /*
 const int colortex3Format = R11F_G11F_B10F;
 */
-#endif
 
 #ifdef WORLD_SPACE_REFLECTIONS
 /*

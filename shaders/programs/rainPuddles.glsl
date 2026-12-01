@@ -31,7 +31,7 @@ uniform sampler2D colortex0, colortex7;
 #ifndef GI
 #endif
 #endif
-uniform sampler2D depthtex0;
+uniform sampler2D depthtex0, depthtex1;
 uniform sampler2D noisetex;
 
 uniform mat4 gbufferProjection, gbufferProjectionInverse;
@@ -103,6 +103,7 @@ vec4 giCacheFetch(ivec3 cell) {
 #include "/lib/vx/reflectionTrace.glsl"
 #include "/lib/vx/reflectionAlbedo.glsl"
 // World hit texture and current cache are the authoritative reflection shading.
+#define SOLAS_LATE_REFLECTION
 #include "/lib/pbr/generatedReflection.glsl"
 #endif
 
@@ -142,6 +143,16 @@ void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec3 color = texelFetch(colortex0, pixel, 0).rgb;
     vec4 material = texelFetch(colortex7, pixel, 0);
+    // Water/glass has already been rasterized. Preserve its refraction metadata,
+    // never interpret it as packed opaque material properties.
+    float frontDepth = texelFetch(depthtex0,pixel,0).r;
+    float opaqueDepth = texelFetch(depthtex1,pixel,0).r;
+    bool translucent = frontDepth > 0.56 && frontDepth < opaqueDepth;
+    if (translucent) {
+        gl_FragData[0]=vec4(color,1.0);
+        gl_FragData[1]=material;
+        return;
+    }
     float smoothness = pbrSmoothness(material);
     float puddle = pbrPuddle(material);
     #ifndef GENERATED_SPECULAR
@@ -151,7 +162,7 @@ void main() {
     puddle = 0.0;
     #endif
     if (smoothness > 0.01 || puddle > 0.0) {
-        float z0 = texelFetch(depthtex0, pixel, 0).r;
+        float z0 = frontDepth;
         if (z0 > 0.56 && z0 < 1.0) {
             vec3 viewPos = ToView(vec3(texCoord - pbrJitterUV(), z0));
             vec3 worldPos = ToWorld(viewPos);

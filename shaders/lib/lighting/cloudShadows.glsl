@@ -3,8 +3,10 @@
 
 //Cloud shadows use the same horizontal coverage domain as the volumetric
 //clouds, but only one texture sample rather than a density raymarch.
+#ifndef SOLAS_DEFERRED_LIGHTING
 uniform sampler2D cloudNoiseSampler;
 uniform float cloudRain;
+#endif
 
 float getCloudShadowCoverage(vec2 noisePos) {
     vec2 coverageUv = noisePos * VC_COVERAGE_SCALE;

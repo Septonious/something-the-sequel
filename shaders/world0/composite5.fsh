@@ -1,7 +1,6 @@
-#version 130
+#version 430 compatibility
 
 #define FSH
 #define OVERWORLD
-#define BLOOM_TILE_INDEX 0
 
-#include "/programs/bloomDownsample.glsl"
+#include "/programs/composite4.glsl"

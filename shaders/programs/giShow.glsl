@@ -37,6 +37,9 @@ uniform vec3 cameraPosition;
 #include "/lib/vx/giNormal.glsl"
 
 const int giShowTaps = 32;
+#if GI_SHOW_PASS == 1 && defined GI_TILED_FILTER
+#include "/lib/vx/giShowTile.glsl"
+#endif
 #endif
 
 void main() {
@@ -47,9 +50,19 @@ void main() {
     ivec2 scratch = ivec2(shownSize.x, (1 - (frameCounter & 1)) * shownSize.y);
     ivec2 shownOffset = shownSize * ivec2(3, 2);
 
-    if (any(greaterThanEqual(pixel, min(giPixels, shownSize)))) return;
+    ivec2 validSize = min(giPixels, shownSize);
+    #if GI_SHOW_PASS == 1 && defined GI_TILED_FILTER
+    // GI_FILTER is a compile-time uniform condition. Never return before barrier.
+    if (GI_FILTER > 0.0) giLoadShowTile(validSize, scratch);
+    #endif
+    if (any(greaterThanEqual(pixel, validSize))) return;
 
+    #if GI_SHOW_PASS == 1 && defined GI_TILED_FILTER
+    int centerIndex = giTileIndex(ivec2(gl_LocalInvocationID.xy));
+    vec4 surface = GI_FILTER > 0.0 ? giTileSurface[centerIndex] : texelFetch(colortex15, pixel, 0);
+    #else
     vec4 surface = texelFetch(colortex15, pixel, 0);
+    #endif
     ivec2 stateRow = ivec2(shownSize.x * 2, (frameCounter & 1) * shownSize.y);
     float warm = imageLoad(gi_far_img, pixel + stateRow).a;
     float age = abs(surface.g);
@@ -71,10 +84,14 @@ void main() {
     #if GI_SHOW_PASS == 0
     vec4 shown = texelFetch(colortex14, pixel, 0);
     #else
+    #ifdef GI_TILED_FILTER
+    vec4 shown = GI_FILTER > 0.0 ? giTileLight[centerIndex] : imageLoad(gi_far_img, pixel + scratch);
+    #else
     vec4 shown = imageLoad(gi_far_img, pixel + scratch);
     #endif
+    #endif
 
-    if (widePixels > 0.0 || (GI_SHOW_PASS == 1 && settledLocal)) {
+    if (!giIsTransientSurface(marker) && (widePixels > 0.0 || (GI_SHOW_PASS == 1 && settledLocal))) {
         float z0 = texture2D(depthtex0, coord).r;
 
         if (z0 > 0.56 && z0 < 1.0) {
@@ -129,9 +146,16 @@ void main() {
                 if (tapOffset == ivec2(0)) continue;
             #endif
 
-                if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, giPixels))) continue;
+                if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, validSize))) continue;
 
+                #if GI_SHOW_PASS == 1 && defined GI_TILED_FILTER
+                ivec2 localTap = ivec2(gl_LocalInvocationID.xy) + tapOffset;
+                bool sharedTap = giTileContains(localTap);
+                int tapIndex = giTileIndex(localTap);
+                vec4 tapSurface = sharedTap ? giTileSurface[tapIndex] : texelFetch(colortex15, tap, 0);
+                #else
                 vec4 tapSurface = texelFetch(colortex15, tap, 0);
+                #endif
 
                 bool sameFace = giStoredFace(tapSurface) == face;
 
@@ -147,7 +171,11 @@ void main() {
                 #if GI_SHOW_PASS == 0
                 vec4 tapGi = texelFetch(colortex14, tap, 0);
                 #else
+                #ifdef GI_TILED_FILTER
+                vec4 tapGi = sharedTap ? giTileLight[tapIndex] : imageLoad(gi_far_img, tap + scratch);
+                #else
                 vec4 tapGi = imageLoad(gi_far_img, tap + scratch);
+                #endif
                 #endif
                 if (any(isnan(tapGi)) || any(isinf(tapGi))) continue;
 

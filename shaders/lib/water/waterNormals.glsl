@@ -25,9 +25,9 @@ float getWaterHeightMap(vec3 worldPos, vec2 offset, vec2 wind) {
 vec3 getParallaxWaves(vec3 waterPos, vec2 wind) {
 	vec3 parallaxPos = waterPos;
 	
-	for(int i = 0; i < 4; i++) {
+	for(int i = 0; i < 2; i++) {
 		float height = -1.25 * getWaterHeightMap(parallaxPos, vec2(0.0), wind) + 0.25;
-		parallaxPos.xz += height * viewVector.xy / viewDistance;
+		parallaxPos.xz += 2.0 * height * viewVector.xy / max(viewDistance,0.1);
 	}
 
 	return parallaxPos;

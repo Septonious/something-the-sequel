@@ -67,9 +67,9 @@ void main() {
     // Only the resolved display receives transient radiance. History remains static.
     color += texelFetch(colortex9,ivec2(gl_FragCoord.xy),0).rgb;
     #endif
-    // colortex3: stable HDR scene used by bloom and later color processing.
+    // colortex1: resolved HDR, then tonemapped in-place by the normal composite flip.
     // colortex2: HDR TAA history.
-    /* DRAWBUFFERS:32 */
+    /* DRAWBUFFERS:12 */
     gl_FragData[0] = vec4(color, 1.0);
     gl_FragData[1] = temporalHistory;
 }

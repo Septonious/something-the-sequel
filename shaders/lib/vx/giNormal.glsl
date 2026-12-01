@@ -131,8 +131,13 @@ bool giIsCanopy(float marker) {
     return marker > 0.03 && marker < 0.125;
 }
 
-bool giIsParticle(float marker) {
-    return marker > 0.4 && marker < 0.5;
+bool giIsTransientSurface(float marker) {
+    // Moving item geometry shares the transient-history path with particles.
+    return (marker > 0.4 && marker < 0.5)
+        #ifdef GI_DYNAMIC_LIGHTS
+        || abs(marker - 1.0 / 65535.0) < 0.5 / 65535.0
+        #endif
+        ;
 }
 
 int giStoredFace(vec4 surface) {

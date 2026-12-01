@@ -53,7 +53,7 @@ uniform sampler2D depthtex1;
 uniform sampler2D colortex7;
 #endif
 #endif
-uniform sampler2D colortex13, colortex10;
+uniform sampler2D colortex13;
 #endif
 
 #ifdef WATER_FOG
@@ -145,7 +145,7 @@ void main() {
          color = pow(color, vec3(2.2));
     #if defined GI && defined GI_DYNAMIC_LIGHTS
     vec3 transientLight=vec3(0.0);
-    // Four small header lookups when there are no dynamic emitters. No static-GI ray count increase.
+    // One buffer header lookup when there are no dynamic emitters. No static-GI ray count increase.
     if (!particle && giMovingActive()) {
         float d = texture2D(depthtex0,sceneCoord).r;
         float opaque = texture2D(depthtex1,sceneCoord).r;
@@ -170,14 +170,9 @@ void main() {
         vec3 colorMult = vec3(1.0);
         vec4 waterFog = getWaterFog(colorMult, viewPos);
         #if defined GI && defined GI_DYNAMIC_LIGHTS
-        vec3 combined = mix(sqrt(max((color+transientLight)*colorMult,vec3(0.0))),sqrt(waterFog.rgb),waterFog.a);
+        transientLight *= colorMult * (1.0-waterFog.a);
         #endif
-        color *= colorMult;
-        color = mix(sqrt(color), sqrt(waterFog.rgb), waterFog.a);
-        color *= color;
-        #if defined GI && defined GI_DYNAMIC_LIGHTS
-        transientLight=max(combined*combined-color,vec3(0.0));
-        #endif
+        color = mix(color * colorMult, waterFog.rgb, waterFog.a);
     }
     #endif
 
@@ -209,7 +204,7 @@ void main() {
     #if defined GI && defined GI_DYNAMIC_LIGHTS
     /* RENDERTARGETS: 0,11,9 */
     gl_FragData[1] = vec4(float(reactive),0.0,0.0,1.0);
-    // colortex9's deferred direct-light role has finished. Do not accumulate transient radiance in TAA.
+    // colortex9's opaque material role has finished. Do not accumulate transient radiance in TAA.
     gl_FragData[2] = vec4(transientLight,1.0);
     #elif defined GI && defined TAA
     /* RENDERTARGETS: 0,11 */

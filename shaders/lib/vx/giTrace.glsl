@@ -1,4 +1,7 @@
 #include "/lib/vx/giSource.glsl"
+#ifdef GI_BRICK_TRAVERSAL
+#include "/lib/vx/giBrick.glsl"
+#endif
 const int giTraceSteps = GI_RAY_STEPS;
 float giTraceLimit = float(giTraceSteps);
 
@@ -69,6 +72,11 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
 	vec3 local = vec3(0.0);
 	int i = 0;
+    #ifdef GI_BRICK_TRAVERSAL
+    ivec3 lastBrick = ivec3(-1);
+    uint brickMask = 0u;
+    int emptyRun = 0;
+    #endif
 
 	for (int walks = 0; walks < giTraceSteps; walks++) {
 		bool walk = false;
@@ -96,7 +104,45 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
 			// Numerical corner ties must not introduce tiny phantom blockers.
             if (minOf(side) <= hitDistance + 0.00001) continue;
-			hitWord = texelFetch(voxelGiSampler, cell, 0).r;
+			#ifdef GI_BRICK_TRAVERSAL
+            // Short rays in dense geometry stay on the ordinary DDA path.
+            if (emptyRun >= 2) {
+                ivec3 brick = cell >> giBrickShift;
+                if (brick != lastBrick) {
+                    brickMask = texelFetch(voxelGiSampler, giBrickAddress(brick), 0).r;
+                    lastBrick = brick;
+                }
+                // Preserve the exact DDA step count, floating-point crossing times,
+                // endpoint checks and RNG sequence; only elide known-empty reads.
+                if ((brickMask & giBrickBit(cell)) == 0u) {
+                    hitWord = 0u;
+                    // In a completely empty brick, advance to its last cell without
+                    // repeating voxel/volume/material tests. Keep the original float
+                    // additions and tie priority, and stop before the next brick,
+                    // target, ray limit or step-budget boundary.
+                    if (brickMask == 0u && (targetCell >> giBrickShift) != brick) {
+                        ivec3 localCell = cell & (giBrickSize - 1);
+                        for (int skip = 0; skip < 7 && i + 1 < giTraceSteps * 2; ++skip) {
+                            int axis = side.x < side.y && side.x < side.z ? 0 : (side.y < side.z ? 1 : 2);
+                            int next = localCell[axis] + cellStep[axis];
+                            if (next < 0 || next >= giBrickSize[axis] || side[axis] > giTraceLimit) break;
+                            hitDistance = side[axis];
+                            side[axis] += delta[axis];
+                            cell[axis] += cellStep[axis];
+                            localCell[axis] = next;
+                            hitFace = ivec3(0);
+                            hitFace[axis] = -cellStep[axis];
+                            ++i;
+                        }
+                    }
+                    continue;
+                }
+            }
+            #endif
+            hitWord = texelFetch(voxelGiSampler, cell, 0).r;
+            #ifdef GI_BRICK_TRAVERSAL
+            emptyRun = hitWord == 0u ? min(emptyRun + 1, 2) : 0;
+            #endif
 
 			if (i == 0 && giEntryFace == ivec3(0) && !giVoxelNonFull(hitWord) && !giVoxelSeeThrough(hitWord)) continue;
 
@@ -463,6 +509,10 @@ float giReflectionEmission(int id, vec3 albedo) {
 }
 #endif
 
+#ifdef GENERATED_REFLECTION_TRACE
+#include "/lib/vx/giReflectionCache.glsl"
+#endif
+
 vec3 giHitRadianceWithAlbedo(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, vec3 lightDirection, float sunBounce, vec3 albedo) {
 	vec3 faceNormal = dot(giHitNormal, giHitNormal) > 0.5 ? giHitNormal : vec3(hitFace);
 	float skyLight = giVoxelSkyLight(hitWord);
@@ -492,7 +542,11 @@ vec3 giHitRadianceWithAlbedo(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hit
 	vec4 floodfill = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, giHitOwner, 0) : texelFetch(floodfillSampler, giHitOwner, 0);
 	vec3 blockLight = floodfill.a > 1.5 && (floodfill.a < 199.5 || floodfill.a > 216.5) ? pow(floodfill.rgb, vec3(1.0 / FLOODFILL_RADIUS)) * FLOODFILL_BRIGHTNESS * (giVoxelNonFull(hitWord) ? 10.0 : 2.0) : vec3(0.0);
 
-	vec4 cached = giCacheFetch(hitCell + hitFace);
+	#ifdef GENERATED_REFLECTION_TRACE
+    vec4 cached = giReflectionCache(hitCell, hitFace, hitPos, hitWord);
+    #else
+    vec4 cached = giCacheFetch(hitCell + hitFace);
+    #endif
     if (any(isnan(cached)) || any(isinf(cached))) cached = vec4(0.0, 0.0, 0.0, -1.0);
     cached = clamp(cached, vec4(0.0, 0.0, 0.0, -1.0), vec4(64.0, 64.0, 64.0, 1.0));
 	#ifdef GENERATED_REFLECTION_TRACE

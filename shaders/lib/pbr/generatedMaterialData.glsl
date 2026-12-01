@@ -1,17 +1,6 @@
 #ifndef SOLAS_GENERATED_MATERIAL_DATA_GLSL
 #define SOLAS_GENERATED_MATERIAL_DATA_GLSL
-vec2 pbrOctEncode(vec3 n) {
-    n /= max(dot(abs(n), vec3(1.0)), 0.000001);
-    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * (step(vec2(0.0), n.xy) * 2.0 - 1.0);
-    return n.xy * 0.5 + 0.5;
-}
-
-vec3 pbrOctDecode(vec2 v) {
-    vec2 p = v * 2.0 - 1.0;
-    vec3 n = vec3(p, 1.0 - abs(p.x) - abs(p.y));
-    n.xy -= (step(vec2(0.0), n.xy) * 2.0 - 1.0) * max(-n.z, 0.0);
-    return normalize(n);
-}
+#include "/lib/util/octNormal.glsl"
 
 vec3 pbrF0(vec3 albedo, float metalness) {
     return mix(vec3(0.04), clamp(pow(clamp(albedo, 0.0, 1.0), vec3(2.2)) * 0.86, vec3(0.0), vec3(0.88)), clamp(metalness, 0.0, 1.0));

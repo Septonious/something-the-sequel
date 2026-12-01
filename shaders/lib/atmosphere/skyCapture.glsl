@@ -1,6 +1,6 @@
 uniform sampler2D colortex8;
 
-const float skyCaptureSize = 512.0;
+const float skyCaptureSize = float(REFLECTION_CAPTURE_RESOLUTION);
 
 vec3 skyCaptureDirection(vec2 coord) {
 	vec2 square = coord * 2.0 - 1.0;

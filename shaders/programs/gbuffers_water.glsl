@@ -81,28 +81,7 @@ uniform sampler2D shadowtex1;
 #endif
 
 // Global Variables //
-#if defined OVERWORLD
-const vec2 sunRotationData = vec2(cos(sunPathRotation * 0.01745329251994), -sin(sunPathRotation * 0.01745329251994));
-float fractTimeAngle = fract(timeAngle - 0.25);
-float ang = (fractTimeAngle + (cos(fractTimeAngle * 3.14159265358979) * -0.5 + 0.5 - fractTimeAngle) / 3.0) * 6.28318530717959;
-vec3 sunVec = normalize((gbufferModelView * vec4(vec3(-sin(ang), cos(ang) * sunRotationData) * 2000.0, 1.0)).xyz);
-#elif defined END
-const vec2 sunRotationData = vec2(cos(sunPathRotation * 0.01745329251994), -sin(sunPathRotation * 0.01745329251994));
-vec3 sunVec = normalize((gbufferModelView * vec4(1.0, sunRotationData * 2000.0, 1.0)).xyz);
-#else
-vec3 sunVec = vec3(0.0);
-#endif
-
-vec3 upVec = normalize(gbufferModelView[1].xyz);
-vec3 eastVec = normalize(gbufferModelView[0].xyz);
-
-#ifdef OVERWORLD
-float eBS = eyeBrightnessSmooth.y / 240.0;
-float caveFactor = mix(clamp((cameraPosition.y - 56.0) / 16.0, float(sign(isEyeInWater)), 1.0), 1.0, eBS);
-float sunVisibility = clamp((dot( sunVec, upVec) + 0.15) * 3.0, 0.0, 1.0);
-float moonVisibility = clamp((dot(-sunVec, upVec) + 0.15) * 3.0, 0.0, 1.0);
-vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.0);
-#endif
+#include "/lib/lighting/frameLighting.glsl"
 
 // Includes //
 #include "/lib/util/bayerDithering.glsl"
@@ -142,11 +121,14 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 #ifdef WORLD_SPACE_REFLECTIONS
 
 #include "/lib/vx/giVoxel.glsl"
+#include "/lib/vx/giWanted.glsl"
 
 vec4 giCacheFetch(ivec3 cell) {
     if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) return vec4(0.0, 0.0, 0.0, -1.0);
 
-    return texelFetch(giCacheSampler, cell + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), 0);
+    vec4 cached = texelFetch(giCacheSampler, cell + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), 0);
+    if (cached.a < 0.0 || (ivec2(gl_FragCoord.xy) & 1) == ivec2(frameCounter & 1, (frameCounter >> 1) & 1)) giWantedMark(cell);
+    return cached;
 }
 
 #define GENERATED_REFLECTION_TRACE
@@ -218,11 +200,11 @@ void main() {
 	float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
 
     vec3 shadow = vec3(0.0);
-    gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, 0.0, emission, 0.6, 0.0, 0.0, 0.0);
+    gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, 0.0, emission, 0.6, 0.0, 0.0);
 
     #ifdef GI
-    if (water < 0.5 && isInsideVoxelVolume(worldToVoxel(worldPos))) {
-        float giFade = 1.0;
+    float giFade = giVolumeWeight(worldToVoxel(worldPos));
+    if (water < 0.5 && giFade > 0.0) {
 
         #ifdef GI_REUSE
         ivec2 giShownSize = textureSize(giFarSampler, 0) / ivec2(4, 3);
@@ -242,7 +224,7 @@ void main() {
         vec4 gi = texture2D(colortex14, screenPos.xy);
         #endif
 
-        albedo.rgb = pow(max(pow(albedo.rgb, vec3(2.2)) + giReceptor * giReceptor * ((1.0 - giSurface.y) * giAmbientDelta(gi, giSurface.x, giFade, viewPos) + giSurface.y * gi.rgb * GI_STRENGTH), vec3(0.0)), vec3(1.0 / 2.2));
+        albedo.rgb = pow(max(pow(albedo.rgb, vec3(2.2)) + giFade * giReceptor * giReceptor * ((1.0 - giSurface.y) * giAmbientDelta(gi, giSurface.x, 1.0, viewPos) + giSurface.y * gi.rgb * GI_STRENGTH), vec3(0.0)), vec3(1.0 / 2.2));
     }
     #endif
 
@@ -271,9 +253,14 @@ void main() {
 		vec3 colorMult = vec3(1.0);
 		waterFog = getWaterFog(colorMult, viewPos - oViewPos);
 
-		albedo.rgb = waterFog.rgb * (0.5 + lightmap.y * 2.5 * timeBrightness);
-		albedo.g *= 1.0 + (0.5 - waterFog.a * 0.35); //Correciton
-		albedo.a = min(0.1 + 3.0 * WATER_A * waterFog.a * 3.0, 0.9);
+		// A water surface is not an emissive blue layer. Keep its scattering
+        // source bounded in linear space before the existing gamma conversion.
+        float waterAmbient = 0.10 + lightmap.y * lightmap.y * (0.08 + 0.42 * timeBrightness);
+        albedo.rgb = pow(max(waterFog.rgb * waterAmbient, vec3(0.0)), vec3(1.0/2.2));
+        // Ordinary alpha blending cannot transmit RGB independently. Approximate
+        // extinction by luminance; the underwater composite uses full RGB.
+        float transmission = dot(colorMult,vec3(0.2126,0.7152,0.0722)) * (1.0-waterFog.a);
+        albedo.a = clamp(1.0-transmission,0.02,0.98)*min(2.0*WATER_A,1.0);
 		#endif
 	} else if (portal > 0.5) {
 		vec2 noisePos = worldPos.xy + cameraPosition.xy;
@@ -288,8 +275,8 @@ void main() {
 	//Reflections
 	#ifdef WATER_REFLECTIONS
 	if (water > 0.5 || glass > 0.5) {
-		fresnel = pow3(fresnel);
-		float reflectionWeight = fresnel * 0.85 + 0.15;
+		fresnel = (water > 0.5 ? 0.0204 : 0.04) + (water > 0.5 ? 0.9796 : 0.96) * pow5(fresnel);
+        float reflectionWeight = fresnel;
 
 		if (water > 0.5 && isEyeInWater == 1) {
 			float cosTransmitted = sqrt(max(1.0 - 1.7689 * (1.0 - pow2(dot(newNormal, nViewPos))), 0.0));
@@ -315,7 +302,7 @@ void main() {
 			    vanillaDiffuse *= vanillaDiffuse;
 
 		float smoothnessF = 0.82;
-        float waterF0 = 0.04;
+        float waterF0 = water > 0.5 ? 0.0204 : 0.04;
 
 		#ifdef OVERWORLD
 		vec3 specularHighlight = getSpecularHighlight(newNormal, viewPos, smoothnessF, 0.0,

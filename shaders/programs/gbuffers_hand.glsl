@@ -48,28 +48,7 @@ uniform mat4 shadowProjection;
 uniform mat4 shadowModelView;
 
 // Global Variables //
-#if defined OVERWORLD
-const vec2 sunRotationData = vec2(cos(sunPathRotation * 0.01745329251994), -sin(sunPathRotation * 0.01745329251994));
-float fractTimeAngle = fract(timeAngle - 0.25);
-float ang = (fractTimeAngle + (cos(fractTimeAngle * 3.14159265358979) * -0.5 + 0.5 - fractTimeAngle) / 3.0) * 6.28318530717959;
-vec3 sunVec = normalize((gbufferModelView * vec4(vec3(-sin(ang), cos(ang) * sunRotationData) * 2000.0, 1.0)).xyz);
-#elif defined END
-const vec2 sunRotationData = vec2(cos(sunPathRotation * 0.01745329251994), -sin(sunPathRotation * 0.01745329251994));
-vec3 sunVec = normalize((gbufferModelView * vec4(1.0, sunRotationData * 2000.0, 1.0)).xyz);
-#else
-vec3 sunVec = vec3(0.0);
-#endif
-
-vec3 upVec = normalize(gbufferModelView[1].xyz);
-vec3 eastVec = normalize(gbufferModelView[0].xyz);
-
-#ifdef OVERWORLD
-float eBS = eyeBrightnessSmooth.y / 240.0;
-float caveFactor = mix(clamp((cameraPosition.y - 56.0) / 16.0, float(sign(isEyeInWater)), 1.0), 1.0, eBS);
-float sunVisibility = clamp((dot( sunVec, upVec) + 0.15) * 3.0, 0.0, 1.0);
-float moonVisibility = clamp((dot(-sunVec, upVec) + 0.15) * 3.0, 0.0, 1.0);
-vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.0);
-#endif
+#include "/lib/lighting/frameLighting.glsl"
 
 // Includes //
 #include "/lib/util/bayerDithering.glsl"
@@ -158,7 +137,7 @@ void main() {
     vec3 shadow = vec3(0.0);
     // Reduce only visible hand emission, not the held light cast on the world.
     emission *= 0.5;
-    gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission, smoothness, 0.0, metalness, smoothness > 0.0 ? 0.04 : 0.0);
+    gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission, smoothness, metalness, smoothness > 0.0 ? 0.04 : 0.0);
 
     #if defined GENERATED_SPECULAR && defined WORLD_SPACE_REFLECTIONS
     vec3 weight = pbrReflectionWeight(reflectance, newNormal, viewPos, smoothness);
@@ -179,8 +158,22 @@ void main() {
         albedo.rgb = pow(max(pow(albedo.rgb, vec3(2.2)) + reflection * weight, vec3(0.0)), vec3(1.0 / 2.2));
     }
     #endif
-    /* DRAWBUFFERS:0 */
+    #ifdef GENERATED_MATERIAL_DATA
+    /* RENDERTARGETS: 0,9,10,11,13,7,4 */
+    gl_FragData[5] = vec4(0.0);
+    #else
+    /* RENDERTARGETS: 0,9,10,11,13,4 */
+    #endif
     gl_FragData[0] = albedo;
+    gl_FragData[1] = vec4(0.0);
+    gl_FragData[2] = vec4(0.0);
+    gl_FragData[3] = vec4(0.0);
+    gl_FragData[4] = vec4(0.0);
+    #ifdef GENERATED_MATERIAL_DATA
+    gl_FragData[6]=vec4(0.0);
+    #else
+    gl_FragData[5]=vec4(0.0);
+    #endif
 }
 
 #endif

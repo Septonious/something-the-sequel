@@ -205,6 +205,10 @@ option.GI_RAY_RATE.comment=How often pixels with a settled result trace a new ra
 value.GI_RAY_RATE.1=Full
 value.GI_RAY_RATE.2=Half
 value.GI_RAY_RATE.4=Quarter
+option.GI_BRICK_TRAVERSAL=Hierarchical Voxel Traversal
+option.GI_BRICK_TRAVERSAL.comment=Cache 32-cell occupancy masks to skip empty voxel reads while preserving the original traversal and material tests.
+option.GI_TILED_FILTER=Tiled GI Denoiser
+option.GI_TILED_FILTER.comment=Share the existing 5x5 display filter neighborhood within each compute workgroup. Does not change filter weights or history.
 option.GI_REUSE=Sample Reuse
 option.GI_REUSE.comment=Pixels share the light they found with their neighbours and keep aiming at it, which removes most of the grain without extra blur. §c[-]§r Slightly decreases performance.
 option.GI_CACHE_RANGE=Irradiance Cache Range
@@ -518,3 +522,15 @@ option.GI_FIREWORK_LIGHTS.comment=Colored fullbright particles and selected IPBR
 
 option.GI_SKY_INTENSITY=Skylight GI Intensity
 option.GI_SKY_INTENSITY.comment=Scales indirect sky illumination independently of colored emitters.
+
+option.DEFERRED_ENTITIES=Deferred Entity Lighting
+option.DEFERRED_ENTITIES.comment=Render opaque entities and block entities into the material buffer. Disable if translucent entities or special models render incorrectly on your Iris version.
+
+option.GI_VOLUME_TILING=Shared Volume Updates
+option.GI_VOLUME_TILING.comment=Reuse workgroup-local floodfill and voxel occupancy data. No change to lighting weights.
+option.GI_CACHE_SAMPLES=Settled Cache Samples
+option.GI_CACHE_SAMPLES.comment=Ray pairs per established near-cache surface. New and reactive cells retain four pairs. Higher values respond faster to gradual changes.
+option.REFLECTION_CAPTURE_RESOLUTION=Reflection Capture Resolution
+option.REFLECTION_CAPTURE_RESOLUTION.comment=Resolution of sky and distant water reflection caches. Lower values reduce work and VRAM, not direct cloud or world-space reflection resolution.
+option.GI_FALLBACK_STRENGTH=Fallback Lighting Strength
+option.GI_FALLBACK_STRENGTH.comment=Linear multiplier of vanilla-anchored exterior block lighting before the WSPT blend.

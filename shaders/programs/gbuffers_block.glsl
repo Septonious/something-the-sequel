@@ -2,6 +2,10 @@
 
 #include "/lib/common.glsl"
 
+#if defined SOLAS_FORWARD_TRANSLUCENT || !defined DEFERRED_ENTITIES || !defined IRIS_FEATURE_ENTITY_TRANSLUCENT
+#define SOLAS_FORWARD_ENTITY
+#endif
+
 #ifdef FSH
 
 // VSH Data //
@@ -59,46 +63,31 @@ uniform mat4 shadowProjection;
 uniform mat4 shadowModelView;
 
 // Global Variables //
-#if defined OVERWORLD
-const vec2 sunRotationData = vec2(cos(sunPathRotation * 0.01745329251994), -sin(sunPathRotation * 0.01745329251994));
-float fractTimeAngle = fract(timeAngle - 0.25);
-float ang = (fractTimeAngle + (cos(fractTimeAngle * 3.14159265358979) * -0.5 + 0.5 - fractTimeAngle) / 3.0) * 6.28318530717959;
-vec3 sunVec = normalize((gbufferModelView * vec4(vec3(-sin(ang), cos(ang) * sunRotationData) * 2000.0, 1.0)).xyz);
-#elif defined END
-const vec2 sunRotationData = vec2(cos(sunPathRotation * 0.01745329251994), -sin(sunPathRotation * 0.01745329251994));
-vec3 sunVec = normalize((gbufferModelView * vec4(1.0, sunRotationData * 2000.0, 1.0)).xyz);
-#else
-vec3 sunVec = vec3(0.0);
-#endif
-
-vec3 upVec = normalize(gbufferModelView[1].xyz);
-vec3 eastVec = normalize(gbufferModelView[0].xyz);
-
-#ifdef OVERWORLD
-float eBS = eyeBrightnessSmooth.y / 240.0;
-float caveFactor = mix(clamp((cameraPosition.y - 56.0) / 16.0, float(sign(isEyeInWater)), 1.0), 1.0, eBS);
-float sunVisibility = clamp((dot( sunVec, upVec) + 0.15) * 3.0, 0.0, 1.0);
-float moonVisibility = clamp((dot(-sunVec, upVec) + 0.15) * 3.0, 0.0, 1.0);
-vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.0);
-#endif
+#include "/lib/lighting/frameLighting.glsl"
 
 // Includes //
 #include "/lib/util/bayerDithering.glsl"
 #include "/lib/util/transformMacros.glsl"
 #include "/lib/util/ToNDC.glsl"
 #include "/lib/util/ToWorld.glsl"
-#include "/lib/util/ToShadow.glsl"
 #include "/lib/color/lightColor.glsl"
+#ifdef SOLAS_FORWARD_ENTITY
+#include "/lib/util/ToShadow.glsl"
 #include "/lib/pbr/ggx.glsl"
+#endif
 
 #ifdef VX_SUPPORT
 #include "/lib/vx/blocklightColor.glsl"
 #include "/lib/vx/voxelization.glsl"
 #endif
 
+#ifdef SOLAS_FORWARD_ENTITY
 #include "/lib/lighting/lightning.glsl"
 #include "/lib/lighting/shadows.glsl"
 #include "/lib/lighting/gbuffersLighting.glsl"
+#else
+#include "/lib/lighting/opaqueOutput.glsl"
+#endif
 
 #ifdef GI
 #include "/lib/vx/giApply.glsl"
@@ -107,6 +96,7 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 // Main //
 void main() {
     vec4 albedo = texture2D(texture, texCoord) * color;
+    if (albedo.a <= 0.0001) discard;
 
     vec2 lightmap = clamp(lmCoord, vec2(0.0), vec2(1.0));
     vec3 newNormal = normal;
@@ -120,19 +110,22 @@ void main() {
     emission = max(0.0, vanillaEmissionMask(blockEntityId-10000,albedo.rgb));
     #endif
 
+	#ifdef SOLAS_FORWARD_ENTITY
 	float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
 	float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
 	float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
+	#endif
 
     #if defined GI && defined GI_LABPBR_EMISSION
     // LabPBR alpha 255 is reserved; 0..254 is linear emission.
     float labEmission = texture2D(specular, texCoord).a * 255.0;
     emission = max(emission, labEmission < 254.5 ? labEmission / 254.0 : 0.0);
     #endif
+    #ifdef SOLAS_FORWARD_ENTITY
     vec3 shadow = vec3(0.0);
-    gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission, 0.0, 0.0, 0.0, 0.0);
+    gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission, 0.0, 0.0, 0.0);
 
-    #ifdef GI
+    #if defined GI && !defined SOLAS_FORWARD_TRANSLUCENT
     if (blockEntityId == 10086) {
         vec3 cachePos = worldToVoxel(worldPos) + mat3(gbufferModelViewInverse) * newNormal * 0.5 - 0.5;
         vec3 cacheBlend = fract(cachePos);
@@ -155,44 +148,52 @@ void main() {
         }
 
         if (giWeight > 0.01) {
-            float giFade = giVolumeFade(worldPos);
+            float giFade = giVolumeFade(worldPos, cameraPosition);
 
             albedo.rgb = pow(max(pow(albedo.rgb, vec3(2.2)) + giReceptor * giReceptor * giFade * ((1.0 - giSurface.y) * giAmbientDelta(gi / giWeight, giSurface.x, 1.0, viewPos) + giSurface.y * gi.rgb / giWeight * GI_STRENGTH), vec3(0.0)), vec3(1.0 / 2.2));
         }
     }
     #endif
 
-    /* DRAWBUFFERS:0 */
-    gl_FragData[0] = albedo;
-
-    #ifdef SCREEN_SPACE_SHADOWS
-    /* DRAWBUFFERS:09 */
-    gl_FragData[1] = vec4(directLighting, albedo.a);
-    #endif
-
-    #if AO_TYPE == 1 || AO_TYPE == 2
-    #ifdef SCREEN_SPACE_SHADOWS
-    /* RENDERTARGETS: 0,9,10,11 */
-    gl_FragData[2] = vec4(occludableLighting, albedo.a);
-    gl_FragData[3] = vec4(0.0, 0.0, 0.0, albedo.a);
+    #ifdef SOLAS_FORWARD_TRANSLUCENT
+    /* RENDERTARGETS: 0 */
+    gl_FragData[0]=albedo;
     #else
-    /* RENDERTARGETS: 0,10,11 */
-    gl_FragData[1] = vec4(occludableLighting, albedo.a);
-    gl_FragData[2] = vec4(0.0, 0.0, 0.0, albedo.a);
-    #endif
-    #endif
-
-    #ifdef GI
-    /* RENDERTARGETS: 0,9,10,11,13 */
-    gl_FragData[1] = vec4(directLighting, albedo.a);
-    gl_FragData[2] = vec4(occludableLighting, albedo.a);
-    gl_FragData[3] = vec4(0.0, giSurface, giPackEmission(giEmission));
-    gl_FragData[4] = vec4(giReceptor, giFarBlockIntensity);
-    #endif
-
     #ifdef GENERATED_MATERIAL_DATA
-    vec4 puddleData = vec4(0.0);
-    #include "/lib/pbr/puddleTarget.glsl"
+    /* RENDERTARGETS: 0,9,10,11,13,7,4 */
+    gl_FragData[5]=vec4(0.0);
+    #else
+    /* RENDERTARGETS: 0,9,10,11,13,4 */
+    #endif
+    gl_FragData[0]=albedo;
+    gl_FragData[1]=vec4(directLighting,albedo.a);
+    gl_FragData[2]=vec4(occludableLighting,albedo.a);
+    #ifdef GI
+    gl_FragData[3]=vec4(0.0,giSurface,giPackEmission(giEmission));
+    gl_FragData[4]=vec4(giReceptor,giFarBlockIntensity);
+    #else
+    gl_FragData[3]=vec4(0.0);
+    gl_FragData[4]=vec4(0.0);
+    #endif
+    #ifdef GENERATED_MATERIAL_DATA
+    gl_FragData[6]=vec4(0.0);
+    #else
+    gl_FragData[5]=vec4(0.0);
+    #endif
+    #endif
+    #else
+    float packedEmission = 0.0;
+    int flags = MATERIAL_BLOCK;
+    #ifdef GI
+    packedEmission = giPackEmission(opaqueEmission(albedo.rgb,emission));
+    if (blockEntityId == 10086) flags |= MATERIAL_LEAF_OR_HEAD;
+    #endif
+    #ifdef GENERATED_MATERIAL_DATA
+    /* RENDERTARGETS: 0,9,10,11,13,7,4 */
+    #else
+    /* RENDERTARGETS: 0,9,10,11,13,4 */
+    #endif
+    writeOpaqueMaterial(albedo,newNormal,normal,lightmap,color.a,pow2(color.a),emission,0.0,0.0,subsurface,flags,0.0,packedEmission,vec4(0.0));
     #endif
 }
 

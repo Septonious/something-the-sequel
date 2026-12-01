@@ -1,31 +1,18 @@
 #ifndef SOLAS_GI_MOVING_PT
 #define SOLAS_GI_MOVING_PT
-const int giMovingSamples = 4;
-bool giMovingActive() {
-    // A missing sample need not imply no emitters in other strata (NPOT/rounding).
-    for(int i=0;i<giMovingSamples;++i) if(texelFetch(colortex10,ivec2(i,0),0).b>0.5) return true;
-    return false;
-}
+#define GI_MOVING_ACCESS readonly
+#include "/lib/vx/giMovingBuffer.glsl"
+bool giMovingActive() { return movingHeader.x > 0.0; }
 vec2 giMovingUV(vec3 p) {
     vec2 scale=vec2(gbufferProjectionInverse[0].x,gbufferProjectionInverse[1].y);
     return p.xy/(-p.z*scale)*0.5+0.5+giJitterUV(frameCounter);
 }
 bool giMovingScreen(vec2 uv) {return all(greaterThan(uv,vec2(0.0))) && all(lessThan(uv,vec2(1.0)));}
 bool giMovingSource(int index,out vec3 pos,out vec3 flux) {
-    vec3 lo=texelFetch(colortex10,ivec2(index,0),0).rgb;
-    if(lo.b<0.5) return false;
-    ivec2 size=textureSize(depthtex0,0);
-    ivec2 q=ivec2(lo.rg+0.5)+64*ivec2(texelFetch(colortex10,ivec2(index,1),0).rg+0.5);
-    if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,size))) return false;
-    vec4 m=texelFetch(colortex11,q,0);
-    float z=m.r>0.995?giUnpackMovingDepth(m.gb):texelFetch(depthtex1,q,0).r;
-    if(!(z>0.56 && z<1.0)) return false;
-    pos=giToView(vec3((vec2(q)+0.5)/vec2(size),z));
-    vec2 scale=abs(vec2(gbufferProjectionInverse[0].x,gbufferProjectionInverse[1].y));
-    // Projected pixel area is already included in the sampling proposal and RGB weight.
-    vec3 encoded=texelFetch(colortex10,ivec2(index,2),0).rgb;
-    flux=encoded*encoded*(4.0*scale.x*scale.y*giMovingAreaReference/giMovingScale);
-    return maxOf(flux)>0.0;
+    vec4 source = movingRecords[index * 2];
+    pos = source.xyz;
+    flux = movingRecords[index * 2 + 1].rgb;
+    return source.a > 0.5 && maxOf(flux) > 0.0;
 }
 // Bounded screen-space segment test. Depth thickness avoids claiming arbitrary
 // foreground depth as a solid object stretching to infinity behind it.
@@ -56,14 +43,18 @@ float giMovingVisibility(vec3 a,vec3 b,vec3 receiver,vec3 normal) {
             float planeWeight=smoothstep(0.012,0.035,abs(dot(surface-receiver,normal)));
             if(planeWeight<=0.0) continue;
             float gap=surface.z-p.z;
-            float thickness=max(0.20,len/8.0*1.5);
+            // Do not turn a coarse screen-depth sample into a multi-block slab.
+            float thickness=clamp(len/8.0,0.20,0.50);
             float blocker=planeWeight*smoothstep(0.035,0.085,gap)*(1.0-smoothstep(thickness*0.75,thickness,gap));
             // Only fetch source metadata for a potential blocker near the endpoint.
             if (blocker > 0.0) {
                 vec3 toSource = surface - b;
                 float sourceDistance2 = dot(toSource,toSource);
-                if (sourceDistance2 < 0.4225 && giIsMovingEmitter(texelFetch(colortex11,px,0).r))
-                    blocker *= smoothstep(0.35,0.65,sqrt(sourceDistance2));
+                // All pixels of a moving emitter model (not only luminous texels)
+                // are tagged. The low-sample screen-space connection cannot
+                // resolve self-shadowing within that model reliably.
+                if (sourceDistance2 < 1.0 && giIsMovingEmitter(texelFetch(colortex11,px,0).r))
+                    blocker *= smoothstep(0.65,1.0,sqrt(sourceDistance2));
             }
             vec2 w=mix(1.0-fraction,fraction,vec2(offset));
             coverage+=w.x*w.y*blocker;

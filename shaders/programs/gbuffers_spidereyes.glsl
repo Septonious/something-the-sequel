@@ -11,13 +11,18 @@ in vec2 texCoord;
 
 // Uniforms //
 uniform sampler2D texture;
+uniform sampler2D colortex9;
 
 // Main //
 void main() {
 	vec4 albedo = texture2D(texture, texCoord) * color;
 
-	/* DRAWBUFFERS:0 */
-	gl_FragData[0] = albedo;
+    // Before deferred lighting, keep additive overlays out of the material albedo.
+    vec3 contribution = albedo.rgb;
+    bool staged = texelFetch(colortex9,ivec2(gl_FragCoord.xy),0).a <= -1.0;
+    /* RENDERTARGETS: 0,4 */
+    gl_FragData[0]=vec4(staged?vec3(0.0):contribution,0.0);
+    gl_FragData[1]=vec4(staged?contribution:vec3(0.0),0.0);
 }
 
 #endif

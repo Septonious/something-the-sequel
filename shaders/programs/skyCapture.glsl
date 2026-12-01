@@ -67,8 +67,8 @@ void main() {
     /* RENDERTARGETS: 8 */
     ivec2 texel = ivec2(gl_FragCoord.xy);
     #if defined VX_SUPPORT && defined CIRRUS_CLOUDS && defined VOLUMETRIC_CLOUDS
-    const ivec2 volumeOffset=ivec2(0,512);
-    bool volumeTile=texel.y>=512;
+    const ivec2 volumeOffset=ivec2(0,REFLECTION_CAPTURE_RESOLUTION);
+    bool volumeTile=texel.y>=REFLECTION_CAPTURE_RESOLUTION;
     #ifdef SKY_VOLUME_PASS
     // Preserve the combined capture while updating only the upper tile.
     if (!volumeTile) {gl_FragData[0]=texelFetch(colortex8,texel,0);return;}

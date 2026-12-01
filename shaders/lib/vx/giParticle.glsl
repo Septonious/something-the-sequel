@@ -1,12 +1,12 @@
 // Incoming radiance from the same world-space PTGI cache used by GI rays.
 vec3 giParticleBlockLight(vec3 worldPos, vec2 uvScreen, float viewDepth, vec3 vanilla) {
     vec3 voxel = worldToVoxel(worldPos);
+    vec3 farLight = vanilla * GI_FALLBACK_STRENGTH;
+    #ifdef GI_FAR_COLOR_BLUR
+    if (giVolumeWeight(voxel) < 1.0) farLight = giFarTint(farLight, uvScreen, viewDepth);
+    #endif
     if (!isInsideVoxelVolume(voxel)) {
-        #ifdef GI_FAR_COLOR_BLUR
-        return giFarTint(vanilla, uvScreen, viewDepth);
-        #else
-        return vanilla;
-        #endif
+        return farLight;
     }
     vec3 base = floor(voxel - 0.5), blend = fract(voxel - 0.5);
     ivec3 bank = ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0);
@@ -28,6 +28,5 @@ vec3 giParticleBlockLight(vec3 worldPos, vec2 uvScreen, float viewDepth, vec3 va
         vec3 fallback = any(isnan(flood)) || any(isinf(flood)) ? vanilla : pow(max(flood, vec3(0.0)), vec3(1.0 / FLOODFILL_RADIUS)) * FLOODFILL_BRIGHTNESS * 0.55 * (GI_STRENGTH / 2.0);
         light = mix(fallback, light, coverage);
     }
-    vec3 border = min(voxel,voxelVolumeSize-voxel);
-    return mix(vanilla,light,smoothstep(0.0,3.0,minOf(border)));
+    return mix(farLight,light,giVolumeWeight(voxel));
 }

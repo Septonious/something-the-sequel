@@ -29,10 +29,11 @@ uniform mat4 gbufferModelView;
 uniform mat4 gbufferProjection;
 uniform mat4 shadowModelView, shadowProjection;
 uniform sampler2DShadow shadowtex0;
+uniform sampler2D shadowtex1; // opaque depth: water must not extinguish sunlight
 uniform vec3 skyColor;
 
-#if defined SHADOW_COLOR && defined VL_COLOR_SHADOWS
-uniform sampler2D shadowtex1, shadowcolor0;
+#if defined SHADOW_COLOR && (defined VL_COLOR_SHADOWS || defined WATER_CAUSTICS)
+uniform sampler2D shadowcolor0;
 #endif
 
 #endif

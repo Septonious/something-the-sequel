@@ -35,6 +35,8 @@ float voxelHitScreen(sampler2D depthSampler, vec3 hitPos, ivec3 hitFace, out vec
     return (1.0 - smoothstep(tolerance * 0.5, tolerance, abs(actual.z - viewHit.z))) * clamp(min(edge.x, edge.y) * 20.0, 0.0, 1.0);
 }
 
+#include "/lib/vx/giBrick.glsl"
+
 uint reflectionQuadIndex = 0xffffffffu;
 vec2 reflectionQuadUV = vec2(0.0);
 
@@ -46,10 +48,8 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 	vec3 rayInverse = directionSign * delta;
 	vec3 side = (vec3(cell) + max(directionSign, 0.0) - origin) * rayInverse;
 	uint frontFaces = (directionSign.x > 0.0 ? 1u : 2u) | (directionSign.y > 0.0 ? 4u : 8u) | (directionSign.z > 0.0 ? 16u : 32u);
-	const ivec3 brickShift = ivec3(2, 1, 2);
-	const vec3 brickSize = vec3(4.0, 2.0, 4.0);
-	ivec3 brickCount = ivec3(voxelVolumeSize) >> brickShift;
-	int brickOffset = VOXEL_VOLUME_SIZE * 6;
+	const vec3 brickSize = vec3(giBrickSize);
+	ivec3 brickCount = ivec3(voxelVolumeSize) >> giBrickShift;
 	uint brickMask = 0u;
 	bool first = true;
 	bool advance = false;
@@ -92,7 +92,7 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 					hitFace = ivec3(0, 0, -cellStep.z);
 				}
 
-				sameBrick = (cell >> brickShift) == (previousCell >> brickShift);
+				sameBrick = (cell >> giBrickShift) == (previousCell >> giBrickShift);
 			}
 
 			advance = true;
@@ -102,9 +102,9 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 			// A corner/edge touch has zero traversal length; do not shade that voxel.
 			if (minOf(side) <= hitDistance) { sameBrick = false; first = false; continue; }
 			if (!sameBrick) {
-				ivec3 brick = cell >> brickShift;
+				ivec3 brick = cell >> giBrickShift;
 
-				brickMask = texelFetch(voxelGiSampler, ivec3(brickOffset + (brick.x >> 3), brick.y * 2 + (brick.x & 1), brick.z * 4 + ((brick.x >> 1) & 3)), 0).r;
+				brickMask = texelFetch(voxelGiSampler, giBrickAddress(brick), 0).r;
 
 				if (brickMask == 0u) {
 					pending = 1;
@@ -115,7 +115,7 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 				sameBrick = true;
 			}
 
-			if (((brickMask >> uint((cell.x & 3) | ((cell.z & 3) << 2) | ((cell.y & 1) << 4))) & 1u) == 0u) {
+			if ((brickMask & giBrickBit(cell)) == 0u) {
 				first = false;
 
 				continue;
@@ -176,7 +176,7 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 		if (pending == 0) return false;
 
 		if (pending == 1) {
-			ivec3 brick = cell >> brickShift;
+			ivec3 brick = cell >> giBrickShift;
 
 			vec3 brickSide = ((vec3(brick) + max(directionSign, 0.0)) * brickSize - origin) * rayInverse;
 			vec3 brickDelta = delta * brickSize;
@@ -202,12 +202,12 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 
 				if (any(lessThan(brick, ivec3(0))) || any(greaterThanEqual(brick, brickCount))) return false;
 
-				brickMask = texelFetch(voxelGiSampler, ivec3(brickOffset + (brick.x >> 3), brick.y * 2 + (brick.x & 1), brick.z * 4 + ((brick.x >> 1) & 3)), 0).r;
+				brickMask = texelFetch(voxelGiSampler, giBrickAddress(brick), 0).r;
 
 				if (brickMask != 0u) break;
 			}
 
-			cell = clamp(ivec3(floor(origin + direction * (hitDistance + 0.0001))), brick << brickShift, (brick << brickShift) + ivec3(3, 1, 3));
+			cell = clamp(ivec3(floor(origin + direction * (hitDistance + 0.0001))), brick << giBrickShift, (brick << giBrickShift) + ivec3(3, 1, 3));
 			side = (vec3(cell) + max(directionSign, 0.0) - origin) * rayInverse;
 			hitFace = -cellStep * axis;
 			first = false;

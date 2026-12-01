@@ -12,6 +12,13 @@ bool isInsideVoxelVolume(vec3 voxelPos) {
     return all(greaterThanEqual(voxelPos, vec3(0.0))) && all(lessThan(voxelPos, voxelVolumeSize));
 }
 
+// Fade against the true rectangular voxel bounds (not a spherical radius).
+float giVoxelBorder(vec3 p) {
+    vec3 b = min(p, voxelVolumeSize - p);
+    return min(b.x, min(b.y, b.z));
+}
+float giVolumeWeight(vec3 p) { return smoothstep(0.0, 16.0, giVoxelBorder(p)); }
+
 #ifdef SHADOW
 void updateVoxelMap(uint id) {
 	vec3 modelPos = gl_Vertex.xyz + at_midBlock / 64.0;

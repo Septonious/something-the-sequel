@@ -12,6 +12,7 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 //#define SCREEN_SPACE_SHADOWS
 
 // PBR //
+#define DEFERRED_ENTITIES
 #define GENERATED_EMISSION
 #define GENERATED_SPECULAR
 //#define GENERATED_SPECULAR_ON_ALL_BLOCKS
@@ -177,7 +178,7 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 
 #define GI
 #define WORLD_SPACE_REFLECTIONS
-#define GI_STRENGTH 2.00 //[0.25 0.50 0.75 1.00 1.25 1.50 1.75 2.00]
+#define GI_STRENGTH 1.00 //[0.25 0.50 0.75 1.00 1.25 1.50 1.75 2.00]
 #define GI_SUN_BOUNCE 2.00 //[0.00 0.25 0.50 0.75 1.00 1.25 1.50 1.75 2.00 2.50 3.00 3.50 4.00]
 #define GI_COLOR 4.0 //[1.0 1.5 2.0 3.0 4.0 6.0 8.0 12.0 16.0 24.0 32.0]
 #define GI_MULTI_BOUNCE 0.70 //[0.00 0.10 0.20 0.30 0.40 0.50 0.60 0.70 0.80 0.90 1.00]
@@ -192,6 +193,12 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define GI_RESOLUTION 2 //[1 2 4]
 #define GI_RAY_RATE 1 //[1 2 4]
 #define GI_REUSE
+#define GI_BRICK_TRAVERSAL
+#define GI_TILED_FILTER
+#define GI_VOLUME_TILING
+#define GI_CACHE_SAMPLES 2 //[1 2 4]
+#define REFLECTION_CAPTURE_RESOLUTION 256 //[256 512]
+#define GI_FALLBACK_STRENGTH 2.00 //[1.00 1.50 2.00 2.50 3.00]
 #define GI_RAY_STEPS 32 //[16 24 32 48 64]
 #define GI_ACCUMULATION 0.75 //[0.0 0.25 0.50 0.75 1.00 1.50 2.00 3.00]
 #define GI_FILTER 0.50 //[0.00 0.25 0.50 0.75 1.00]
@@ -463,8 +470,9 @@ const vec3 weatherCol = vec3(WEATHER_RR, WEATHER_RG, WEATHER_RB) / 255.0 * WEATH
 float minOf(vec3 v) { return min(min(v.x, v.y), v.z); }
 float maxOf(vec3 v) { return max(max(v.x, v.y), v.z); }
 
-float giVolumeFade(vec3 worldPos) {
-    return 1.0 - smoothstep(0.75, 1.0, maxOf(abs(worldPos) / (vec3(VOXEL_VOLUME_SIZE, VOXEL_VOLUME_SIZE * 0.5, VOXEL_VOLUME_SIZE) * 0.5)));
+float giVolumeFade(vec3 worldPos, vec3 cam) {
+    vec3 halfSize=vec3(VOXEL_VOLUME_SIZE,VOXEL_VOLUME_SIZE*0.5,VOXEL_VOLUME_SIZE)*0.5;
+    return smoothstep(0.0,16.0,minOf(halfSize-abs(worldPos+fract(cam))));
 }
 
 float fmix(float a, float b, float t) {
@@ -530,11 +538,13 @@ vec3 pow8(vec3 x) {return x*x*x*x*x*x*x*x;}
 #endif
 #ifdef GI_DYNAMIC_LIGHTS
 #endif
+#ifdef GI_VOLUME_TILING
+#endif
 #ifdef GI_FIREWORK_LIGHTS
 #endif
 
 
-#ifndef GBUFFERS_TERRAIN
+#if !defined GBUFFERS_TERRAIN && !defined SOLAS_DEFERRED_LIGHTING
 #undef VPS
 #endif
 
