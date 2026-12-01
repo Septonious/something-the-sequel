@@ -22,6 +22,7 @@ uniform vec3 cameraPosition;
 #include "/lib/util/ToView.glsl"
 #include "/lib/vx/voxelization.glsl"
 #include "/lib/vx/giVoxel.glsl"
+#define GI_VOXEL_NORMALS
 #include "/lib/vx/giNormal.glsl"
 
 void main() {
@@ -66,7 +67,10 @@ void main() {
         for (int i = 0; i < taps; i++) {
             float angle = rotation + float(i) * 2.39996323;
             vec3 tapView = viewPos + (tangent * cos(angle) + bitangent * sin(angle)) * (sqrt((float(i) + 0.5) / float(taps)) * radius);
-            vec2 tapCoord = (floor((tapView.xy / (-tapView.z * viewScale) * 0.5 + 0.5 + giJitterUV(frameCounter) + texCoord - coord) * giSize) + 0.5) / giSize;
+            if (tapView.z >= -0.05) continue;
+            vec2 tapUV = tapView.xy / (-tapView.z * viewScale) * 0.5 + 0.5 + giJitterUV(frameCounter) + texCoord - coord;
+            if (any(lessThan(tapUV, vec2(0.0))) || any(greaterThanEqual(tapUV, vec2(1.0)))) continue;
+            vec2 tapCoord = (floor(tapUV * giSize) + 0.5) / giSize;
             vec4 tapSurface = texture2D(colortex15, tapCoord);
 
             if (abs(tapSurface.g) < 0.5 || giStoredFace(tapSurface) != face || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;

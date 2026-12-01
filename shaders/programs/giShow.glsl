@@ -33,6 +33,7 @@ uniform vec3 cameraPosition;
 #include "/lib/util/ToView.glsl"
 #include "/lib/vx/voxelization.glsl"
 #include "/lib/vx/giVoxel.glsl"
+#define GI_VOXEL_NORMALS
 #include "/lib/vx/giNormal.glsl"
 
 const int giShowTaps = 32;
@@ -61,7 +62,11 @@ void main() {
     bool canopy = giIsCanopy(marker);
     float texelBlocks = abs(surface.r) * gbufferProjectionInverse[1].y * 2.0 / float(giPixels.y);
     float far = canopy ? smoothstep(0.01, 0.04, texelBlocks) : smoothstep(0.05, 0.2, texelBlocks);
-    float widePixels = warm < -1.5 ? 6.0 : (warm < -0.5 ? min(96.0 / sqrt(clamp(age, 4.0, max(accumulationLength * 0.5, 4.0))), 48.0) : far * 4.0);
+    float widePixels = warm < -1.5 ? 6.0 : (warm < -0.5 ? min(96.0 / sqrt(clamp(age, 4.0, max(accumulationLength * 0.5, 4.0))), 16.0) : far * 4.0);
+    widePixels *= min(1.0, GI_FILTER * 2.0);
+    // The existing second display pass also resolves local settled noise.
+    // This never modifies the temporal history or reservoir banks.
+    bool settledLocal = warm >= -0.5 && !canopy && !giIsFoliage(marker) && GI_FILTER > 0.0;
 
     #if GI_SHOW_PASS == 0
     vec4 shown = texelFetch(colortex14, pixel, 0);
@@ -69,7 +74,7 @@ void main() {
     vec4 shown = imageLoad(gi_far_img, pixel + scratch);
     #endif
 
-    if (widePixels > 0.0) {
+    if (widePixels > 0.0 || (GI_SHOW_PASS == 1 && settledLocal)) {
         float z0 = texture2D(depthtex0, coord).r;
 
         if (z0 > 0.56 && z0 < 1.0) {
@@ -78,7 +83,7 @@ void main() {
             bool foliage = true;
             vec3 normal = vec3(0.0, 0.0, 1.0);
 
-            if (warm < -0.5 && !canopy) {
+            if ((warm < -0.5 || (GI_SHOW_PASS == 1 && settledLocal)) && !canopy) {
                 bool thin;
 
                 normal = giViewNormal(coord, viewPos, thin);
@@ -91,6 +96,12 @@ void main() {
             int face = giStoredFace(surface);
             vec4 wideGi = shown * min(age, 64.0);
             float wideSum = min(age, 64.0);
+            vec4 localSum = vec4(0.0);
+            float localWeight = 0.0;
+            float localMoment = 0.0;
+            float localColorMoment = 0.0;
+            vec2 offsetSum = vec2(0.0), offsetMoment = vec2(0.0);
+            vec3 colorX = vec3(0.0), colorY = vec3(0.0);
 
             #if GI_SHOW_PASS == 0
             float pixelSize = -viewPos.z * viewScale.y * 2.0 / giSize.y;
@@ -124,7 +135,7 @@ void main() {
 
                 bool sameFace = giStoredFace(tapSurface) == face;
 
-                float faceShare = sameFace ? 1.0 : far;
+                float faceShare = sameFace ? 1.0 : ((GI_SHOW_PASS == 1 && settledLocal) ? 0.0 : far);
 
                 if (abs(tapSurface.g) < 0.5 || faceShare <= 0.0 || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;
 
@@ -140,6 +151,19 @@ void main() {
                 #endif
                 if (any(isnan(tapGi)) || any(isinf(tapGi))) continue;
 
+                if (GI_SHOW_PASS == 1 && settledLocal) {
+                    // Measure local variance without forcing every color to match a noisy center.
+                    localSum += tapGi * weight;
+                    localWeight += weight;
+                    float l = dot(tapGi.rgb, vec3(0.2126, 0.7152, 0.0722));
+                    localMoment += l*l*weight;
+                    vec2 offset = vec2(tap - pixel);
+                    localColorMoment += dot(tapGi.rgb,tapGi.rgb)*weight;
+                    offsetSum += offset*weight;
+                    offsetMoment += offset*offset*weight;
+                    colorX += tapGi.rgb*(offset.x*weight);
+                    colorY += tapGi.rgb*(offset.y*weight);
+                }
                 wideGi += tapGi * weight;
                 wideSum += weight;
             }
@@ -150,7 +174,31 @@ void main() {
             wideSum += centerWeight;
             #endif
 
-            shown = mix(shown, wideGi / wideSum, warm < -0.5 ? 1.0 : far);
+            if (settledLocal && GI_SHOW_PASS == 1 && localWeight > 0.0) {
+                vec4 local = localSum / localWeight;
+                vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+                float mean = dot(local.rgb, luma);
+                float sigma = sqrt(max(localMoment / localWeight - mean*mean, 0.0));
+                float center = dot(shown.rgb, luma);
+                // Blend only a compact same-surface neighborhood. Reject genuine
+                // strong boundaries rather than indiscriminately spreading light.
+                float deviation = abs(center - mean);
+                float relative = deviation / max(mean + center, 0.001);
+                float edge = 1.0 - smoothstep(0.12, 0.40, relative);
+                float outlier = smoothstep(2.5, 4.0, (center - mean) / max(sigma, 0.02 * mean + 0.001));
+                // A coherent color gradient is signal, not independent noise.
+                vec2 offsetMean = offsetSum / localWeight;
+                vec2 offsetVar = max(offsetMoment / localWeight - offsetMean*offsetMean, vec2(0.001));
+                vec3 covX = colorX / localWeight - local.rgb*offsetMean.x;
+                vec3 covY = colorY / localWeight - local.rgb*offsetMean.y;
+                float colorVar = max(localColorMoment / localWeight - dot(local.rgb,local.rgb), 0.0);
+                float coherence = (dot(covX,covX)/offsetVar.x + dot(covY,covY)/offsetVar.y) / max(colorVar, 1e-8);
+                float detail = 1.0 - smoothstep(0.20, 0.55, coherence);
+                float strength = max(GI_FILTER * 1.3 * edge * detail, min(2.0 * GI_FILTER, 1.0) * outlier * detail);
+                shown.rgb = mix(shown.rgb, local.rgb, strength);
+            } else {
+                shown = mix(shown, wideGi / wideSum, (warm < -0.5 ? 1.0 : far) * min(1.0, GI_FILTER * 2.0));
+            }
         }
     }
 

@@ -1,6 +1,4 @@
-#version 130
-
+#version 430 compatibility
 #define OVERWORLD
 #define VSH
-
-#include "/programs/composite1.glsl"
+#include "/programs/giMovingCapture.glsl"

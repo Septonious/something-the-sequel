@@ -26,6 +26,7 @@ float caveFactor = mix(clamp((cameraPosition.y - 56.0) / 16.0, float(sign(isEyeI
 #ifdef VL
 uniform float timeAngle, shadowFade;
 uniform mat4 gbufferModelView;
+uniform mat4 gbufferProjection;
 uniform mat4 shadowModelView, shadowProjection;
 uniform sampler2DShadow shadowtex0;
 uniform vec3 skyColor;

@@ -14,7 +14,10 @@ uniform usampler3D quadHashSampler;
 
 layout(r32ui) uniform uimage3D voxel_gi_img;
 layout(r32ui) uniform uimage3D light_grid_img;
+#ifdef GI_EDIT_RECOVERY
 layout(r16f) uniform image3D gi_reactive_img;
+uniform vec3 cameraPosition, previousCameraPosition;
+#endif
 layout(rgba32ui) uniform uimage3D quad_pool_img;
 
 layout(std430, binding = 0) buffer giSurfaceList {
@@ -32,7 +35,7 @@ const int giWantedWords = VOXEL_VOLUME_SIZE * VOXEL_VOLUME_SIZE * (VOXEL_VOLUME_
 
 void main() {
 	ivec3 slot = ivec3(gl_GlobalInvocationID);
-	ivec3 base = ivec3(slot.x * 13, slot.yz);
+	ivec3 base = ivec3(slot.x * GI_QUAD_STRIDE, slot.yz);
 
 	if (slot == ivec3(0)) surfaceDispatch = uvec4(0u, 1u, 1u, 0u);
 
@@ -42,6 +45,7 @@ void main() {
 	if (slotIndex < gridSize.x * gridSize.y * gridSize.z) {
 		ivec3 grid = ivec3(slotIndex % gridSize.x, (slotIndex / gridSize.x) % gridSize.y, slotIndex / (gridSize.x * gridSize.y));
 
+		#ifdef GI_EDIT_RECOVERY
 		// A small coarse-grid dilation is far cheaper than a light search per pixel.
 		// A nearby edit is only a hint: correlated probes decide strong rejection.
 		float reactive = 0.0;
@@ -59,6 +63,28 @@ void main() {
 		}
 		imageStore(gi_reactive_img, grid, vec4(reactive));
 
+		// Surface-cache work is staggered over four (or sixteen) frames. Keep
+		// the edit signal alive in a separate, tiny ping-pong grid for that work.
+		float previous = 0.0;
+		if (frameCounter > 1) {
+			vec3 previousGrid = vec3(grid) + (floor(cameraPosition) - floor(previousCameraPosition)) / 16.0;
+			ivec3 previousBase = ivec3(floor(previousGrid));
+			vec3 blend = fract(previousGrid);
+			ivec3 readOffset = ivec3((2 - (frameCounter & 1)) * gridSize.x, 0, 0);
+
+			for (int i = 0; i < 8; i++) {
+				ivec3 offset = ivec3(i & 1, (i >> 1) & 1, i >> 2);
+				ivec3 tap = previousBase + offset;
+				if (any(lessThan(tap, ivec3(0))) || any(greaterThanEqual(tap, gridSize))) continue;
+				vec3 weight = mix(1.0 - blend, blend, vec3(offset));
+				float value = imageLoad(gi_reactive_img, tap + readOffset).r;
+				if (!isnan(value) && !isinf(value)) previous += clamp(value, 0.0, 1.0) * weight.x * weight.y * weight.z;
+			}
+		}
+		float recovery = max(reactive, previous * 0.97);
+		ivec3 writeOffset = ivec3((1 + (frameCounter & 1)) * gridSize.x, 0, 0);
+		imageStore(gi_reactive_img, grid + writeOffset, vec4(recovery > 0.025 ? recovery : 0.0));
+		#endif
 		if ((imageLoad(light_grid_img, ivec3(grid.x * GI_LIGHT_STRIDE, grid.yz)).r & 0x7FFFFFFFu) != 0u) {
 			for (int i = 0; i < 125; i++) {
 				ivec3 neighbour = grid + ivec3(i % 5, (i / 5) % 5, i / 25) - 2;
@@ -75,11 +101,12 @@ void main() {
 	uint corner = texelFetch(quadHashSampler, base + ivec3(2, 0, 0), 0).r;
 	uint edgeA = texelFetch(quadHashSampler, base + ivec3(3, 0, 0), 0).r;
 	uint edgeB = texelFetch(quadHashSampler, base + ivec3(4, 0, 0), 0).r;
+	if ((edgeA & 0x80000000u) == 0u || (edgeB & 0xc0000000u) != 0xc0000000u) return;
 	uint uvFlags = corner >> 30u;
 	int cellIndex = int(((corner >> 18u) & 4095u) | (((edgeA >> 18u) & 2047u) << 12u));
 	ivec3 cell = ivec3(cellIndex % VOXEL_VOLUME_SIZE, (cellIndex / VOXEL_VOLUME_SIZE) % (VOXEL_VOLUME_SIZE / 2), cellIndex / (VOXEL_VOLUME_SIZE * (VOXEL_VOLUME_SIZE / 2)));
 	uint index = uint(slot.x + slot.y * 64 + slot.z * 4096);
-	uint previous = imageAtomicExchange(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz), index + 1u);
+	if (cell.z >= VOXEL_VOLUME_SIZE) return;
 	ivec3 pointA = ivec3(corner & 63u, (corner >> 6u) & 63u, (corner >> 12u) & 63u);
 	ivec3 pointB = ivec3(edgeA & 63u, (edgeA >> 6u) & 63u, (edgeA >> 12u) & 63u);
 	ivec3 pointC = ivec3(edgeB & 63u, (edgeB >> 6u) & 63u, (edgeB >> 12u) & 63u);
@@ -88,6 +115,8 @@ void main() {
 	ivec3 facing = spanA.yzx * spanB.zxy - spanA.zxy * spanB.yzx;
 	ivec3 low = min(min(pointA, pointB), min(pointC, pointB + spanB));
 	ivec3 high = max(max(pointA, pointB), max(pointC, pointB + spanB));
+	if (facing == ivec3(0) || any(lessThan(low, ivec3(0))) || any(greaterThan(high, ivec3(32)))) return;
+	uint previous = imageAtomicExchange(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz), index + 1u);
 	uvec3 boundLow = uvec3(low >> 2);
 	uvec3 boundHigh = uvec3((high + 3) >> 2);
 	uvec4 quad = uvec4(corner & 262143u, edgeA & 262143u, edgeB & 262143u, previous);

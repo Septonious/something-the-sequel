@@ -1,6 +1,5 @@
-#version 130
-
-#define VSH
+#version 430 compatibility
 #define OVERWORLD
-
-#include "/programs/farProbe.glsl"
+#define VSH
+#define GI_FAR_PASS 2
+#include "/programs/giFarBlur.glsl"

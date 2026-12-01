@@ -3,4 +3,4 @@
 #define FSH
 #define OVERWORLD
 
-#include "/programs/skyCapture.glsl"
+#include "/programs/deferred.glsl"

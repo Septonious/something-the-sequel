@@ -1,6 +1,5 @@
-#version 130
-
-#define FSH
+#version 430 compatibility
 #define OVERWORLD
-
-#include "/programs/deferred.glsl"
+#define FSH
+#define GI_FAR_PASS 0
+#include "/programs/giFarBlur.glsl"

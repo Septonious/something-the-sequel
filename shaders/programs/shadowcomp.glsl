@@ -70,7 +70,7 @@ void main() {
 	bool previousValid = all(greaterThanEqual(previousPos, ivec3(0))) && all(lessThan(previousPos, ivec3(textureSize(floodfillSampler, 0))));
 	vec4 old = vec4(0.0);
 	bool readPrevious = doFloodfill;
-	#ifdef GI
+	#if defined GI && defined GI_EDIT_RECOVERY
 	readPrevious = readPrevious || frameCounter > 1;
 	#endif
 
@@ -115,7 +115,7 @@ void main() {
 		#endif
 	}
 
-	#ifdef GI
+	#if defined GI && defined GI_EDIT_RECOVERY
 	// Compare exact emitter identity at the same world voxel. Ignore newly exposed
 	// volume boundaries; sampling the previous floodfill outside the volume is invalid.
 	if (frameCounter > 1 && previousValid && all(lessThan(previousPos, ivec3(voxelVolumeSize)))) {

@@ -55,6 +55,7 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 #endif
 
 #ifdef CIRRUS_CLOUDS
+#define SKY_CAPTURE_PASS
 #include "/lib/atmosphere/cirrusClouds.glsl"
 #endif
 
@@ -63,12 +64,50 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 #endif
 
 void main() {
-	ivec2 texel = ivec2(gl_FragCoord.xy);
+    /* RENDERTARGETS: 8 */
+    ivec2 texel = ivec2(gl_FragCoord.xy);
+    #if defined VX_SUPPORT && defined CIRRUS_CLOUDS && defined VOLUMETRIC_CLOUDS
+    const ivec2 volumeOffset=ivec2(0,512);
+    bool volumeTile=texel.y>=512;
+    #ifdef SKY_VOLUME_PASS
+    // Preserve the combined capture while updating only the upper tile.
+    if (!volumeTile) {gl_FragData[0]=texelFetch(colortex8,texel,0);return;}
+    ivec2 local=texel-volumeOffset;
+    vec4 oldVolume=texelFetch(colortex8,texel,0);
+    vec4 oldCapture=texelFetch(colortex8,local,0);
+    if(any(isnan(oldCapture)) || any(isinf(oldCapture))) oldCapture=vec4(0.0);
+    bool valid=!any(isnan(oldVolume)) && !any(isinf(oldVolume)) && oldVolume.a>=0.0 && oldVolume.a<=1.0;
+    bool update=((local.x+local.y*3)&7)==(frameCounter&7) || oldCapture.a<0.5 || frameCounter<2 || !valid;
+    if (update) {
+        vec2 pixel=vec2(local)+0.5;
+        vec3 worldPos=skyCaptureDirection(pixel/skyCaptureSize);
+        vec3 viewPos=mat3(gbufferModelView)*worldPos;
+        float atmosphereHardMixFactor=0.0;
+        vec3 atmosphereColor=getAtmosphere(viewPos,worldPos,atmosphereHardMixFactor);
+        float dither=fract(texture2D(noisetex,pixel/512.0).b+1.61803398875*mod(float(frameCounter),3600.0));
+        vec4 vc=vec4(0.0); vec2 cloudRange=vec2(VC_DISTANCE);
+        computeVolumetricClouds(vc,atmosphereColor,worldPos,VC_CLOUD_MAX_DISTANCE,dither,cloudRange);
+        if(oldCapture.a>=0.5 && frameCounter>=2 && valid) vc=mix(vc,oldVolume,0.5);
+        oldVolume=vc;
+    }
+    gl_FragData[0]=oldVolume;
+    return;
+    #else
+    // Preserve the updated volumetric tile in the second ping-pong pass.
+    if (volumeTile) {gl_FragData[0]=texelFetch(colortex8,texel,0);return;}
+    #endif
+    #endif
 	vec4 capture = texelFetch(colortex8, texel, 0);
 
 	if (any(isnan(capture)) || any(isinf(capture))) capture = vec4(0.0);
 
-	if ((texel.y >> 6) == (frameCounter & 7) || capture.a < 0.5) {
+	bool updateVolume = ((texel.x + texel.y * 3) & 7) == (frameCounter & 7) || capture.a < 0.5 || frameCounter < 2;
+    #ifdef CIRRUS_CLOUDS
+    // Planar clouds must be evaluated coherently across the complete capture.
+    if (true) {
+    #else
+    if (updateVolume) {
+    #endif
 		vec3 worldPos = skyCaptureDirection(gl_FragCoord.xy / skyCaptureSize);
 		vec3 viewPos = mat3(gbufferModelView) * worldPos;
 		float atmosphereHardMixFactor = 0.0;
@@ -79,7 +118,11 @@ void main() {
 		vec2 cloudRange = vec2(VC_DISTANCE);
 
 		#ifdef VOLUMETRIC_CLOUDS
-		computeVolumetricClouds(vc, atmosphereColor, worldPos, VC_CLOUD_MAX_DISTANCE, dither, cloudRange);
+		#if defined CIRRUS_CLOUDS && defined VX_SUPPORT
+        vc=texelFetch(colortex8,texel+volumeOffset,0);
+        #else
+        computeVolumetricClouds(vc, atmosphereColor, worldPos, VC_CLOUD_MAX_DISTANCE, dither, cloudRange);
+        #endif
 		#endif
 
 		#ifdef CIRRUS_CLOUDS
@@ -101,10 +144,13 @@ void main() {
 		color = mix(color, pow(max(vc.rgb, vec3(0.0)), vec3(1.0 / 2.2)), vc.a);
 		#endif
 
-		capture = vec4(mix(color, capture.rgb, capture.a * 0.5), 1.0);
+		#ifdef CIRRUS_CLOUDS
+        capture = vec4(color,1.0);
+        #else
+        capture = vec4(mix(color, capture.rgb, capture.a * 0.5), 1.0);
+        #endif
 	}
 
-	/* RENDERTARGETS: 8 */
 	gl_FragData[0] = capture;
 }
 

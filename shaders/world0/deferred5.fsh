@@ -1,6 +1,5 @@
-#version 130
-
-#define FSH
+#version 430 compatibility
 #define OVERWORLD
-
-#include "/programs/rainPuddles.glsl"
+#define FSH
+#define GI_FAR_PASS 1
+#include "/programs/giFarBlur.glsl"

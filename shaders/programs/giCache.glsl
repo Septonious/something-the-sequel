@@ -70,6 +70,28 @@ vec3 lightDirection = sunDirection * ((timeAngle < 0.5325 || timeAngle > 0.9675)
 #include "/lib/color/lightColor.glsl"
 #include "/lib/vx/voxelization.glsl"
 #include "/lib/vx/giVoxel.glsl"
+#ifdef GI_EDIT_RECOVERY
+#include "/lib/vx/giReactive.glsl"
+#ifdef GI_CACHE_SURFACE
+
+float giCacheEditConfidence(vec3 position) {
+	ivec3 size = textureSize(giReactiveSampler, 0) / ivec3(3, 1, 1);
+	vec3 grid = position / 16.0 - 0.5;
+	ivec3 base = ivec3(floor(grid));
+	vec3 blend = fract(grid);
+	ivec3 bank = ivec3((1 + (frameCounter & 1)) * size.x, 0, 0);
+	float result = 0.0;
+
+	for (int i = 0; i < 8; i++) {
+		ivec3 offset = ivec3(i & 1, (i >> 1) & 1, i >> 2);
+		vec3 weight = mix(1.0 - blend, blend, vec3(offset));
+		result += texelFetch(giReactiveSampler, clamp(base + offset, ivec3(0), size - 1) + bank, 0).r * weight.x * weight.y * weight.z;
+	}
+
+	return clamp(result, 0.0, 1.0);
+}
+#endif
+#endif
 
 #ifdef GI_CACHE_TRACE
 #include "/lib/vx/giWanted.glsl"
@@ -89,6 +111,9 @@ uniform float frameTimeCounter;
 #include "/lib/lighting/cloudShadows.glsl"
 #endif
 
+#if defined GI_CACHE_SURFACE && defined GI_EDIT_RECOVERY
+float giCacheBounceScale = 1.0;
+#endif
 #include "/lib/vx/giTrace.glsl"
 
 bool giSolid(ivec3 cell) {
@@ -157,6 +182,16 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
 
 	if (solidFaces != 0u) {
 		bool slow = !dense && !giWanted(pos) && !all(lessThan(abs(vec3(pos) + 0.5 - voxelVolumeSize * 0.5), vec3(48.0)));
+        #ifdef GI_EDIT_RECOVERY
+        // Temporarily promote edited distant surface cells to the normal 4-frame
+        // schedule instead of letting stale energy survive the 16-frame schedule.
+        if (slow) {
+            ivec3 gridSize = textureSize(giReactiveSampler,0)/ivec3(3,1,1);
+            ivec3 grid = clamp(pos/16,ivec3(0),gridSize-1);
+            float recovery = texelFetch(giReactiveSampler,grid+ivec3((1+(frameCounter&1))*gridSize.x,0,0),0).r;
+            if(recovery>0.10) slow=false;
+        }
+        #endif
 
 		if (!slow || (((frameCounter >> 2) + pos.x + pos.y * 3 + pos.z * 7) & 3) == 0) {
 			uint pick = ((dense ? uint(frameCounter) : uint(frameCounter) >> (slow ? 4u : 2u)) + uint(pos.x + pos.y * 3 + pos.z * 7)) % uint(bitCount(solidFaces));
@@ -177,6 +212,26 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
 	int pairs = dense ? 4 : 1;
 	vec4 current = vec4(0.0);
 
+	float cacheAlpha = dense ? 0.0625 : 0.03125;
+	#ifdef GI_EDIT_RECOVERY
+	float editConfidence = giCacheEditConfidence(vec3(pos) + 0.5);
+	float fallingConfidence = 0.0;
+	ivec3 prior = pos + ivec3(floor(cameraPosition) - floor(previousCameraPosition));
+	if (all(greaterThanEqual(prior, ivec3(0))) && all(lessThan(prior, ivec3(voxelVolumeSize)))) {
+		vec3 nowFlood = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, pos, 0).rgb : texelFetch(floodfillSampler, pos, 0).rgb;
+		vec3 oldFlood = (frameCounter & 1) == 0 ? texelFetch(floodfillSampler, prior, 0).rgb : texelFetch(floodfillSamplerCopy, prior, 0).rgb;
+		float change = maxOf(abs(nowFlood - oldFlood)) / max(max(maxOf(nowFlood), maxOf(oldFlood)), 0.0002);
+		float falling = float(maxOf(nowFlood) < maxOf(oldFlood));
+		float confidence = smoothstep(0.15, 0.75, change);
+		fallingConfidence = falling * confidence;
+		cacheAlpha = mix(cacheAlpha, mix(0.25, 0.70, falling), confidence);
+	}
+	cacheAlpha = max(cacheAlpha, 0.65 * editConfidence);
+	// Break stale recursive feedback during a real lighting/geometry edit.
+	// Direct source and sun terms are still evaluated at their full strength.
+	giCacheBounceScale = 1.0 - 0.85 * max(editConfidence, fallingConfidence);
+	#endif
+
 	for (int i = 0; i < pairs; i++) {
 		int face = giNthFace(solidFaces, (firstFace + i) % bitCount(solidFaces));
 		vec3 normal = -vec3(ivec3(face == 0, face == 1, face == 2) - ivec3(face == 3, face == 4, face == 5));
@@ -189,8 +244,17 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
 		if (weights.y > 0.0) current += giTraceRadiance(origin, lampDirection, lightDirection) * weights.y;
 	}
 
-	float cacheAlpha = dense ? 0.0625 : 0.03125;
-	cache = cache.a < 0.0 ? current / float(pairs) : mix(cache, current / float(pairs), cacheAlpha);
+	current /= float(pairs);
+    if (any(isnan(current)) || any(isinf(current))) current = vec4(0.0);
+    #ifdef GI_EDIT_RECOVERY
+    float currentLum = dot(max(current.rgb, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+    float cacheLum = dot(max(cache.rgb, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+    float stableLimit = max(0.25, cacheLum * 8.0 + 0.12);
+    float limit = cache.a < 0.0 ? 64.0 : mix(stableLimit, 64.0, smoothstep(0.065, 0.20, cacheAlpha));
+    current.rgb *= min(1.0, limit / max(currentLum, 0.000001));
+    #endif
+    cache = cache.a < 0.0 ? current : mix(cache, current, cacheAlpha);
+    cache = clamp(cache, vec4(0.0), vec4(64.0, 64.0, 64.0, 1.0));
 	#endif
 
 	#if defined GI_CACHE_TRACE || defined GI_CACHE_SURFACE
