@@ -45,7 +45,7 @@ vec4 pbrTranslucentHit(vec3 origin,vec3 direction,float limit) {
                 ivec2 pix=ivec2(uv*vec2(textureSize(colortex7,0)));
                 vec4 data=texelFetch(colortex7,pix,0);
                 // Match the exact water/glass metadata written by gbuffers_water.
-                if(abs(data.b-0.8)<0.012||abs(data.b-0.4)<0.012) {
+                if(abs(data.b-0.8)<0.012) {
                     vec2 edge=min(uv,1.0-uv);
                     float confidence=clamp(min(edge.x,edge.y)*20.0,0.0,1.0)*(1.0-smoothstep(tolerance*0.5,tolerance,behind));
                     return vec4(pow(max(texture2D(colortex0,uv).rgb,vec3(0.0)),vec3(2.2)),confidence);
