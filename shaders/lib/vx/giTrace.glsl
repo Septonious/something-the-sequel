@@ -511,6 +511,7 @@ float giReflectionEmission(int id, vec3 albedo) {
 
 #ifdef GENERATED_REFLECTION_TRACE
 #include "/lib/vx/giReflectionCache.glsl"
+#include "/lib/vx/giApply.glsl"
 #endif
 
 vec3 giHitRadianceWithAlbedo(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, vec3 lightDirection, float sunBounce, vec3 albedo) {
@@ -550,7 +551,10 @@ vec3 giHitRadianceWithAlbedo(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hit
     if (any(isnan(cached)) || any(isinf(cached))) cached = vec4(0.0, 0.0, 0.0, -1.0);
     cached = clamp(cached, vec4(0.0, 0.0, 0.0, -1.0), vec4(64.0, 64.0, 64.0, 1.0));
 	#ifdef GENERATED_REFLECTION_TRACE
-    vec3 ambient = cached.a < 0.0 ? vec3(0.0) : ambientCol * cached.a * clamp(skyLight * 8.0, 0.0, 1.0) + cached.rgb * GI_STRENGTH;
+    vec3 hitView = mat3(gbufferModelView) * voxelToWorld(hitPos) + gbufferModelView[3].xyz;
+    float ambientWeight = vanillaDiffuse * skyLight;
+    vec3 bounce = cached.a < 0.0 ? vec3(0.0) : cached.rgb * GI_STRENGTH;
+    vec3 ambient = cached.a < 0.0 ? vec3(0.0) : giAmbientDelta(cached, ambientWeight, 1.0, hitView) + ambientCol * (1.0 - clamp(dot(normalize(hitView), lightVec), 0.0, 1.0) * 0.5) * ambientWeight;
     #else
     #if defined GI_CACHE_SURFACE && defined GI_EDIT_RECOVERY
     cached.rgb *= giCacheBounceScale;
@@ -559,7 +563,7 @@ vec3 giHitRadianceWithAlbedo(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hit
     #endif
 	#ifdef GENERATED_REFLECTION_TRACE
     float emission = giReflectionTextureValid && maxOf(blockLight) > 0.0 ? giReflectionEmission(int(floodfill.a + 0.5) + 1, albedo) : 0.0;
-    vec3 lighting = mix(ambient, lightCol * (0.15 + skyLight * 0.85) * sunBounce, sunLight);
+    vec3 lighting = vanillaDiffuse * (lightCol * (0.15 + skyLight * 0.85) * sunBounce * sunLight + minLightCol * (1.0 - skyLight)) + ambient * (1.0 - sunLight) + bounce * sunLight;
     #else
     vec3 lighting = mix(ambient, lightCol * (0.15 + skyLight * 0.85) * sunBounce, sunLight) + blockLight;
     #endif
@@ -582,7 +586,7 @@ vec3 giHitRadianceWithAlbedo(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hit
 	giHitLamp = maxOf(blockLight) > 0.0;
 
 	#ifdef GENERATED_REFLECTION_TRACE
-    return (surface * lighting + albedo * emission * EMISSION_STRENGTH) * giPassTint;
+    return (albedo * lighting + albedo * emission * EMISSION_STRENGTH) * giPassTint;
     #else
     return (surface * (lighting - blockLight) + source) * giPassTint;
     #endif
