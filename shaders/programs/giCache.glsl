@@ -239,7 +239,7 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
 	int pairs = dense ? 4 : 1;
 	vec4 current = vec4(0.0);
 
-	float cacheAlpha = dense ? 0.0625 : 0.03125;
+	float cacheAlpha = dense ? 0.015625 : 0.03125;
 	#ifdef GI_EDIT_RECOVERY
 	float editConfidence = giCacheEditConfidence(vec3(pos) + 0.5);
 	float fallingConfidence = 0.0;
