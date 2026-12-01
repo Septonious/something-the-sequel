@@ -1,3 +1,3 @@
 else if (material2 == 316) {// Glazed Terracotta
-    smoothness = lAlbedo * lAlbedo * 0.25;
+    smoothness = mix(0.40, 0.65, lAlbedo);
 }

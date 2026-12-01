@@ -10,7 +10,7 @@ vec2 neighbourOffsets[8] = vec2[8](
 );
 
 //Catmull-Rom sampling from Filmic SMAA presentation
-vec3 textureCatmullRom(sampler2D colortex, vec2 coord, vec2 view) {
+vec4 textureCatmullRom(sampler2D colortex, vec2 coord, vec2 view) {
     vec2 position = coord * view;
     vec2 centerPosition = floor(position - 0.5) + 0.5;
     vec2 diff = position - centerPosition;
@@ -28,13 +28,20 @@ vec3 textureCatmullRom(sampler2D colortex, vec2 coord, vec2 view) {
 
     vec2 tc0 = (centerPosition - 1.0) / view;
     vec2 tc3 = (centerPosition + 2.0) / view;
-    vec4 color = vec4(texture2DLod(colortex, vec2(tc12.x, tc0.y ), 0).gba, 1.0) * (w12.x * w0.y ) +
-                 vec4(texture2DLod(colortex, vec2(tc0.x,  tc12.y), 0).gba, 1.0) * (w0.x  * w12.y) +
-                 vec4(texture2DLod(colortex, vec2(tc12.x, tc12.y), 0).gba, 1.0) * (w12.x * w12.y) +
-                 vec4(texture2DLod(colortex, vec2(tc3.x,  tc12.y), 0).gba, 1.0) * (w3.x  * w12.y) +
-                 vec4(texture2DLod(colortex, vec2(tc12.x, tc3.y ), 0).gba, 1.0) * (w12.x * w3.y );
-
-    return color.rgb / color.a;
+    // The existing history taps already read RGBA. The red channel is the
+    // reactive coverage; reject the exact footprint used by the color filter.
+    vec4 t0 = texture2DLod(colortex, vec2(tc12.x, tc0.y ), 0);
+    vec4 t1 = texture2DLod(colortex, vec2(tc0.x,  tc12.y), 0);
+    vec4 t2 = texture2DLod(colortex, vec2(tc12.x, tc12.y), 0);
+    vec4 t3 = texture2DLod(colortex, vec2(tc3.x,  tc12.y), 0);
+    vec4 t4 = texture2DLod(colortex, vec2(tc12.x, tc3.y ), 0);
+    vec4 color = vec4(t0.gba, 1.0) * (w12.x * w0.y ) +
+                 vec4(t1.gba, 1.0) * (w0.x  * w12.y) +
+                 vec4(t2.gba, 1.0) * (w12.x * w12.y) +
+                 vec4(t3.gba, 1.0) * (w3.x  * w12.y) +
+                 vec4(t4.gba, 1.0) * (w12.x * w3.y );
+    float reactive = max(max(max(t0.r, t1.r), max(t2.r, t3.r)), t4.r);
+    return vec4(reactive, color.rgb / color.a);
 }
 
 vec3 RGBToYCoCg(vec3 color) {
@@ -86,7 +93,17 @@ vec4 TemporalAA(inout vec3 color, float tempData, float z1) {
 	vec3 coord = vec3(texCoord, z1);
 	vec2 prvCoord = Reprojection(coord);
 	
-	vec3 tempColor = textureCatmullRom(colortex2, prvCoord, view);
+    #ifdef GI
+    // A previous particle or moving light must not be reprojected into the clean scene.
+    if (tempData > 0.5 || any(lessThanEqual(prvCoord, vec2(0.0))) || any(greaterThanEqual(prvCoord, vec2(1.0)))) return vec4(tempData, color);
+    #endif
+    vec4 history = textureCatmullRom(colortex2, prvCoord, view);
+    #ifdef GI
+    // Positive interpolated coverage means at least one sampled history texel
+    // was reactive. This costs no additional history texture fetches.
+    if (history.r > 0.0) return vec4(tempData, color);
+    #endif
+    vec3 tempColor = history.gba;
 
 	if (tempColor == vec3(0.0)) {
 		color = texture2DLod(colortex1, texCoord, 0).rgb;

@@ -165,7 +165,7 @@ float CloudValue3D(vec3 pos) {
     float zCell = floor(pos.z);
     float zFraction = fract(pos.z);
     vec2 uv = pos.xy - vec2(97.0 * zCell);
-    vec2 rg = texture2D(cloudNoiseSampler, uv / 512.0).ba;
+    vec2 rg = textureLod(cloudNoiseSampler, uv / 512.0, 0.0).ba;
     return CloudCubeSmooth(mix(rg.x, rg.y, zFraction));
 }
 
@@ -198,7 +198,7 @@ float CloudShapeBase(
 
     //One packed RGBA lookup provides the coverage and its low-pass shadow field.
     vec2 coverageUv = noisePos.xz * VC_COVERAGE_SCALE;
-    vec2 coverageData = texture2D(cloudNoiseSampler, coverageUv).rg;
+    vec2 coverageData = textureLod(cloudNoiseSampler, coverageUv, 0.0).rg;
 
     float coverageNoise = coverageData.r + (coverageData.r - coverageData.g) * VC_CELLULAR_SHAPING * weather.cellularStrength;
           coverageNoise = CloudSaturate(coverageNoise);
@@ -236,7 +236,7 @@ float CloudShapeBase(
     return shape;
 }
 
-float getCloudShape(vec3 sourcePos, CloudWeather weather, vec2 windOffset, bool isDetailed) {
+float getCloudShape(vec3 sourcePos, CloudWeather weather, vec2 windOffset, float detailWeight) {
     vec3 noisePos;
     float slope;
     float densityFade;
@@ -251,14 +251,14 @@ float getCloudShape(vec3 sourcePos, CloudWeather weather, vec2 windOffset, bool 
 
     if (shape <= 0.0) return 0.0;
 
-    if (isDetailed) {
+    if (detailWeight > 0.0) {
         shape -= CloudValue3D(noisePos * VC_DETAIL_NOISE_SCALE)
             * VC_DETAIL_NOISE_STRENGTH
             * weather.detailStrength
-            * slope;
+            * slope * detailWeight;
     }
 
-    return shape * densityFade * weather.densityScale;
+    return max(shape, 0.0) * densityFade * weather.densityScale;
 }
 
 // Expensive lighting inputs are invariant over an entire camera ray.
@@ -292,9 +292,11 @@ CloudLightingData CloudPrepareLighting(vec3 rayDir, vec3 atmosphereColor, CloudW
 
 float calculateCloudTransmission(vec3 sourcePos, CloudWeather weather, vec2 windOffset, CloudLightingData lighting) {
     float depth = 0.0;
+    sourcePos += lighting.lightStepSource * 0.5;
     for (int i = 0; i < VC_LIGHT_STEPS; i++) {
+        depth += getCloudShape(sourcePos, weather, windOffset, 0.0) * lighting.lightStepLength;
+        if (depth * lighting.extinction > 10.0) break;
         sourcePos += lighting.lightStepSource;
-        depth += getCloudShape(sourcePos, weather, windOffset, false) * lighting.lightStepLength;
     }
     return exp(-depth * lighting.extinction);
 }
@@ -339,16 +341,26 @@ void computeVolumetricClouds(inout vec4 vc, in vec3 atmosphereColor, vec3 rayDir
     float verticalScale = CloudVerticalScale(weather);
     float baseSourceStep = cloudSourceDepth / float(VC_CLOUD_STEPS);
     float sourceStepAtBase = rayLength * verticalScale / float(VC_CLOUD_STEPS);
-    float stepCoeff = 0.45 + clamp(sourceStepAtBase / baseSourceStep - 1.1, 0.0, 2.6) * 0.5;
-    int steps = clamp(int(float(VC_CLOUD_STEPS * VC_STEP_SCALE) * stepCoeff), 12, VC_CLOUD_MAX_STEPS * VC_STEP_SCALE);
-        steps = clamp(int(rayLength * insideCloudLayer / 16.0), steps, 256);
-    float stepLength = rayLength / float(steps);
+    float stepCoeff = 0.85 + clamp(sourceStepAtBase / baseSourceStep - 1.0, 0.0, 2.6) * 0.5;
+    float targetSteps = clamp(float(VC_CLOUD_STEPS * VC_STEP_SCALE) * stepCoeff, 12.0, float(VC_CLOUD_MAX_STEPS * VC_STEP_SCALE));
+    targetSteps = clamp(max(targetSteps, rayLength * insideCloudLayer / 16.0), 12.0, 256.0);
+    int steps = int(ceil(targetSteps));
+    float stepLength = rayLength / targetSteps;
     float horizontalScale = CloudHorizontalScale(weather);
     float sourceVerticalScale = CloudVerticalScale(weather);
     vec3 sourceRay = vec3(rayDir.x * horizontalScale, rayDir.y * sourceVerticalScale, rayDir.z * horizontalScale);
     vec3 sourceCamera = vec3(cameraPosition.x * horizontalScale, cloudSourceBottom + (cameraPosition.y - weather.height) * sourceVerticalScale, cameraPosition.z * horizontalScale);
     float sourceStepLength = stepLength * length(sourceRay);
-    float sampleDistance = rayStart + stepLength * clamp(dither, 0.0, 0.999999);
+    float detailFootprint = sourceStepLength * cloudSourceScale * VC_DETAIL_NOISE_SCALE;
+    float detailWeight = 1.0 - smoothstep(0.5, 2.0, detailFootprint);
+    // Integrate complete strata and a fractional final stratum; avoid contour changes
+    // when an integer ray-step count changes. Wider stratification breaks up bands.
+    float stratumStart = rayStart;
+    #ifdef TAA
+    float samplePhase = mix(0.12, 0.88, clamp(dither, 0.0, 1.0));
+    #else
+    float samplePhase = mix(0.30, 0.70, clamp(dither, 0.0, 1.0));
+    #endif
     vec2 windOffset = CloudWindOffset(weather);
     vec3 skyFogColor = pow(atmosphereColor, vec3(2.2));
     CloudLightingData lighting;
@@ -360,13 +372,15 @@ void computeVolumetricClouds(inout vec4 vc, in vec3 atmosphereColor, vec3 rayDir
     float lastCloudDistance = 0.0;
 
     for (int i = 0; i < 256; i++) {
-        if (i >= steps || sampleDistance > rayEnd || transmittance < VC_MIN_TRANSMITTANCE) break;
+        if (i >= steps || stratumStart >= rayEnd || transmittance < VC_MIN_TRANSMITTANCE) break;
+        float stratumLength = min(stepLength, rayEnd - stratumStart);
+        float sampleDistance = stratumStart + stratumLength * samplePhase;
         float distanceFade = 1.0 - smoothstep(VC_CLOUD_MAX_DISTANCE * 0.25, VC_CLOUD_MAX_DISTANCE, sampleDistance);
         if (distanceFade == 0.0) break;
         vec3 sourcePos = sourceCamera + sourceRay * sampleDistance;
-        float density = getCloudShape(sourcePos, weather, windOffset, true);
+        float density = getCloudShape(sourcePos, weather, windOffset, detailWeight);
         if (density > 0.0) {
-            float stepTransmission = exp(-density * VC_SIGMA_T * sourceStepLength);
+            float stepTransmission = exp(-density * VC_SIGMA_T * stratumLength * length(sourceRay));
             float stepOpacity = (1.0 - stepTransmission) * distanceFade;
             if (stepOpacity > 0.0001) {
                 if (firstCloudDistance == VC_CLOUD_MAX_DISTANCE) firstCloudDistance = sampleDistance;
@@ -381,7 +395,7 @@ void computeVolumetricClouds(inout vec4 vc, in vec3 atmosphereColor, vec3 rayDir
             }
             transmittance *= 1.0 - stepOpacity;
         }
-        sampleDistance += stepLength;
+        stratumStart += stepLength;
     }
 
     float opacity = clamp((1.0 - transmittance) / (1.0 - VC_MIN_TRANSMITTANCE), 0.0, 1.0) * visibility * mix(VC_OPACITY, 1.0, clamp(cameraPosition.y / VC_CLOUD_HEIGHT, 0.0, 1.0));

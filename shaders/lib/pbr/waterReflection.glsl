@@ -22,6 +22,7 @@ vec3 getSnellWindow(vec3 worldPos, vec3 viewPos, vec3 nViewPos, vec3 newNormal, 
 	vec4 voxelHit = voxelReflectionTrace(texture, worldToVoxel(worldPos) - mat3(gbufferModelViewInverse) * normal * 0.05, worldRefraction, mat3(gbufferModelViewInverse) * lightVec, length(viewPos), traceDistance);
 
 	if (voxelHit.a < 0.5) return pow(voxelHit.rgb, vec3(1.0 / 2.2));
+	vec3 fallbackTint = pow(max(giPassTint, vec3(0.0)), vec3(1.0 / 2.2));
 
 	bool farGeometry;
 	vec3 farHit = farReflectionTrace(depthtex1, viewPos, viewRefraction, max(traceDistance, 4.0), dither, farGeometry);
@@ -32,6 +33,7 @@ vec3 getSnellWindow(vec3 worldPos, vec3 viewPos, vec3 nViewPos, vec3 newNormal, 
 		vec4 probeHit = farProbeTrace(worldPos, worldRefraction, max(traceDistance, 4.0), dither);
 		transmitted = mix(transmitted, probeHit.rgb, probeHit.a);
 	}
+	transmitted *= fallbackTint;
 	#endif
 
 	return transmitted;
@@ -90,6 +92,7 @@ void getReflection(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, in vec3
 			voxelReflection = voxelReflectionTrace(texture, worldToVoxel(worldPos) + surfaceNormal * 0.05, worldReflection, mat3(gbufferModelViewInverse) * lightVec, length(viewPos), traceDistance);
 		}
 
+		vec3 fallbackTint = dot(worldReflection, surfaceNormal) > 0.0 && voxelReflection.a > 0.5 ? pow(max(giPassTint, vec3(0.0)), vec3(1.0 / 2.2)) : vec3(1.0);
 		if (voxelReflection.a < 0.5) {
 			falloff = pow(voxelReflection.rgb, vec3(1.0 / 2.2));
 			falloffDistance = traceDistance;
@@ -121,6 +124,7 @@ void getReflection(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, in vec3
 				falloff = mix(falloff, probeHit.rgb, probeHit.a);
 			}
 		}
+		falloff *= fallbackTint;
 		#endif
 
 		#if MC_VERSION >= 11900

@@ -115,6 +115,12 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 #include "/lib/pbr/ggx.glsl"
 #include "/lib/lighting/lightning.glsl"
 #include "/lib/lighting/shadows.glsl"
+#ifdef GI
+#include "/lib/vx/voxelization.glsl"
+#endif
+#if defined GI && defined GI_FAR_COLOR_BLUR
+#include "/lib/vx/giFarColor.glsl"
+#endif
 #include "/lib/lighting/gbuffersLighting.glsl"
 #include "/lib/water/waterFog.glsl"
 
@@ -134,7 +140,7 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 
 #ifdef WATER_REFLECTIONS
 #ifdef WORLD_SPACE_REFLECTIONS
-#include "/lib/vx/voxelization.glsl"
+
 #include "/lib/vx/giVoxel.glsl"
 
 vec4 giCacheFetch(ivec3 cell) {
@@ -143,9 +149,11 @@ vec4 giCacheFetch(ivec3 cell) {
     return texelFetch(giCacheSampler, cell + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), 0);
 }
 
+#define GENERATED_REFLECTION_TRACE
 #include "/lib/vx/giTrace.glsl"
 #include "/lib/util/ToView.glsl"
 #include "/lib/vx/reflectionTrace.glsl"
+#include "/lib/vx/reflectionAlbedo.glsl"
 #include "/lib/vx/voxelReflection.glsl"
 #include "/lib/pbr/farProbe.glsl"
 #include "/lib/pbr/farReflection.glsl"
@@ -213,8 +221,8 @@ void main() {
     gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, 0.0, emission, 0.6, 0.0, 0.0, 0.0);
 
     #ifdef GI
-    if (water < 0.5) {
-        float giFade = giVolumeFade(worldPos);
+    if (water < 0.5 && isInsideVoxelVolume(worldToVoxel(worldPos))) {
+        float giFade = 1.0;
 
         #ifdef GI_REUSE
         ivec2 giShownSize = textureSize(giFarSampler, 0) / ivec2(4, 3);

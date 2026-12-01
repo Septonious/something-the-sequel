@@ -14,7 +14,11 @@ vec2 skyCaptureCoord(vec3 direction) {
 
 	vec2 diamond = direction.xz / max(abs(direction.x) + direction.y + abs(direction.z), 0.0001);
 
-	return clamp(vec2(diamond.x + diamond.y, diamond.x - diamond.y) * 0.5 + 0.5, 0.5 / skyCaptureSize, 1.0 - 0.5 / skyCaptureSize);
+	vec2 uv=clamp(vec2(diamond.x + diamond.y, diamond.x - diamond.y) * 0.5 + 0.5, 0.5 / skyCaptureSize, 1.0 - 0.5 / skyCaptureSize);
+    #if defined VX_SUPPORT && defined CIRRUS_CLOUDS && defined VOLUMETRIC_CLOUDS
+    uv.y *= 0.5;
+    #endif
+    return uv;
 }
 
 vec3 getSkyCapture(vec3 direction) {

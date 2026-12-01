@@ -93,17 +93,18 @@ void main() {
     gl_FragData[0] = albedo;
 
     #ifdef GI
-    /* RENDERTARGETS: 0,13 */
-    gl_FragData[1] = vec4(0.0, 0.0, 0.0, albedo.a);
+    /* RENDERTARGETS: 0,13,11 */
+    gl_FragData[1] = vec4(0.0);
+    gl_FragData[2] = vec4(0.0);
     #endif
 
-    #ifdef RAIN_PUDDLES
+    #ifdef GENERATED_MATERIAL_DATA
     #ifdef GI
-    /* RENDERTARGETS: 0,13,7 */
-    gl_FragData[2] = vec4(0.0, 0.0, 0.0, albedo.a);
+    /* RENDERTARGETS: 0,13,11,7 */
+    gl_FragData[3] = vec4(0.0);
     #else
     /* RENDERTARGETS: 0,7 */
-    gl_FragData[1] = vec4(0.0, 0.0, 0.0, albedo.a);
+    gl_FragData[1] = vec4(0.0);
     #endif
     #endif
 }

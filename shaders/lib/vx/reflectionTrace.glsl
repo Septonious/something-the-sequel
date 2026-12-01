@@ -1,16 +1,42 @@
+#ifndef SOLAS_REFLECTION_JITTER_INCLUDED
+#define SOLAS_REFLECTION_JITTER_INCLUDED
+#ifdef TAA
+#ifndef SOLAS_JITTER_PATTERN
+#include "/lib/antialiasing/jitterPattern.glsl"
+#endif
+#endif
+#endif
 float voxelHitScreen(sampler2D depthSampler, vec3 hitPos, ivec3 hitFace, out vec2 hitUv) {
 	vec3 worldHit = voxelToWorld(hitPos);
 	vec3 viewHit = mat3(gbufferModelView) * worldHit + gbufferModelView[3].xyz;
 	vec3 screen = ToScreen(viewHit);
+    vec2 jitter = vec2(0.0);
+    #ifdef TAA
+    jitter = jitterOffsets8[0] * 0.5 / vec2(textureSize(depthSampler, 0));
+    #endif
+    screen.xy += jitter;
 
 	hitUv = screen.xy;
 
-	if (dot(vec3(hitFace), worldHit) >= 0.0 || viewHit.z > -near || clamp(screen.xy, 0.0, 1.0) != screen.xy) return 0.0;
+	if (dot(giHitNormal, worldHit) >= 0.0 || viewHit.z > -near || clamp(screen.xy, 0.0, 1.0) != screen.xy) return 0.0;
 
 	vec2 edge = min(screen.xy, 1.0 - screen.xy);
 
-	return float(abs(ToView(vec3(screen.xy, texture2D(depthSampler, screen.xy).r)).z - viewHit.z) < 0.25 - viewHit.z * 0.01) * clamp(min(edge.x, edge.y) * 20.0, 0.0, 1.0);
+	ivec2 size = textureSize(depthSampler, 0);
+    ivec2 px = clamp(ivec2(screen.xy * vec2(size)), ivec2(0), size - 1);
+    float z = texelFetch(depthSampler, px, 0).r;
+    if (z <= 0.56 || z >= 1.0) return 0.0;
+    vec2 depthUV = (vec2(px) + 0.5) / vec2(size);
+    vec3 actual = ToView(vec3(depthUV - jitter, z));
+    float tolerance = clamp(-viewHit.z * 0.0015, 0.02, 0.075);
+    if (abs(actual.z - viewHit.z) > tolerance) return 0.0;
+    vec3 actualVoxel = worldToVoxel(mat3(gbufferModelViewInverse) * actual + gbufferModelViewInverse[3].xyz);
+    if (any(lessThan(actualVoxel, vec3(giHitOwner) - 0.06)) || any(greaterThan(actualVoxel, vec3(giHitOwner) + 1.06))) return 0.0;
+    return (1.0 - smoothstep(tolerance * 0.5, tolerance, abs(actual.z - viewHit.z))) * clamp(min(edge.x, edge.y) * 20.0, 0.0, 1.0);
 }
+
+uint reflectionQuadIndex = 0xffffffffu;
+vec2 reflectionQuadUV = vec2(0.0);
 
 bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec3 hitFace, out float hitDistance, out uint hitWord) {
 	vec3 directionSign = vec3(greaterThanEqual(direction, vec3(0.0))) * 2.0 - 1.0;
@@ -33,6 +59,9 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 	hitFace = ivec3(0);
 	hitDistance = 0.0;
 	hitWord = 0u;
+	giHitNormal = vec3(0.0);
+	reflectionQuadIndex = 0xffffffffu;
+	reflectionQuadUV = vec2(0.0);
 	giPassLight = vec3(0.0);
 	giPassTint = vec3(1.0);
 
@@ -70,6 +99,8 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 
 			if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) return false;
 
+			// A corner/edge touch has zero traversal length; do not shade that voxel.
+			if (minOf(side) <= hitDistance) { sameBrick = false; first = false; continue; }
 			if (!sameBrick) {
 				ivec3 brick = cell >> brickShift;
 
@@ -101,7 +132,14 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 			if (giVoxelSeeThrough(hitWord) || giVoxelPlant(hitWord)) {
 				vec4 passFloodfill = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, cell, 0) : texelFetch(floodfillSampler, cell, 0);
 
-				if (passFloodfill.a > 1.5 && (passFloodfill.a < 199.5 || passFloodfill.a > 216.5)) giPassLight += pow(passFloodfill.rgb, vec3(1.0 / FLOODFILL_RADIUS)) * (FLOODFILL_BRIGHTNESS * 0.28 * (min(side.x, min(side.y, side.z)) - hitDistance));
+				if (passFloodfill.a > 1.5 && (passFloodfill.a < 199.5 || passFloodfill.a > 216.5)) {
+                    // Do not render luminous voxels as cubes in specular rays.
+                } else if (passFloodfill.a > 199.5) {
+                    vec3 glass = vec3((hitWord >> 14u) & 127u, (hitWord >> 7u) & 127u, hitWord & 127u) / 127.0;
+                    float peak = max(maxOf(glass), 0.001);
+                    glass /= peak;
+                    giPassTint *= glass * glass * mix(peak, 1.0, 1.0 - min(glass.r, min(glass.g, glass.b)));
+                }
 
 				continue;
 			}
@@ -130,6 +168,7 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 
 			hitCell = cell;
 			giHitOwner = cell;
+			giHitNormal = vec3(hitFace);
 
 			return true;
 		}
@@ -168,7 +207,7 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 				if (brickMask != 0u) break;
 			}
 
-			cell = clamp(ivec3(floor(origin + direction * hitDistance)), brick << brickShift, (brick << brickShift) + ivec3(3, 1, 3));
+			cell = clamp(ivec3(floor(origin + direction * (hitDistance + 0.0001))), brick << brickShift, (brick << brickShift) + ivec3(3, 1, 3));
 			side = (vec3(cell) + max(directionSign, 0.0) - origin) * rayInverse;
 			hitFace = -cellStep * axis;
 			first = false;
@@ -181,6 +220,9 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 		uint node = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz), 0).r;
 		vec3 nearestNormal = vec3(0.0);
 		float nearest = 1000000.0;
+        uint nearestIndex = 0xffffffffu;
+        vec2 nearestUV = vec2(0.0);
+        float cellExit = min(side.x, min(side.y, side.z)) * 32.0;
 
 		for (int j = 0; j < 128 && node != 0u; j++) {
 			uint index = node - 1u;
@@ -198,22 +240,19 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 
 			if ((quad.r >> 31u) != 0u) {
 				uint face = (quad.r >> 18u) & 7u;
-				vec3 planeA = (corner - local) * rayInverse;
-				vec3 planeB = planeA + edgeA * rayInverse;
-				vec3 enter = min(planeA, planeB);
-				vec3 leave = max(planeA, planeB);
-				float boxDistance = max(enter.x, max(enter.y, enter.z));
-
-				if (boxDistance > min(leave.x, min(leave.y, leave.z)) || boxDistance < hitDistance * 32.0 - 0.01 || boxDistance >= nearest) continue;
-
-				if (holes) {
-					ivec2 plane = ivec2((face >> 1u) == 0u ? 1 : 0, (face >> 1u) == 2u ? 1 : 2);
-					vec3 boxPoint = (local + direction * boxDistance - corner) / max(edgeA, vec3(0.001));
-
-					if (giQuadOpen(index, flags, vec2(boxPoint[plane.x], boxPoint[plane.y]))) continue;
-				}
-
-				nearest = boxDistance;
+				int axis = int(face >> 1u);
+                if (abs(direction[axis]) < 0.00001) continue;
+                float boxDistance = (corner[axis] - local[axis]) / direction[axis];
+                if (boxDistance < max(hitDistance * 32.0 - 0.01, 0.001) || boxDistance > cellExit + 0.01 || boxDistance >= nearest) continue;
+                ivec2 plane = ivec2(axis == 0 ? 1 : 0, axis == 2 ? 1 : 2);
+                vec3 boxPoint = (local + direction * boxDistance - corner) / max(edgeA, vec3(0.001));
+                vec2 quadCoord = vec2(boxPoint[plane.x], boxPoint[plane.y]);
+                if (any(lessThan(quadCoord, vec2(-0.0001))) || any(greaterThan(quadCoord, vec2(1.0001)))) continue;
+                quadCoord = clamp(quadCoord, 0.0, 1.0);
+                if (holes && giQuadOpen(index, flags, quadCoord)) continue;
+                nearestIndex = index;
+                nearestUV = mix((flags & 1u) != 0u ? quadCoord.yx : quadCoord, 1.0 - ((flags & 1u) != 0u ? quadCoord.yx : quadCoord), vec2((flags >> 1u) & 1u, (flags >> 2u) & 1u));
+                nearest = boxDistance;
 				nearestNormal = vec3(equal(ivec3(face >> 1u), ivec3(0, 1, 2))) * (float(face & 1u) * 2.0 - 1.0) * (((frontFaces >> face) & 1u) == 0u ? -1.0 : 1.0);
 			} else {
 				vec3 edgeB = vec3(quad.b & 63u, (quad.b >> 6u) & 63u, (quad.b >> 12u) & 63u) - corner;
@@ -226,11 +265,14 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 				vec3 point = local + direction * quadDistance - corner;
 				vec2 quadCoord = vec2(dot(cross(point, edgeB), normal), dot(cross(edgeA, point), normal)) / dot(normal, normal);
 
-				if (quadDistance < hitDistance * 32.0 - 0.01 || quadDistance >= nearest || clamp(quadCoord, 0.0, 1.0) != quadCoord) continue;
+				if (quadDistance < max(hitDistance * 32.0 - 0.01, 0.001) || quadDistance > cellExit + 0.01 || quadDistance >= nearest || clamp(quadCoord, 0.0, 1.0) != quadCoord) continue;
 
 				if (holes && giQuadOpen(index, flags, quadCoord)) continue;
 
-				nearest = quadDistance;
+				nearestIndex = index;
+                vec2 uv = (flags & 1u) != 0u ? quadCoord.yx : quadCoord;
+                nearestUV = mix(uv, 1.0 - uv, vec2((flags >> 1u) & 1u, (flags >> 2u) & 1u));
+                nearest = quadDistance;
 				nearestNormal = normal;
 			}
 		}
@@ -239,9 +281,14 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 			vec3 dominant = abs(nearestNormal);
 
 			hitDistance = nearest / 32.0;
-			hitFace = ivec3(sign(nearestNormal) * step(max(dominant.yzx, dominant.zxy), dominant));
+			int axis = dominant.x >= dominant.y && dominant.x >= dominant.z ? 0 : (dominant.y >= dominant.z ? 1 : 2);
+            hitFace = ivec3(0);
+            hitFace[axis] = nearestNormal[axis] > 0.0 ? 1 : -1;
+            reflectionQuadIndex = nearestIndex;
+            reflectionQuadUV = nearestUV;
 			hitCell = ivec3(floor(origin + direction * hitDistance + normalize(nearestNormal) * 0.01)) - hitFace;
 			giHitOwner = cell;
+			giHitNormal = normalize(nearestNormal);
 
 			return true;
 		}

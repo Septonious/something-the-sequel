@@ -1,3 +1,3 @@
-if (currentRenderedItemId == 10014) {
+if (pbrItemId == 10014) {
     emission = pow6(lAlbedo) * 0.4;
 }

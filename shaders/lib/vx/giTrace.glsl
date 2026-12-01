@@ -1,7 +1,10 @@
+#include "/lib/vx/giSource.glsl"
 const int giTraceSteps = GI_RAY_STEPS;
+float giTraceLimit = float(giTraceSteps);
 
 uint giSeed = 0u;
 float giHitBlockLuminance = 0.0;
+vec3 giHitEmission = vec3(0.0);
 bool giHitLamp = false;
 vec3 giPassLight = vec3(0.0);
 vec3 giPassTint = vec3(1.0);
@@ -9,20 +12,22 @@ ivec3 giPassCell = ivec3(0);
 ivec3 giHitOwner = ivec3(0);
 bool giLeafAimed = false;
 ivec3 giLeafCell = ivec3(-1);
+ivec3 giEntryFace = ivec3(0);
+vec3 giHitNormal = vec3(0.0);
 
 float giRandom() {
 	giSeed = giSeed * 747796405u + 2891336453u;
 	uint word = ((giSeed >> ((giSeed >> 28u) + 4u)) ^ giSeed) * 277803737u;
 
-	return float((word >> 22u) ^ word) / 4294967296.0;
+	return float(((word >> 22u) ^ word) >> 8u) * (1.0 / 16777216.0);
 }
 
 vec3 giCosineDirection(vec3 normal, vec2 point) {
-	float height = point.x * 2.0 - 1.0;
-	float angle = point.y * 6.28318530718;
-	float radius = sqrt(max(1.0 - height * height, 0.0));
-
-	return normalize(normal + vec3(radius * cos(angle), radius * sin(angle), height) * 0.999);
+    float radius = sqrt(clamp(point.x, 0.0, 1.0));
+    float angle = point.y * 6.28318530718;
+    vec3 tangent = normalize(cross(abs(normal.y) < 0.9 ? vec3(0.0,1.0,0.0) : vec3(1.0,0.0,0.0), normal));
+    vec3 bitangent = cross(normal, tangent);
+    return normalize(normal * sqrt(max(1.0 - point.x, 0.0)) + radius * (tangent * cos(angle) + bitangent * sin(angle)));
 }
 
 vec3 giCosineDirection(vec3 normal) {
@@ -39,7 +44,7 @@ bool giQuadOpen(uint index, uint flags, vec2 point) {
 
 	ivec2 grid = clamp(ivec2(uv * 16.0), ivec2(0), ivec2(15));
 	int bit = (grid.x & 7) + (grid.y & 7) * 8;
-	uint mask = texelFetch(quadHashSampler, ivec3(int(index & 63u) * 13 + 5 + (grid.x >> 3) * 2 + (grid.y >> 3) * 4 + (bit >> 5), int((index >> 6u) & 63u), int(index >> 12u)), 0).r;
+	uint mask = texelFetch(quadHashSampler, ivec3(int(index & 63u) * GI_QUAD_STRIDE + 5 + (grid.x >> 3) * 2 + (grid.y >> 3) * 4 + (bit >> 5), int((index >> 6u) & 63u), int(index >> 12u)), 0).r;
 
 	return ((mask >> uint(bit & 31)) & 1u) != 0u;
 }
@@ -54,9 +59,11 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 	uint frontFaces = (directionSign.x > 0.0 ? 1u : 2u) | (directionSign.y > 0.0 ? 4u : 8u) | (directionSign.z > 0.0 ? 16u : 32u);
 
 	hitCell = cell;
-	hitFace = ivec3(0);
+	hitFace = giEntryFace;
 	hitDistance = 0.0;
 	hitWord = 0u;
+	giHitNormal = vec3(0.0);
+    giHitOwner = cell;
 	giPassLight = vec3(0.0);
 	giPassTint = vec3(1.0);
 
@@ -85,11 +92,13 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 				hitFace = ivec3(0, 0, -cellStep.z);
 			}
 
-			if (cell == targetCell || hitDistance > float(giTraceSteps) || any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) return false;
+			if (cell == targetCell || hitDistance > giTraceLimit || any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) return false;
 
+			// Numerical corner ties must not introduce tiny phantom blockers.
+            if (minOf(side) <= hitDistance + 0.00001) continue;
 			hitWord = texelFetch(voxelGiSampler, cell, 0).r;
 
-			if (i == 0 && !giVoxelNonFull(hitWord) && !giVoxelSeeThrough(hitWord)) continue;
+			if (i == 0 && giEntryFace == ivec3(0) && !giVoxelNonFull(hitWord) && !giVoxelSeeThrough(hitWord)) continue;
 
 			if (hitWord == 0u) continue;
 
@@ -97,7 +106,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 				vec4 passFloodfill = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, cell, 0) : texelFetch(floodfillSampler, cell, 0);
 
 				if (passFloodfill.a > 1.5 && (passFloodfill.a < 199.5 || passFloodfill.a > 216.5)) {
-					giPassLight += giPassTint * pow(passFloodfill.rgb, vec3(1.0 / FLOODFILL_RADIUS)) * (FLOODFILL_BRIGHTNESS * 0.28 * (min(side.x, min(side.y, side.z)) - hitDistance));
+					giPassLight += giPassTint * pow(passFloodfill.rgb, vec3(1.0 / FLOODFILL_RADIUS)) * (FLOODFILL_BRIGHTNESS * 0.28 * (max(min(min(side.x, min(side.y, side.z)), giTraceLimit) - hitDistance, 0.0)));
 					giPassCell = cell;
 				} else if (passFloodfill.a > 199.5) {
 					vec3 glass = vec3((hitWord >> 14u) & 127u, (hitWord >> 7u) & 127u, hitWord & 127u) / 127.0;
@@ -110,7 +119,11 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 				continue;
 			}
 
-			if (giVoxelLeaves(hitWord) && (giLeafAimed ? cell != giLeafCell : giRandom() < GI_LEAF_PASS)) continue;
+			#ifdef GI_TRACE_VISIBILITY_ONLY
+            if (giVoxelLeaves(hitWord)) { giPassTint *= vec3(GI_LEAF_PASS); continue; }
+            #else
+            if (giVoxelLeaves(hitWord) && (giLeafAimed ? cell != giLeafCell : giRandom() < GI_LEAF_PASS)) continue;
+            #endif
 
 			if (giVoxelNonFull(hitWord)) {
 				uint bounds = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), 0).r;
@@ -119,6 +132,8 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 				if (bounds == 0u) {
 					hitWord = 2080895u;
 					hitCell = cell;
+					giHitOwner = cell;
+					giHitNormal = vec3(hitFace);
 
 					return true;
 				}
@@ -143,6 +158,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
 			hitCell = cell;
 			giHitOwner = cell;
+			giHitNormal = vec3(hitFace);
 
 			return true;
 		}
@@ -169,20 +185,16 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
 			if ((quad.r >> 31u) != 0u) {
 				uint face = (quad.r >> 18u) & 7u;
-				vec3 planeA = (corner - local) * rayInverse;
-				vec3 planeB = planeA + edgeA * rayInverse;
-				vec3 enter = min(planeA, planeB);
-				vec3 leave = max(planeA, planeB);
-				float boxDistance = max(enter.x, max(enter.y, enter.z));
-
-				if (boxDistance > min(leave.x, min(leave.y, leave.z)) || boxDistance < hitDistance * 32.0 - 0.01 || boxDistance >= nearest) continue;
-
-				if (holes) {
-					ivec2 plane = ivec2((face >> 1u) == 0u ? 1 : 0, (face >> 1u) == 2u ? 1 : 2);
-					vec3 boxPoint = (local + direction * boxDistance - corner) / max(edgeA, vec3(0.001));
-
-					if (giQuadOpen(index, flags, vec2(boxPoint[plane.x], boxPoint[plane.y]))) continue;
-				}
+				int axis = int(face >> 1u);
+                if (abs(direction[axis]) < 0.00001) continue;
+                float boxDistance = (corner[axis] - local[axis]) / direction[axis];
+                float cellExit = min(minOf(side), giTraceLimit) * 32.0;
+                if (boxDistance < max(hitDistance * 32.0 - 0.01, 0.001) || boxDistance > cellExit + 0.01 || boxDistance >= nearest) continue;
+                ivec2 plane = ivec2(axis == 0 ? 1 : 0, axis == 2 ? 1 : 2);
+                vec3 boxPoint = (local + direction * boxDistance - corner) / max(edgeA, vec3(0.001));
+                vec2 quadCoord = vec2(boxPoint[plane.x], boxPoint[plane.y]);
+                if (any(lessThan(quadCoord, vec2(-0.0001))) || any(greaterThan(quadCoord, vec2(1.0001)))) continue;
+                if (holes && giQuadOpen(index, flags, clamp(quadCoord, 0.0, 1.0))) continue;
 
 				nearest = boxDistance;
 				nearestNormal = vec3(equal(ivec3(face >> 1u), ivec3(0, 1, 2))) * (float(face & 1u) * 2.0 - 1.0) * (((frontFaces >> face) & 1u) == 0u ? -1.0 : 1.0);
@@ -197,7 +209,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 				vec3 point = local + direction * quadDistance - corner;
 				vec2 quadCoord = vec2(dot(cross(point, edgeB), normal), dot(cross(edgeA, point), normal)) / dot(normal, normal);
 
-				if (quadDistance < hitDistance * 32.0 - 0.01 || quadDistance >= nearest || clamp(quadCoord, 0.0, 1.0) != quadCoord) continue;
+				if (quadDistance < max(hitDistance * 32.0 - 0.01, 0.001) || quadDistance > min(minOf(side), giTraceLimit) * 32.0 + 0.01 || quadDistance >= nearest || clamp(quadCoord, 0.0, 1.0) != quadCoord) continue;
 
 				if (holes && giQuadOpen(index, flags, quadCoord)) continue;
 
@@ -205,16 +217,18 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 				nearestNormal = normal;
 			}
 
-			if (targetCell.x >= 0) break;
 		}
 
-		if (nearestNormal != vec3(0.0)) {
+		if (nearestNormal != vec3(0.0) && nearest <= giTraceLimit * 32.0) {
 			vec3 dominant = abs(nearestNormal);
 
 			hitDistance = nearest / 32.0;
-			hitFace = ivec3(sign(nearestNormal) * step(max(dominant.yzx, dominant.zxy), dominant));
+			int axis = dominant.x >= dominant.y && dominant.x >= dominant.z ? 0 : (dominant.y >= dominant.z ? 1 : 2);
+            hitFace = ivec3(0);
+            hitFace[axis] = nearestNormal[axis] > 0.0 ? 1 : -1;
 			hitCell = ivec3(floor(origin + direction * hitDistance + normalize(nearestNormal) * 0.01)) - hitFace;
 			giHitOwner = cell;
+			giHitNormal = normalize(nearestNormal);
 
 			return true;
 		}
@@ -224,6 +238,10 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
 	return false;
 }
+
+#ifndef GI_TRACE_VISIBILITY_ONLY
+// Main-branch light-grid packing.
+uvec3 giLampPosition(uint key) { return uvec3(key & 1023u, (key >> 10u) & 1023u, (key >> 20u) & 1023u); }
 
 uint giLampCount(ivec3 cell) {
 	return texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE, cell.yz), 0).r & 0x7FFFFFFFu;
@@ -251,7 +269,7 @@ float giBlockVisibility(vec3 origin) {
 
 		for (uint slot = 0u; slot < stored; slot++) {
 			uint data = texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 1 + int(slot), cell.yz), 0).r;
-			vec3 candidate = vec3(data & 1023u, (data >> 10u) & 1023u, (data >> 20u) & 1023u) + 0.5;
+			vec3 candidate = vec3(giLampPosition(data)) + 0.5;
 			vec3 toLight = candidate - origin;
 			float lightDistance = length(toLight);
 			float weight = float(count) / float(stored) * clamp(1.0 - lightDistance / 16.0, 0.0, 1.0) / (lightDistance * lightDistance + 0.5);
@@ -278,7 +296,9 @@ float giCellSphere(ivec3 cell, out vec3 centre) {
 
 	uint bounds = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), 0).r;
 
-	if (bounds == 0u) return 0.765625;
+	uint word = texelFetch(voxelGiSampler, cell, 0).r;
+    if (!giVoxelNonFull(word) || giVoxelSeeThrough(word) || giVoxelPlant(word)) return 0.765625;
+    if (bounds == 0u) return 0.0;
 
 	uvec3 boundBits = uvec3(bounds & 511u, (bounds >> 9u) & 511u, bounds >> 18u);
 	vec3 low = vec3(findLSB(boundBits)) * 0.125;
@@ -293,9 +313,9 @@ float giCellCone(ivec3 cell, vec3 origin, out vec3 axis) {
 	vec3 centre;
 	float radiusSquared = giCellSphere(cell, centre);
 	vec3 toCentre = centre - origin;
-	float sineSquared = min(radiusSquared / dot(toCentre, toCentre), 1.0);
-
-	axis = normalize(toCentre);
+	float distanceSquared = dot(toCentre, toCentre);
+    float sineSquared = clamp(radiusSquared / max(distanceSquared, 0.000001), 0.000001, 1.0);
+    axis = distanceSquared > 0.000001 ? toCentre * inversesqrt(distanceSquared) : vec3(0.0, 1.0, 0.0);
 
 	return sineSquared / (1.0 + sqrt(1.0 - sineSquared));
 }
@@ -303,7 +323,7 @@ float giCellCone(ivec3 cell, vec3 origin, out vec3 axis) {
 float giCosinePdf(vec3 normal, vec3 direction) {
 	float facing = max(dot(normal, direction), 0.0);
 
-	return facing * facing > 0.001999 ? (2.0 * facing * facing - 0.001999) / (6.27690212 * sqrt(facing * facing - 0.001999)) : 0.0;
+	return facing * 0.31830988618;
 }
 
 vec3 giConeDirection(vec3 axis, float size, vec2 point) {
@@ -328,13 +348,16 @@ bool giLampGridInRange(ivec3 cell, ivec3 gridSize, vec3 origin, vec3 normal) {
 }
 
 float giLampWeight(vec3 origin, vec3 normal, uint data, out vec3 lampCentre) {
-	lampCentre = vec3(data & 1023u, (data >> 10u) & 1023u, (data >> 20u) & 1023u) + 0.5;
+	lampCentre = vec3(giLampPosition(data)) + 0.5;
 
 	vec3 toLamp = lampCentre - origin;
 	float distanceSquared = dot(toLamp, toLamp);
 	float level = float(data >> 30u);
 
 	if (distanceSquared < 0.16 || distanceSquared >= 256.0 || dot(normal, toLamp) + 0.875 <= 0.0) return 0.0;
+    ivec3 cell = ivec3(lampCentre);
+    uint word = texelFetch(voxelGiSampler, cell, 0).r;
+    if (giVoxelNonFull(word) && !giVoxelSeeThrough(word) && !giVoxelPlant(word) && texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), 0).r == 0u) return 0.0;
 
 	return level * level * (1.0 - sqrt(distanceSquared) / 16.0) / (distanceSquared + 0.5);
 }
@@ -411,8 +434,37 @@ vec2 giLampDensity(vec3 origin, vec3 normal, vec3 directionA, vec3 directionB, i
 	return density;
 }
 
-vec3 giHitRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, vec3 lightDirection, float sunBounce) {
-	vec3 faceNormal = vec3(hitFace);
+#ifdef GENERATED_REFLECTION_TRACE
+#include "/lib/pbr/vanillaEmission.glsl"
+bool giReflectionTextureValid = false;
+float giReflectionEmission(int id, vec3 albedo) {
+    #ifndef GENERATED_EMISSION
+    return 0.0;
+    #else
+    vec3 c = pow(clamp(albedo, 0.0, 1.0), vec3(1.0 / 2.2));
+    float l = clamp(length(c), 0.0, 1.0);
+    float vanillaMask=vanillaEmissionMask(id,c);
+    if(vanillaMask>=0.0) return vanillaMask;
+    if (id == 5 || id == 15) return float((c.r > 0.8 && c.g > 0.5) || (c.r > 0.6 && c.b < 0.2)) * 0.7;
+    if (id == 6 || id == 16) return float(c.b > 0.5);
+    if (id == 7 || id == 8 || id == 9 || id == 31) return l * l * 0.5;
+    if (id == 10) return float((c.g - c.r < 0.25 && c.r - c.b > 0.485) || (c.r > 0.9 && c.r - c.g - c.b > -1.0));
+    if (id == 11) return l * l * 0.5;
+    if (id == 12) return l;
+    if (id == 13) return float(c.r > 0.6);
+    if (id == 21) return float(c.r > 0.7 && l > 0.4) * l * 0.25;
+    if (id >= 32 && id <= 34) return l * 0.5;
+    if (id == 3) return float(l > 0.99) * 0.25;
+    if (id >= 90 && id <= 94) return pow8(l) * 0.0125;
+    // Unknown emissive texture: a conservative bright-texel mask, not the
+    // propagated RGB light multiplied into the whole block housing.
+    return smoothstep(0.55, 0.95, maxOf(c)) * 0.25;
+    #endif
+}
+#endif
+
+vec3 giHitRadianceWithAlbedo(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, vec3 lightDirection, float sunBounce, vec3 albedo) {
+	vec3 faceNormal = dot(giHitNormal, giHitNormal) > 0.5 ? giHitNormal : vec3(hitFace);
 	float skyLight = giVoxelSkyLight(hitWord);
 
 	float sunFacing = clamp(dot(faceNormal, lightDirection) * 1.01 - 0.01, 0.0, 1.0);
@@ -441,14 +493,49 @@ vec3 giHitRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, vec3
 	vec3 blockLight = floodfill.a > 1.5 && (floodfill.a < 199.5 || floodfill.a > 216.5) ? pow(floodfill.rgb, vec3(1.0 / FLOODFILL_RADIUS)) * FLOODFILL_BRIGHTNESS * (giVoxelNonFull(hitWord) ? 10.0 : 2.0) : vec3(0.0);
 
 	vec4 cached = giCacheFetch(hitCell + hitFace);
-	vec3 ambient = cached.a < 0.0 ? vec3(0.0) : ambientCol * cached.a * clamp(skyLight * 8.0, 0.0, 1.0) + cached.rgb * GI_MULTI_BOUNCE;
-	vec3 lighting = mix(ambient, lightCol * (0.15 + skyLight * 0.85) * sunBounce, sunLight) + blockLight;
-	vec3 surface = giVoxelAlbedo(hitWord) * vanillaDiffuse;
+    if (any(isnan(cached)) || any(isinf(cached))) cached = vec4(0.0, 0.0, 0.0, -1.0);
+    cached = clamp(cached, vec4(0.0, 0.0, 0.0, -1.0), vec4(64.0, 64.0, 64.0, 1.0));
+	#ifdef GENERATED_REFLECTION_TRACE
+    vec3 ambient = cached.a < 0.0 ? vec3(0.0) : ambientCol * cached.a * clamp(skyLight * 8.0, 0.0, 1.0) + cached.rgb * GI_STRENGTH;
+    #else
+    #if defined GI_CACHE_SURFACE && defined GI_EDIT_RECOVERY
+    cached.rgb *= giCacheBounceScale;
+    #endif
+    vec3 ambient = cached.a < 0.0 ? vec3(0.0) : ambientCol * cached.a * clamp(skyLight * 8.0, 0.0, 1.0) + cached.rgb * GI_MULTI_BOUNCE;
+    #endif
+	#ifdef GENERATED_REFLECTION_TRACE
+    float emission = giReflectionTextureValid && maxOf(blockLight) > 0.0 ? giReflectionEmission(int(floodfill.a + 0.5) + 1, albedo) : 0.0;
+    vec3 lighting = mix(ambient, lightCol * (0.15 + skyLight * 0.85) * sunBounce, sunLight);
+    #else
+    vec3 lighting = mix(ambient, lightCol * (0.15 + skyLight * 0.85) * sunBounce, sunLight) + blockLight;
+    #endif
+	vec3 surface = albedo * vanillaDiffuse;
 
-	giHitBlockLuminance = dot(surface * blockLight * giPassTint, vec3(0.2126, 0.7152, 0.0722));
+	int sourceId = int(floodfill.a + 0.5) + 1;
+    vec3 source = surface * blockLight;
+    if (maxOf(blockLight) > 0.0 && giCalibratedSource(sourceId)) {
+        vec3 configured = pow(max(floodfill.rgb, vec3(0.0)), vec3(1.0 / FLOODFILL_RADIUS));
+        source = giSourceMean(sourceId, configured);
+    }
+    giHitEmission = source * giPassTint;
+	giHitBlockLuminance = dot(giHitEmission, vec3(0.2126, 0.7152, 0.0722));
+    #ifndef GENERATED_REFLECTION_TRACE
+    // In a sealed dark cell, recursive cached radiance is predominantly block
+    // light, not sky. Track it separately from the directly emissive hit.
+    vec3 bouncedBlock = cached.a < 0.0 ? vec3(0.0) : surface * cached.rgb * GI_MULTI_BOUNCE * giPassTint * (1.0-sunLight) * (1.0-smoothstep(0.0,0.27,skyLight));
+    giHitBlockLuminance += dot(bouncedBlock,vec3(0.2126,0.7152,0.0722));
+    #endif
 	giHitLamp = maxOf(blockLight) > 0.0;
 
-	return surface * lighting * giPassTint;
+	#ifdef GENERATED_REFLECTION_TRACE
+    return (surface * lighting + albedo * emission * EMISSION_STRENGTH) * giPassTint;
+    #else
+    return (surface * (lighting - blockLight) + source) * giPassTint;
+    #endif
+}
+
+vec3 giHitRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, vec3 lightDirection, float sunBounce) {
+    return giHitRadianceWithAlbedo(hitCell, hitFace, hitPos, hitWord, lightDirection, sunBounce, giVoxelAlbedo(hitWord));
 }
 
 vec4 giTraceRadiance(vec3 origin, vec3 direction, vec3 lightDirection) {
@@ -487,3 +574,5 @@ vec2 giLampedDirections(vec3 origin, vec3 normal, out vec3 direction, out vec3 l
 
 	return vec2(lampDensity.x > 0.0 ? cosineDensity / (cosineDensity + lampDensity.x) : 1.0, lampCosineDensity > 0.0 ? lampCosineDensity / (lampCosineDensity + lampDensity.y) : 0.0);
 }
+
+#endif // GI_TRACE_VISIBILITY_ONLY

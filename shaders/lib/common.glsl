@@ -13,6 +13,14 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 
 // PBR //
 #define GENERATED_EMISSION
+#define GENERATED_SPECULAR
+//#define GENERATED_SPECULAR_ON_ALL_BLOCKS
+#define GENERATED_NORMALS
+#define NORMAL_STRENGTH 3.0 //[1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0]
+#define NORMAL_RESOLUTION 128.0 //[64.0 96.0 128.0 160.0 192.0]
+#define NORMAL_THRESHOLD 0.15 //[0.05 0.10 0.15 0.20 0.25]
+#define SPECULAR_STRENGTH 1.0 //[0.25 0.5 0.75 1.0 1.25 1.5 2.0]
+#define PBR_REFLECTION_SAMPLES 1 //[1 3 5]
 #define TEXTURED_FIRE_LAVA
 #define EMISSION_STRENGTH 12.0 //[1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 11.0 12.0 13.0 14.0 15.0 16.0]
 #define EMISSIVE_ORES
@@ -138,13 +146,14 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 // Antialiasing //
 #define TAA
 #define FXAA
-#define FXAA_SUBPIXEL 0.75 //[0.00 0.25 0.50 0.75 1.00]
+#define FXAA_SUBPIXEL 0.75 //[0.0 0.25 0.50 0.75 1.00]
 #define FXAA_EDGE_SENSITIVITY 1 //[0 1 2]
 
 #define VOLUMETRICS_RESOLUTION 2 //[1 2 4]
 
 // Volumetric Lighting //
 #define VL
+#define VL_SCREEN_OCCLUSION
 #define VL_SAMPLES 8 //[6 8 10 12]
 #define VL_STRENGTH 0.50 //[0.10 0.15 0.20 0.25 0.30 0.35 0.45 0.60 0.65 0.70 0.75 0.80 0.85 0.90 0.95 1.00]
 #define VL_STRENGTH_RATIO 0.50 //[0.00 0.10 0.20 0.30 0.40 0.50 0.60 0.70 0.80 0.90 1.00]
@@ -159,11 +168,11 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 
 // Floodfill //
 #define VOXEL_VOLUME_SIZE 192 //[128 192 256 384 512]
-#define FLOODFILL_BRIGHTNESS 8.00 //[1.00 1.25 1.50 1.75 2.00 2.25 2.50 2.75 3.00 3.25 3.50 3.75 4.00]
+#define FLOODFILL_BRIGHTNESS 8.00 //[1.00 1.25 1.50 1.75 2.00 2.25 2.50 2.75 3.00 3.25 3.50 3.75 4.00 4.50 5.00 6.00 7.00 8.00]
 #define FLOODFILL_RADIUS 1.2 //[0.7 0.8 0.9 1.0 1.1 1.2 1.3 1.4 1.5]
 
 //  Ambient Occlusion //
-#define AO_TYPE 0 //[0 1 2]
+#define AO_TYPE 3 //[0 1 2 3]
 #define AO_STRENGTH 1.00 //[0.25 0.50 0.75 1.00 1.25 1.50 1.75 2.00]
 
 #define GI
@@ -172,18 +181,25 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define GI_SUN_BOUNCE 2.00 //[0.00 0.25 0.50 0.75 1.00 1.25 1.50 1.75 2.00 2.50 3.00 3.50 4.00]
 #define GI_COLOR 4.0 //[1.0 1.5 2.0 3.0 4.0 6.0 8.0 12.0 16.0 24.0 32.0]
 #define GI_MULTI_BOUNCE 0.70 //[0.00 0.10 0.20 0.30 0.40 0.50 0.60 0.70 0.80 0.90 1.00]
+#define GI_SKY_INTENSITY 0.65 //[0.25 0.40 0.50 0.65 0.75 0.85 1.00]
 #define GI_SKY_SHADOW 1.00 //[0.00 0.10 0.20 0.30 0.40 0.50 0.60 0.70 0.80 0.90 1.00]
-#define GI_SCREEN_TRACE
+#define GI_FAR_COLOR_BLUR
+#define GI_PIXEL_EMISSION
+//#define GI_LABPBR_EMISSION
+#define GI_PARTICLE_LIGHTING
+#define GI_DYNAMIC_LIGHTS
+#define GI_FIREWORK_LIGHTS
 #define GI_RESOLUTION 2 //[1 2 4]
 #define GI_RAY_RATE 1 //[1 2 4]
 #define GI_REUSE
 #define GI_RAY_STEPS 32 //[16 24 32 48 64]
-#define GI_ACCUMULATION 0.75 //[0.25 0.50 0.75 1.00 1.50 2.00 3.00]
+#define GI_ACCUMULATION 0.75 //[0.0 0.25 0.50 0.75 1.00 1.50 2.00 3.00]
 #define GI_FILTER 0.50 //[0.00 0.25 0.50 0.75 1.00]
 #define GI_LEAF_PASS 0.50 //[0.00 0.25 0.50 0.75 1.00]
 #define GI_CACHE_RANGE 0.20 //[0.00 0.10 0.20 0.30 0.40 0.50 0.75 1.00]
 // One additional word in each cleared light-grid cell holds the emitter edit bit.
 #define GI_LIGHT_STRIDE 17
+#define GI_EDIT_RECOVERY
 #define GI_DEBUG 0 //[0 1 2 3 4 5 6 7 8 9 11 12]
 
 // Tonemap //
@@ -506,6 +522,18 @@ vec3 pow8(vec3 x) {return x*x*x*x*x*x*x*x;}
 
 
 //**//**//**//**//**// I N T E R N A L S //**//**//**//**//**//
+// Iris option discovery requires a bare #ifdef/#ifndef in shader source.
+// The compound conditions elsewhere are intentionally left unchanged.
+#ifdef GI_PIXEL_EMISSION
+#endif
+#ifdef GI_PARTICLE_LIGHTING
+#endif
+#ifdef GI_DYNAMIC_LIGHTS
+#endif
+#ifdef GI_FIREWORK_LIGHTS
+#endif
+
+
 #ifndef GBUFFERS_TERRAIN
 #undef VPS
 #endif
@@ -518,13 +546,23 @@ vec3 pow8(vec3 x) {return x*x*x*x*x*x*x*x;}
 #undef GI
 #endif
 
-#ifdef GI
+#if defined GI && AO_TYPE != 3
 #undef AO_TYPE
 #define AO_TYPE -1
 #endif
 
 #ifndef GI
 #undef WORLD_SPACE_REFLECTIONS
+#endif
+
+#ifdef WORLD_SPACE_REFLECTIONS
+#define GI_QUAD_STRIDE 15
+#else
+#define GI_QUAD_STRIDE 13
+#endif
+
+#if defined GENERATED_SPECULAR || defined GENERATED_NORMALS || defined RAIN_PUDDLES
+#define GENERATED_MATERIAL_DATA
 #endif
 
 #ifdef SPECULAR_HIGHLIGHTS
@@ -536,7 +574,7 @@ vec3 pow8(vec3 x) {return x*x*x*x*x*x*x*x;}
 #ifdef VL_COLOR_SHADOWS
 #endif
 
-#ifdef GI_SCREEN_TRACE
+#ifdef GI_FAR_COLOR_BLUR
 #endif
 
 #ifdef GI_REUSE

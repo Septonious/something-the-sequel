@@ -9,6 +9,10 @@ in vec4 color;
 in vec3 normal;
 in vec2 texCoord, lmCoord;
 flat in int mat;
+#ifdef GENERATED_NORMALS
+in vec3 tangent, binormal;
+flat in vec2 midCoord, absMidCoordPos;
+#endif
 
 // Uniforms //
 uniform int isEyeInWater;
@@ -36,6 +40,9 @@ uniform vec3 cameraPosition;
 uniform vec4 lightningBoltPosition;
 
 uniform sampler2D texture, noisetex;
+#if defined GI && defined GI_LABPBR_EMISSION
+uniform sampler2D specular;
+#endif
 
 #ifdef VX_SUPPORT
 uniform sampler3D floodfillSampler, floodfillSamplerCopy;
@@ -89,6 +96,7 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 
 #ifdef VX_SUPPORT
 #include "/lib/vx/blocklightColor.glsl"
+#include "/lib/vx/giSource.glsl"
 #include "/lib/vx/voxelization.glsl"
 #endif
 
@@ -101,19 +109,33 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 
 #include "/lib/lighting/gbuffersLighting.glsl"
 
-#ifdef GENERATED_EMISSION
+#if defined GENERATED_EMISSION || defined GENERATED_SPECULAR
 #include "/lib/pbr/generatedPBR.glsl"
+#endif
+#ifdef GENERATED_NORMALS
+#include "/lib/pbr/generatedNormals.glsl"
+#endif
+#ifdef GENERATED_MATERIAL_DATA
+#include "/lib/pbr/generatedMaterialData.glsl"
+#endif
+#ifdef TAA
+#include "/lib/antialiasing/jitterPattern.glsl"
 #endif
 
 // Main //
 void main() {
-    vec4 albedo = texture2D(texture, texCoord) * color;
+    vec4 albedoTexture = texture2D(texture, texCoord);
+    vec4 albedo = albedoTexture * color;
     if (!(albedo.a > 0.1)) discard;
 
     vec2 lightmap = clamp(lmCoord, vec2(0.0), vec2(1.0));
     vec3 newNormal = normal;
     vec3 screenPos = vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), gl_FragCoord.z);
-    vec3 viewPos = ToNDC(screenPos);
+    vec3 geometryPos = screenPos;
+    #ifdef TAA
+    geometryPos.xy -= jitterOffsets8[0] * 0.5 / vec2(viewWidth, viewHeight);
+    #endif
+    vec3 viewPos = ToNDC(geometryPos);
     vec3 worldPos = ToWorld(viewPos);
 
 	float leaves = float(mat == 10314);
@@ -128,6 +150,9 @@ void main() {
 		newNormal = normalize(upVec) * (1.0 - foliageNormalDistance * 0.5 * timeBrightness);
 	}
 
+	#ifdef GENERATED_NORMALS
+    if (subsurface < 0.1 && mat != 10013) generateNormals(newNormal, albedoTexture.rgb, viewPos, mat);
+    #endif
 	float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
 	float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
 	float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
@@ -153,8 +178,8 @@ void main() {
 	if (smoothness > 0.01 && f0 <= 0.0) f0 = 0.04;
 	#endif
 
-	#if defined RAIN_PUDDLES && defined OVERWORLD
 	float puddle = 0.0;
+	#if defined RAIN_PUDDLES && defined OVERWORLD
 	float rainWetness = wetness * isRainyBiome * clamp(lightmap.y * 15.0 - 14.0, 0.0, 1.0) * (1.0 - leaves - foliage - saplings) * float(emission < 0.01);
 
 	if (rainWetness > 0.001) {
@@ -170,9 +195,25 @@ void main() {
 	}
 	#endif
 
+    #ifdef GENERATED_MATERIAL_DATA
+    vec3 reflectance = pbrF0(albedo.rgb, metalness);
+    float reflectionSmoothness = smoothness;
+    #ifndef WORLD_SPACE_REFLECTIONS
+    metalness = 0.0;
+    #endif
+    #endif
+    #if defined GI && defined GI_LABPBR_EMISSION
+    // LabPBR alpha 255 is reserved; 0..254 is linear emission.
+    float labEmission = texture2D(specular, texCoord).a * 255.0;
+    emission = max(emission, labEmission < 254.5 ? labEmission / 254.0 : 0.0);
+    #endif
     vec3 shadow = vec3(0.0);
     gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission, smoothness, parallaxShadow, metalness, f0);
 
+    #ifdef GI
+    int sourceId = mat - 10000;
+    if (emission > 0.0 && isInsideVoxelVolume(worldToVoxel(worldPos)) && giCalibratedSource(sourceId)) giEmission = giSourcePixel(sourceId, getBlocklightColor(sourceId), giEmission / EMISSION_STRENGTH);
+    #endif
     /* DRAWBUFFERS:0 */
     gl_FragData[0] = albedo;
 
@@ -181,7 +222,7 @@ void main() {
     gl_FragData[1] = vec4(directLighting * (1.0 - leaves), albedo.a);
     #endif
 
-    #if AO_TYPE > 0
+    #if AO_TYPE == 1 || AO_TYPE == 2
     #ifdef SCREEN_SPACE_SHADOWS
     /* RENDERTARGETS: 0,9,10,11 */
     gl_FragData[2] = vec4(occludableLighting * (1.0 - foliage * 0.35), albedo.a);
@@ -198,12 +239,12 @@ void main() {
     gl_FragData[1] = vec4(directLighting * (1.0 - leaves), albedo.a);
     gl_FragData[2] = vec4(occludableLighting * (1.0 - foliage * 0.35), albedo.a);
     float giFoliage = max(max(foliage, 0.25 * float(saplings > 0.5 || mat == 10013)), 0.0625 * leaves);
-    gl_FragData[3] = vec4(giFoliage, giSurface, albedo.a);
-    gl_FragData[4] = vec4(giReceptor, albedo.a);
+    gl_FragData[3] = vec4(min(giFoliage, 0.99), giSurface, giPackEmission(giEmission));
+    gl_FragData[4] = vec4(giReceptor, giFarBlockIntensity);
     #endif
 
-    #if defined RAIN_PUDDLES && defined OVERWORLD
-    vec4 puddleData = vec4(puddle, 0.0, 0.0, 1.0);
+    #ifdef GENERATED_MATERIAL_DATA
+    vec4 puddleData = pbrEncodeTerrain(normalize(newNormal), normalize(mat3(gbufferModelViewInverse) * normal), reflectionSmoothness, lightmap.y, reflectance, puddle);
     #include "/lib/pbr/puddleTarget.glsl"
     #endif
 }
@@ -221,6 +262,11 @@ out vec4 color;
 out vec3 normal;
 out vec2 texCoord, lmCoord;
 flat out int mat;
+#ifdef GENERATED_NORMALS
+out vec3 tangent, binormal;
+flat out vec2 midCoord, absMidCoordPos;
+attribute vec4 at_tangent;
+#endif
 
 #if AO_TYPE == 0 && defined VX_SUPPORT
 out float aoFull;
@@ -230,15 +276,14 @@ out float aoFull;
 #if defined TAA || defined WAVING_LEAVES
 uniform float viewWidth, viewHeight;
 #endif
+#ifdef WAVING_LEAVES
+uniform mat4 gbufferProjection;
+#endif
 
 #if defined WAVING_LEAVES || defined WAVING_PLANTS
 uniform float frameTimeCounter, rainStrength;
 
 uniform vec3 cameraPosition;
-#endif
-
-#ifdef WAVING_LEAVES
-uniform mat4 gbufferProjection;
 #endif
 
 uniform mat4 gbufferModelView;
@@ -247,7 +292,7 @@ uniform mat4 gbufferModelViewInverse;
 // Attributes //
 attribute vec4 mc_Entity;
 
-#if defined WAVING_PLANTS || defined WAVING_LEAVES
+#if defined WAVING_PLANTS || defined WAVING_LEAVES || defined GENERATED_NORMALS
 attribute vec4 mc_midTexCoord;
 #endif
 
@@ -274,6 +319,12 @@ void main() {
     color = gl_Color;
 
     normal = normalize(gl_NormalMatrix * gl_Normal);
+    #ifdef GENERATED_NORMALS
+    tangent = normalize(gl_NormalMatrix * at_tangent.xyz);
+    binormal = normalize(gl_NormalMatrix * cross(at_tangent.xyz, gl_Normal.xyz) * at_tangent.w);
+    midCoord = (gl_TextureMatrix[0] * vec4(mc_midTexCoord.xy, 0.0, 1.0)).xy;
+    absMidCoordPos = abs(texCoord - midCoord);
+    #endif
 
     mat = int(mc_Entity.x + 0.5);
 

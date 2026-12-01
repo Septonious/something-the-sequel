@@ -15,8 +15,10 @@ bool giVoxelPlant(uint word) {
 }
 
 float giVoxelSkyLight(uint word) {
-	return float((word >> 21u) & 31u) / 31.0;
+	return float((word >> 21u) & 15u) / 15.0;
 }
+
+bool giVoxelReflective(uint word) { return ((word >> 25u) & 1u) != 0u; }
 
 vec3 giVoxelAlbedo(uint word) {
 	vec3 albedo = vec3((word >> 14u) & 127u, (word >> 7u) & 127u, word & 127u) / 127.0;
@@ -38,30 +40,38 @@ uint giHash(uint value) {
 
 void updateVoxelGi(int blockId, float skyLight) {
 	bool head = blockEntityId == 10086;
+    bool blockEmitter = blockEntityId == 10100 || blockEntityId == 10101;
+    bool entityModel = head || blockEmitter;
 
-	if (!head && (blockId == 10001 || !any(equal(ivec4(renderStage), ivec4(MC_RENDER_STAGE_TERRAIN_SOLID, MC_RENDER_STAGE_TERRAIN_TRANSLUCENT, MC_RENDER_STAGE_TERRAIN_CUTOUT, MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED))))) return;
+	if (!entityModel && (blockId == 10001 || !any(equal(ivec4(renderStage), ivec4(MC_RENDER_STAGE_TERRAIN_SOLID, MC_RENDER_STAGE_TERRAIN_TRANSLUCENT, MC_RENDER_STAGE_TERRAIN_CUTOUT, MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED))))) return;
 
-	vec3 midBlock = head ? vec3(0.0) : at_midBlock;
+	vec3 midBlock = entityModel ? vec3(0.0) : at_midBlock;
 	vec3 modelPos = gl_Vertex.xyz + midBlock / 64.0;
 	vec3 viewPos  = mat3(gl_ModelViewMatrix) * modelPos + gl_ModelViewMatrix[3].xyz;
 	vec3 shadowPos = mat3(shadowModelViewInverse) * viewPos + shadowModelViewInverse[3].xyz;
 	vec3 voxelPos = worldToVoxel(shadowPos);
 
-	if (head) {
+	if (entityModel) {
 		vec2 uvSide = sign(gl_MultiTexCoord0.xy - mc_midTexCoord.xy);
 		vec3 outward = gl_Normal + at_tangent.xyz * uvSide.x + cross(at_tangent.xyz, gl_Normal) * (at_tangent.w * uvSide.y);
 
-		blockId = 0;
+		blockId = blockEmitter ? blockEntityId : 0;
 		midBlock = (floor(voxelPos - mat3(shadowModelViewInverse) * (mat3(gl_ModelViewMatrix) * outward) * 0.1) + 0.5 - voxelPos) * 64.0;
 		voxelPos += midBlock / 64.0;
 	}
 
 	// Atlas addressing must never allow an upper-bound voxel into the next field.
 	if (any(lessThan(voxelPos, vec3(0.0))) || any(greaterThanEqual(voxelPos, voxelVolumeSize))) return;
+    if(blockId>=10110 && blockId<=10124) {
+        imageAtomicMax(voxel_gi_img,ivec3(voxelPos),(1u<<26u)|(uint(clamp(skyLight,0.0,1.0)*15.0+0.5)<<21u));
+        return;
+    }
 
-	bool plant = blockId == 10013 || (blockId >= 10304 && blockId <= 10319 && blockId != 10314) || (blockId >= 10035 && blockId <= 10040);
+	bool plant = blockId == 10105 || blockId == 10109 || blockId == 10013 || (blockId >= 10304 && blockId <= 10319 && blockId != 10314) || (blockId >= 10035 && blockId <= 10040);
 	bool corner = all(greaterThanEqual(abs(midBlock), vec3(31.5)));
+    bool modeledLamp = blockId == 10100 || blockId == 10101 || blockId == 10103 || blockId == 10104 || blockId == 10108 || (blockId >= 10125 && blockId <= 10132) || (blockId >= 10137 && blockId <= 10140) || blockId == 10005 || blockId == 10006 || blockId == 10007 || blockId == 10014 || blockId == 10029 || blockId == 10083 || blockId == 10084 || (blockId >= 10043 && blockId <= 10059) || (blockId >= 10090 && blockId <= 10094);
 	ivec3 cell = ivec3(voxelPos);
+    if(blockEmitter && (gl_VertexID & 3)==0) imageStore(voxel_img,cell,uvec4(uint(blockId-10001),0u,0u,0u));
 	ivec3 previousCell = cell + ivec3(floor(cameraPosition) - floor(previousCameraPosition));
 	int quadVertex = (gl_VertexID - gl_BaseVertexARB) & 3;
 	uint shape = 0u;
@@ -70,7 +80,11 @@ void updateVoxelGi(int blockId, float skyLight) {
 		shape = texelFetch(voxelShapeSampler, previousCell + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), 0).r;
 	}
 
-	if (shape == uint((frameCounter + 254) % 255 + 1)) {
+	// These lamp families contain thin geometry and mixed corner/non-corner
+    // quads. Register the whole quad in the current frame; a previous-frame
+    // shape tag is not sufficient after placement or a camera-cell shift.
+    bool thinLamp = blockId == 10005 || blockId == 10006 || blockId == 10007 || blockId == 10083 || blockId == 10084;
+    if (shape == uint((frameCounter + 254) % 255 + 1) || thinLamp || (modeledLamp && !corner)) {
 		uint cellIndex = uint(cell.x + (cell.y + cell.z * (VOXEL_VOLUME_SIZE / 2)) * VOXEL_VOLUME_SIZE);
 		uint quadId = uint(gl_VertexID - quadVertex) + uint(renderStage) * 0x9e3779b9u;
 		uint keyA = giHash(quadId + giHash(cellIndex)) | 1u;
@@ -94,14 +108,32 @@ void updateVoxelGi(int blockId, float skyLight) {
 		}
 
 		for (int i = 0; i < 16 && (quadVertex != 2 || alphaMask != uvec2(0xFFFFFFFFu)); i++) {
-			ivec3 base = ivec3(int(slot & 63u) * 13, int((slot >> 6u) & 63u), int(slot >> 12u));
+			ivec3 base = ivec3(int(slot & 63u) * GI_QUAD_STRIDE, int((slot >> 6u) & 63u), int(slot >> 12u));
 			uint owner = imageAtomicCompSwap(quad_hash_img, base, 0u, keyA);
 
 			if (owner == 0u || owner == keyA) {
 				owner = imageAtomicCompSwap(quad_hash_img, base + ivec3(1, 0, 0), 0u, keyB);
 
 				if (owner == 0u || owner == keyB) {
-					if (quadVertex != 2) imageStore(quad_hash_img, base + ivec3(2 + min(quadVertex, 2), 0, 0), uvec4(entry));
+					// Publish vertex presence independently of the packed position (which may be zero).
+                    if (quadVertex == 0) {
+                        imageStore(quad_hash_img, base + ivec3(2, 0, 0), uvec4(entry));
+                        imageAtomicOr(quad_hash_img, base + ivec3(4, 0, 0), 0x40000000u);
+                    } else if (quadVertex == 1) {
+                        imageStore(quad_hash_img, base + ivec3(3, 0, 0), uvec4(entry | 0x80000000u));
+                    } else if (quadVertex == 3) {
+                        imageAtomicOr(quad_hash_img, base + ivec3(4, 0, 0), entry | 0x80000000u);
+                    }
+                    #ifdef WORLD_SPACE_REFLECTIONS
+                    if (quadVertex == 0 && !head) {
+                        vec2 otherUV = mc_midTexCoord.xy * 2.0 - gl_MultiTexCoord0.xy;
+                        vec2 atlasPixels = vec2(textureSize(tex, 0));
+                        uvec2 lowUV = uvec2(clamp(floor(min(gl_MultiTexCoord0.xy, otherUV) * atlasPixels + 0.5), 0.0, 65535.0));
+                        uvec2 highUV = uvec2(clamp(floor(max(gl_MultiTexCoord0.xy, otherUV) * atlasPixels + 0.5), 0.0, 65535.0));
+                        imageStore(quad_hash_img, base + ivec3(13, 0, 0), uvec4(lowUV.x | (lowUV.y << 16u)));
+                        imageStore(quad_hash_img, base + ivec3(14, 0, 0), uvec4(highUV.x | (highUV.y << 16u)));
+                    }
+                    #endif
 					if (alphaMask.x != 0xFFFFFFFFu) imageStore(quad_hash_img, base + ivec3(5 + int(uvCorner) * 2, 0, 0), uvec4(~alphaMask.x));
 					if (alphaMask.y != 0xFFFFFFFFu) imageStore(quad_hash_img, base + ivec3(6 + int(uvCorner) * 2, 0, 0), uvec4(~alphaMask.y));
 
@@ -117,19 +149,21 @@ void updateVoxelGi(int blockId, float skyLight) {
 
 	vec4 texel = texture2DLod(tex, mc_midTexCoord.xy, 4.0);
 
-	if (head && texel.a < 0.5) return;
+	if (entityModel && texel.a < 0.5) return;
 
 	uvec3 albedo = uvec3(clamp(texel.rgb * gl_Color.rgb, 0.0, 1.0) * 127.0 + 0.5);
 	uint priority = gl_Normal.y > 0.5 ? 3u : (gl_Normal.y > -0.5 ? 2u : 1u);
-	bool seeThrough = texel.a < 0.5 || (blockId >= 10201 && blockId <= 10216);
-	bool cutout = texel.a <= 0.99 && blockId != 10314 && renderStage != MC_RENDER_STAGE_TERRAIN_TRANSLUCENT;
+
+    bool translucentStage = renderStage == MC_RENDER_STAGE_TERRAIN_TRANSLUCENT;
+    bool seeThrough = (translucentStage && texel.a < 0.5 && !modeledLamp) || (blockId >= 10201 && blockId <= 10216);
+	bool cutout = (texel.a <= 0.99 || (modeledLamp && !corner)) && blockId != 10314 && renderStage != MC_RENDER_STAGE_TERRAIN_TRANSLUCENT;
 	uint kind = corner ? (seeThrough ? 0u : (cutout ? priority : 4u | priority)) : (seeThrough ? 12u | priority : 8u | priority);
-	uint word = (kind << 28u) | (uint(blockId == 10314) << 27u) | (uint(plant) << 26u) | (uint(clamp(skyLight, 0.0, 1.0) * 31.0 + 0.5) << 21u) | (albedo.r << 14u) | (albedo.g << 7u) | albedo.b;
+	uint word = (kind << 28u) | (uint(blockId == 10314) << 27u) | (uint(plant) << 26u) | (uint(blockId == 20301 || blockId == 20320) << 25u) | (uint(clamp(skyLight, 0.0, 1.0) * 15.0 + 0.5) << 21u) | (albedo.r << 14u) | (albedo.g << 7u) | albedo.b;
 
 	imageAtomicMax(voxel_gi_img, ivec3(voxelPos), word);
 
 	#ifdef WORLD_SPACE_REFLECTIONS
-	if (corner && !head) {
+	if (corner && !entityModel) {
 		vec2 atlasSize = vec2(textureSize(tex, 0));
 		uvec2 spriteLow = min(uvec2(min(gl_MultiTexCoord0.xy, mc_midTexCoord.xy * 2.0 - gl_MultiTexCoord0.xy) * atlasSize + 0.5), uvec2(8191u));
 		uint spriteSize = uint(abs(mc_midTexCoord.x - gl_MultiTexCoord0.x) * 2.0 * atlasSize.x + 0.5);
@@ -138,7 +172,7 @@ void updateVoxelGi(int blockId, float skyLight) {
 		imageAtomicMax(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE * 3 + cell.x * 3 + (gl_Normal.y > 0.5 ? 0 : (gl_Normal.y < -0.5 ? 1 : 2)), cell.yz), sprite);
 	}
 
-	if (quadVertex == 0 || head) imageAtomicOr(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE * 6 + (cell.x >> 5), (cell.y & ~1) + ((cell.x >> 2) & 1), (cell.z & ~3) + ((cell.x >> 3) & 3)), 1u << uint((cell.x & 3) | ((cell.z & 3) << 2) | ((cell.y & 1) << 4)));
+	if (quadVertex == 0 || entityModel) imageAtomicOr(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE * 6 + (cell.x >> 5), (cell.y & ~1) + ((cell.x >> 2) & 1), (cell.z & ~3) + ((cell.x >> 3) & 3)), 1u << uint((cell.x & 3) | ((cell.z & 3) << 2) | ((cell.y & 1) << 4)));
 	#endif
 
 	if (!plant && giVoxelNonFull(word) && !giVoxelSeeThrough(word)) {

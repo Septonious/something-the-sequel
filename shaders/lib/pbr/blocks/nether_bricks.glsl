@@ -1,3 +1,3 @@
 else if (material2 == 322) { // Nether Bricks
-    smoothness = lAlbedo * 0.5;
+    smoothness = mix(0.15, 0.35, lAlbedo);
 }

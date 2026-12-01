@@ -1,4 +1,4 @@
 else if (material2 == 320) { //Copper
-    smoothness = min(0.92, lAlbedo * 0.62 + 0.06);
-    metalness = max(metalness, 0.85);
+    smoothness = mix(0.38, 0.72, lAlbedo);
+    metalness = max(metalness, mix(0.55, 0.82, lAlbedo));
 }

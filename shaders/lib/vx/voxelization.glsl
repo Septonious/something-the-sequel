@@ -9,9 +9,7 @@ vec3 voxelToWorld(vec3 voxelPos) {
 }
 
 bool isInsideVoxelVolume(vec3 voxelPos) {
-	voxelPos /= voxelVolumeSize;
-
-	return clamp(voxelPos, 0.0, 1.0) == voxelPos;
+    return all(greaterThanEqual(voxelPos, vec3(0.0))) && all(lessThan(voxelPos, voxelVolumeSize));
 }
 
 #ifdef SHADOW

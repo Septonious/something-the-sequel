@@ -1,3 +1,4 @@
+#include "/lib/pbr/vanillaEmission.glsl"
 #if defined GBUFFERS_TERRAIN || defined VOXY_OPAQUE
 void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout vec2 lightmap, in float NoU, inout float emission, inout float smoothness2, inout float metalness, inout float subsurface, in int mat) {
     int material = max(mat - 10000, 0);
@@ -6,7 +7,8 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
     vec3 albedo3 = pow3(albedo.rgb);
     float lAlbedo3 = clamp(length(albedo3), 0.0, 1.0);
     float smoothness = 0.0;
-    #ifdef GENERATED_SPECULAR_ON_ALL_BLOCKS //Base reflectance for all materials
+    // Base reflectance for all materials
+    #ifdef GENERATED_SPECULAR_ON_ALL_BLOCKS
     smoothness += 0.03 * lAlbedo * (1.0 - float(subsurface > 0.0));
     #endif
 
@@ -75,6 +77,8 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
     }
 
     #ifdef GENERATED_EMISSION
+    float vanillaMask = vanillaEmissionMask(material, albedo.rgb);
+    if (vanillaMask >= 0.0) emission = vanillaMask;
     emission = clamp(emission, 0.0, 1.0);
     #else
     emission = 0.0;
@@ -82,6 +86,9 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
 
     #ifdef GENERATED_SPECULAR
     smoothness2 = clamp(smoothness, 0.0, 0.95) * (1.0 - emission);
+    metalness = clamp(metalness, 0.0, 1.0) * (1.0 - emission);
+    #else
+    metalness = 0.0;
     #endif
 }
 #endif
@@ -89,7 +96,9 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
 #ifdef GBUFFERS_ENTITIES
 void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout vec2 lightmap, inout float emission, inout float smoothness, inout float metalness, inout float subsurface) {
     float lAlbedo = clamp(length(albedo.rgb), 0.0, 1.0);
-    float material = currentRenderedItemId - 10000.0;
+    int pbrItemId = currentRenderedItemId >= 3 && currentRenderedItemId < 1000 && currentRenderedItemId != 12 && currentRenderedItemId != 21 ? currentRenderedItemId + 10000 : currentRenderedItemId;
+    float material = float(pbrItemId - 10000);
+    int mat = entityId;
 
     //Entities
     #include "/lib/pbr/entities/creaking.glsl"
@@ -112,7 +121,9 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
     #include "/lib/pbr/items/crying_obsidian.glsl"
     #include "/lib/pbr/items/enchanting_table.glsl"
     #include "/lib/pbr/items/ender_pearl_eye.glsl"
+    #ifdef EMISSIVE_FLOWERS
     #include "/lib/pbr/items/flowers.glsl"
+    #endif
     #include "/lib/pbr/items/froglights.glsl"
     #include "/lib/pbr/items/full_emitters.glsl"
     #include "/lib/pbr/items/glow_berries.glsl"
@@ -121,7 +132,9 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
     #include "/lib/pbr/items/lava.glsl"
     #include "/lib/pbr/items/magma_block_blaze_rod.glsl"
     #include "/lib/pbr/items/nether_logs.glsl"
+    #ifdef EMISSIVE_ORES
     #include "/lib/pbr/items/ores.glsl"
+    #endif
     #include "/lib/pbr/items/redstone.glsl"
     #include "/lib/pbr/items/soul_emitters.glsl"
     #include "/lib/pbr/items/torch_lantern.glsl"
@@ -131,10 +144,15 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
     #endif
 
     #ifdef GENERATED_SPECULAR
-    metalness = smoothness;
+    metalness = clamp(smoothness, 0.0, 1.0);
+    #else
+    smoothness = 0.0;
+    metalness = 0.0;
     #endif
 
     #ifdef GENERATED_EMISSION
+    float vanillaMask = vanillaEmissionMask(pbrItemId - 10000, albedo.rgb);
+    if (vanillaMask >= 0.0) emission = vanillaMask;
     emission = clamp(emission, 0.0, 1.0);
     #else
     emission = 0.0;
@@ -145,6 +163,7 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
 #ifdef GBUFFERS_HAND
 void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout vec2 lightmap, inout float emission, inout float smoothness, inout float metalness, inout float subsurface) {
     float lAlbedo = clamp(length(albedo.rgb), 0.0, 1.0);
+    int pbrItemId = currentRenderedItemId >= 3 && currentRenderedItemId < 1000 && currentRenderedItemId != 12 && currentRenderedItemId != 21 ? currentRenderedItemId + 10000 : currentRenderedItemId;
 
     #include "/lib/pbr/hand/metals.glsl"
     #include "/lib/pbr/items/amethyst.glsl"
@@ -153,7 +172,9 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
     #include "/lib/pbr/items/crying_obsidian.glsl"
     #include "/lib/pbr/items/enchanting_table.glsl"
     #include "/lib/pbr/items/ender_pearl_eye.glsl"
+    #ifdef EMISSIVE_FLOWERS
     #include "/lib/pbr/items/flowers.glsl"
+    #endif
     #include "/lib/pbr/items/froglights.glsl"
     #include "/lib/pbr/items/full_emitters.glsl"
     #include "/lib/pbr/items/glow_berries.glsl"
@@ -162,16 +183,23 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
     #include "/lib/pbr/items/lava.glsl"
     #include "/lib/pbr/items/magma_block_blaze_rod.glsl"
     #include "/lib/pbr/items/nether_logs.glsl"
+    #ifdef EMISSIVE_ORES
     #include "/lib/pbr/items/ores.glsl"
+    #endif
     #include "/lib/pbr/items/redstone.glsl"
     #include "/lib/pbr/items/soul_emitters.glsl"
     #include "/lib/pbr/items/torch_lantern.glsl"
 
     #ifdef GENERATED_SPECULAR
-    metalness = smoothness;
+    metalness = clamp(smoothness, 0.0, 1.0);
+    #else
+    smoothness = 0.0;
+    metalness = 0.0;
     #endif
 
     #ifdef GENERATED_EMISSION
+    float vanillaMask = vanillaEmissionMask(pbrItemId - 10000, albedo.rgb);
+    if (vanillaMask >= 0.0) emission = vanillaMask;
     emission = clamp(emission, 0.0, 1.0);
     #else
     emission = 0.0;

@@ -72,7 +72,6 @@ screen.LPV_FOG_CONFIG=Light Fog Config
 option.LPV_FOG=Light Fog
 option.LPV_FOG.comment=Allows light sources to contribute to fog illumination
 option.LPV_FOG_STRENGTH=Intensity
-option.LPV_FOG_EXTINCTION=Extinction
 
 screen.SKY_CONFIG=Sky Config
 option.ROUND_SUN_MOON=Round Sun & Moon
@@ -164,8 +163,8 @@ screen.GI_CONFIG=Indirect Lighting
 screen.GI_CONFIG.comment=Light that bounces off surfaces, light from the sky, and how walls, roofs and corners block it.
 option.GI=Global Illumination
 option.GI.comment=Traces rays through a voxel copy of the world around you, so light bounces between surfaces and roofs and walls block sky light. Needs a Voxel Range of 128 blocks or less. §c[-]§r Greatly decreases performance.
-option.GI_SCREEN_TRACE=Screen-Space Tracing
-option.GI_SCREEN_TRACE.comment=Rays first check what is on screen for about one block before using the voxel world. Adds fine contact shading, lets players and mobs block and reflect light, and shades terrain beyond the Voxel Range.
+option.GI_FAR_COLOR_BLUR=Far Colored Light Blur
+option.GI_FAR_COLOR_BLUR.comment=Color vanilla block light outside the voxel volume using a current-frame, depth-aware blur of visible emissive pixels. Inside the volume only PTGI is used.
 option.GI_STRENGTH=GI Strength
 option.GI_STRENGTH.comment=Brightness of the light Global Illumination traces: light bounced off surfaces and light from torches, lanterns and other glowing blocks. Sky light is not affected.
 option.GI_SUN_BOUNCE=Sunlight Bounce
@@ -177,10 +176,11 @@ option.GI_COLOR.comment=How strongly bounced light takes on the color of the sur
 option.GI_MULTI_BOUNCE=Multiple Bounces
 option.GI_MULTI_BOUNCE.comment=How much light keeps bouncing after the first bounce. Higher values brighten enclosed spaces. 0.00 is a single bounce.
 option.AO_TYPE=Ambient Occlusion
-option.AO_TYPE.comment=Darkens corners and creases. Only used while Global Illumination is off, which does this by itself. Vanilla AO is free, SSAO is fast, GTAO is the most accurate and the slowest.
+option.AO_TYPE.comment=Darkens corners and creases. Hybrid combines vertex AO with the existing PT hit-distance signal without another trace or AO pass. SSAO and GTAO are used when GI is disabled.
 value.AO_TYPE.0=Vanilla AO
 value.AO_TYPE.1=SSAO
 value.AO_TYPE.2=GTAO
+value.AO_TYPE.3=Vanilla + PT Contact AO
 option.AO_STRENGTH=AO Strength
 option.AO_STRENGTH.comment=How dark Ambient Occlusion makes corners and creases. Only used while Global Illumination is off.
 
@@ -488,3 +488,33 @@ option.TONEMAP_SHADOWS=Shadows Intensity
 screen.OTHER=Other
 option.WAVING_PLANTS=Waving Plants
 option.WAVING_LEAVES=Waving Leaves
+
+
+option.GENERATED_SPECULAR=Generated Specular
+option.GENERATED_SPECULAR_ON_ALL_BLOCKS=Base Reflectance on All Blocks
+option.GENERATED_NORMALS=Generated Normals
+option.NORMAL_STRENGTH=Normal Intensity
+option.NORMAL_RESOLUTION=Normal Resolution
+option.NORMAL_THRESHOLD=Normal Threshold
+option.SPECULAR_STRENGTH=Reflection Strength
+option.PBR_REFLECTION_SAMPLES=World Reflection Rays
+screen.ISPECULAR=Generated Specular Settings
+screen.INORMALS=Generated Normal Settings
+
+
+option.GI_PIXEL_EMISSION=Visible Voxel Emitter Detail
+option.GI_PIXEL_EMISSION.comment=Refine verified voxel emitter hits using current emissive pixels. Disable to compare GPU cost. Offscreen lighting still uses voxel emission.
+option.GI_LABPBR_EMISSION=LabPBR Emission
+option.GI_LABPBR_EMISSION.comment=Read the resource pack specular alpha channel for emission and use texture color. May add a texture read per material pixel.
+option.VL_SCREEN_OCCLUSION=Screen-Space Godray Occlusion
+option.VL_SCREEN_OCCLUSION.comment=Use visible depth to reject some low-sun light shafts missed by the shadow map. Offscreen blockers cannot be detected.
+
+option.GI_PARTICLE_LIGHTING=Particle GI Lighting
+option.GI_PARTICLE_LIGHTING.comment=Forward lighting from the world-space PTGI cache with a colored floodfill fallback for particles outside cached surfaces.
+option.GI_DYNAMIC_LIGHTS=Dynamic Emissive Items
+option.GI_DYNAMIC_LIGHTS.comment=Current-frame screen-space light paths from actual emissive item pixels. No dynamic voxel grid or accumulated light trails.
+option.GI_FIREWORK_LIGHTS=Firework Particle Lights
+option.GI_FIREWORK_LIGHTS.comment=Colored fullbright particles and selected IPBR sparks emit via current-frame traced light connections. Particle type and rocket explosion NBT colors are not exposed.
+
+option.GI_SKY_INTENSITY=Skylight GI Intensity
+option.GI_SKY_INTENSITY.comment=Scales indirect sky illumination independently of colored emitters.

@@ -22,8 +22,44 @@ vec3 getVolumetricShadowPosition(vec3 shadowRayStart, vec3 shadowRayDirection, f
     return shadowPos;
 }
 
+// Visible terrain can shadow a fog point even when the blocker is outside the shadow map.
+// A front-to-back depth crossing is required; hidden/offscreen geometry remains unknown.
+#ifdef VL_SCREEN_OCCLUSION
+#ifdef TAA
+#include "/lib/antialiasing/jitterPattern.glsl"
+#endif
+vec2 volumetricJitterUV() {
+    #ifdef TAA
+    return jitterOffsets8[0] * 0.5 / vec2(textureSize(depthtex0, 0));
+    #else
+    return vec2(0.0);
+    #endif
+}
+float volumetricScreenVisibility(vec3 position, vec3 direction) {
+    vec3 start = (gbufferModelView * vec4(position, 1.0)).xyz;
+    vec3 ray = mat3(gbufferModelView) * direction;
+    bool front = false;
+    for (int i = 0; i < 6; i++) {
+        float t = float(i + 1) / 6.0;
+        vec3 p = start + ray * (0.25 + t * t * shadowDistance * 2.0);
+        vec4 clip = gbufferProjection * vec4(p, 1.0);
+        if (clip.w <= 0.0) break;
+        vec2 uv = clip.xy / clip.w * 0.5 + 0.5 + volumetricJitterUV();
+        if (any(lessThanEqual(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) break;
+        float d = texture2D(depthtex0, uv).r;
+        if (d <= 0.56) { front = false; continue; }
+        if (d >= 1.0) { front = true; continue; }
+        vec3 surface = ToView(vec3(uv - volumetricJitterUV(), d));
+        float behind = surface.z - p.z;
+        if (behind < -0.05) front = true;
+        else if (front && behind < max(0.5, -p.z * 0.025)) return 0.0;
+    }
+    return 1.0;
+}
+#endif
+
 float getVolumetricShadow(vec3 shadowPos) {
-    if (shadowPos.x <= 0.0 || shadowPos.x >= 1.0 || shadowPos.y <= 0.0 || shadowPos.y >= 1.0 || shadowPos.z <= 0.0 || shadowPos.z >= 1.0) return 1.0;
+    if (shadowPos.x <= 0.0 || shadowPos.x >= 1.0 || shadowPos.y <= 0.0 || shadowPos.y >= 1.0 || shadowPos.z <= 0.0 || shadowPos.z >= 1.0) return 0.0;
     return shadow2D(shadowtex0, shadowPos).r;
 }
 #endif
@@ -71,11 +107,7 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
     if (!doVolumetricLight) return vec4(0.0, 0.0, 0.0, 1.0);
     #endif
 
-    #if defined VC_SHADOWS && defined VOLUMETRIC_CLOUDS
-    const float vlMaxDistance = 512.0;
-    #else
     const float vlMaxDistance = shadowDistance;
-    #endif
     float vlRatio = exp2(log2(vlMaxDistance + 1.0) / VL_STEPS);
     float vlSegmentStart = 0.0;
     float vlSegmentEnd = 0.0;
@@ -118,8 +150,8 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
             if (samplePosition.y < cloudHeight) {
             #endif
                 float shadowDistanceFade = maxOf(abs(sampleWorldPos) / vec3(shadowDistance, shadowDistance + 64.0, shadowDistance));
-                      shadowDistanceFade = 1.0 - pow3(clamp(shadowDistanceFade, 0.0, 1.0));
-                vec3 directVisibility = vec3(1.0 - closedSpaceFactor * 0.90 * (1.0 - shadowDistanceFade));
+                      shadowDistanceFade = 1.0 - smoothstep(0.75, 1.0, shadowDistanceFade);
+                vec3 directVisibility = vec3(0.0);
                 #if defined SHADOW_COLOR && defined VL_COLOR_SHADOWS
                 vec3 coloredLight = vec3(0.0);
                 #endif
@@ -127,10 +159,10 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
                 if (shadowDistanceFade > 0.001) {
                     vec3 shadowPos = getVolumetricShadowPosition(shadowRayStart, shadowRayDirection, sampleDistance);
                     float terrainVisibility = getVolumetricShadow(shadowPos);
-                    directVisibility *= mix(1.0, terrainVisibility, shadowDistanceFade);
+                    directVisibility = vec3(terrainVisibility * shadowDistanceFade);
 
                     #if defined SHADOW_COLOR && defined VL_COLOR_SHADOWS
-                    if (terrainVisibility < 1.0 && wetness < 0.5 && shadowPos.x > 0.0 && shadowPos.x < 1.0 && shadowPos.y > 0.0 && shadowPos.y < 1.0) {
+                    if (terrainVisibility < 1.0 && wetness < 0.5 && shadowPos.x > 0.0 && shadowPos.x < 1.0 && shadowPos.y > 0.0 && shadowPos.y < 1.0 && shadowPos.z > 0.0 && shadowPos.z < 1.0) {
                         float translucentDepth = texture2D(shadowtex1, shadowPos.xy).r;
                         if (translucentDepth > shadowPos.z) {
                             vec3 shadowColor = texture2D(shadowcolor0, shadowPos.xy).rgb;
@@ -143,6 +175,9 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
                 vec3 vlSample = directVisibility * vlColor;
                 #if defined SHADOW_COLOR && defined VL_COLOR_SHADOWS
                       vlSample += coloredLight;
+                #endif
+                #ifdef VL_SCREEN_OCCLUSION
+                if (maxOf(vlSample) > 0.0001 && worldLightVec.y < 0.35) vlSample *= volumetricScreenVisibility(sampleWorldPos, worldLightVec);
                 #endif
 
                 #if defined VC_SHADOWS && defined VOLUMETRIC_CLOUDS

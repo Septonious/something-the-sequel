@@ -32,14 +32,22 @@ uniform vec3 cameraPosition;
 uniform vec4 lightningBoltPosition;
 
 uniform sampler2D texture, noisetex;
+#if defined GI && defined GI_LABPBR_EMISSION
+uniform sampler2D specular;
+#endif
 
 #ifdef VX_SUPPORT
 uniform sampler3D floodfillSampler, floodfillSamplerCopy;
 uniform usampler3D voxelSampler;
 #endif
 
-#ifdef GI
+#if defined GENERATED_EMISSION && defined IS_IRIS
+#include "/lib/pbr/vanillaEmission.glsl"
+#endif
+#if defined GI || (defined GENERATED_EMISSION && defined IS_IRIS)
 uniform int blockEntityId;
+#endif
+#ifdef GI
 
 uniform sampler3D giCacheSampler;
 #endif
@@ -108,11 +116,19 @@ void main() {
 
 	float subsurface = 0.0;
     float emission = 0.0;
+    #if defined GENERATED_EMISSION && defined IS_IRIS
+    emission = max(0.0, vanillaEmissionMask(blockEntityId-10000,albedo.rgb));
+    #endif
 
 	float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
 	float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
 	float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
 
+    #if defined GI && defined GI_LABPBR_EMISSION
+    // LabPBR alpha 255 is reserved; 0..254 is linear emission.
+    float labEmission = texture2D(specular, texCoord).a * 255.0;
+    emission = max(emission, labEmission < 254.5 ? labEmission / 254.0 : 0.0);
+    #endif
     vec3 shadow = vec3(0.0);
     gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission, 0.0, 0.0, 0.0, 0.0);
 
@@ -154,7 +170,7 @@ void main() {
     gl_FragData[1] = vec4(directLighting, albedo.a);
     #endif
 
-    #if AO_TYPE > 0
+    #if AO_TYPE == 1 || AO_TYPE == 2
     #ifdef SCREEN_SPACE_SHADOWS
     /* RENDERTARGETS: 0,9,10,11 */
     gl_FragData[2] = vec4(occludableLighting, albedo.a);
@@ -170,12 +186,12 @@ void main() {
     /* RENDERTARGETS: 0,9,10,11,13 */
     gl_FragData[1] = vec4(directLighting, albedo.a);
     gl_FragData[2] = vec4(occludableLighting, albedo.a);
-    gl_FragData[3] = vec4(0.0, giSurface, albedo.a);
-    gl_FragData[4] = vec4(giReceptor, albedo.a);
+    gl_FragData[3] = vec4(0.0, giSurface, giPackEmission(giEmission));
+    gl_FragData[4] = vec4(giReceptor, giFarBlockIntensity);
     #endif
 
-    #ifdef RAIN_PUDDLES
-    vec4 puddleData = vec4(0.0, 0.0, 0.0, albedo.a);
+    #ifdef GENERATED_MATERIAL_DATA
+    vec4 puddleData = vec4(0.0);
     #include "/lib/pbr/puddleTarget.glsl"
     #endif
 }

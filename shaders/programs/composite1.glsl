@@ -10,6 +10,10 @@ in vec2 texCoord;
 
 // Uniforms //
 uniform sampler2D colortex0;
+#ifdef GI
+uniform sampler2D colortex11;
+#include "/lib/vx/giParticleReactive.glsl"
+#endif
 
 #ifdef REFRACTION
 uniform float aspectRatio;
@@ -18,7 +22,7 @@ uniform sampler2D depthtex1;
 uniform mat4 gbufferProjection;
 #endif
 
-#if defined WATER_FOG || defined VL || defined REFRACTION || (defined LPV_FOG && defined VX_SUPPORT)
+#if defined WATER_FOG || defined VL || defined REFRACTION || (defined LPV_FOG && defined VX_SUPPORT) || (defined GI && defined GI_DYNAMIC_LIGHTS)
 uniform sampler2D depthtex0;
 uniform int isEyeInWater;
 uniform float blindFactor;
@@ -32,7 +36,24 @@ uniform float timeBrightness, wetness;
 
 #if defined VL || (defined LPV_FOG && defined VX_SUPPORT)
 uniform sampler2D colortex5;
+#endif
+#if defined VL || (defined LPV_FOG && defined VX_SUPPORT) || (defined GI && defined GI_DYNAMIC_LIGHTS)
 uniform int frameCounter;
+#endif
+#if defined GI && defined GI_DYNAMIC_LIGHTS
+uniform vec3 cameraPosition;
+uniform float viewHeight;
+uniform mat4 gbufferModelViewInverse;
+#ifndef WATER_FOG
+uniform mat4 gbufferModelView;
+#endif
+#ifndef REFRACTION
+uniform sampler2D depthtex1;
+#ifdef GENERATED_MATERIAL_DATA
+uniform sampler2D colortex7;
+#endif
+#endif
+uniform sampler2D colortex13, colortex10;
 #endif
 
 #ifdef WATER_FOG
@@ -54,7 +75,7 @@ float waterSunVisibility = clamp(dot(sunVec, upVec) + 0.1, 0.0, 0.25) * 4.0;
 #endif
 
 // Includes //
-#if defined WATER_FOG || defined REFRACTION
+#if defined WATER_FOG || defined REFRACTION || (defined GI && defined GI_DYNAMIC_LIGHTS)
 #include "/lib/util/ToView.glsl"
 #endif
 
@@ -76,6 +97,13 @@ float waterSunVisibility = clamp(dot(sunVec, upVec) + 0.1, 0.0, 0.25) * 4.0;
 #include "/lib/atmosphere/volumetricResolution.glsl"
 #endif
 
+#if defined GI && defined GI_DYNAMIC_LIGHTS
+#include "/lib/util/ToWorld.glsl"
+#include "/lib/vx/voxelization.glsl"
+#include "/lib/vx/giNormal.glsl"
+#include "/lib/vx/giMovingEmission.glsl"
+#include "/lib/vx/giMovingPT.glsl"
+#endif
 // Main //
 void main() {
     vec2 sceneCoord = texCoord;
@@ -103,9 +131,36 @@ void main() {
 
     vec3 color = texture2D(colortex0, sceneCoord).rgb;
     #ifdef GI
+    ivec2 maskSize = textureSize(colortex11, 0);
+    ivec2 maskPixel = clamp(ivec2(sceneCoord * vec2(maskSize)), ivec2(0), maskSize - 1);
+    bool particle = giParticleReactive(texelFetch(colortex11, maskPixel, 0).r);
+    bool reactive = particle || (GI_ACCUMULATION <= 0.0 && GI_FILTER <= 0.0);
+    #ifdef GI_DYNAMIC_LIGHTS
+    reactive = reactive || giIsMovingEmitter(texelFetch(colortex11, maskPixel, 0).r);
+    #endif
+    #endif
+    #ifdef GI
          color = max(color, vec3(0.0));
     #endif
          color = pow(color, vec3(2.2));
+    #if defined GI && defined GI_DYNAMIC_LIGHTS
+    vec3 transientLight=vec3(0.0);
+    // Four small header lookups when there are no dynamic emitters. No static-GI ray count increase.
+    if (!particle && giMovingActive()) {
+        float d = texture2D(depthtex0,sceneCoord).r;
+        float opaque = texture2D(depthtex1,sceneCoord).r;
+        if (d > 0.56 && d < 1.0 && abs(d-opaque) < 0.000001) {
+            vec3 material = texture2D(colortex13,sceneCoord).rgb;
+            if (maxOf(material)>0.0) {
+                vec3 view = giToView(vec3(sceneCoord,d));
+                vec3 n = giViewNormal(sceneCoord,view);
+                if (!any(isnan(n))) {
+                    transientLight = material*material*giMovingPathLight(view,n);
+                }
+            }
+        }
+    }
+    #endif
 
     #ifdef WATER_FOG
     if (isEyeInWater == 1) {
@@ -114,9 +169,15 @@ void main() {
 
         vec3 colorMult = vec3(1.0);
         vec4 waterFog = getWaterFog(colorMult, viewPos);
+        #if defined GI && defined GI_DYNAMIC_LIGHTS
+        vec3 combined = mix(sqrt(max((color+transientLight)*colorMult,vec3(0.0))),sqrt(waterFog.rgb),waterFog.a);
+        #endif
         color *= colorMult;
         color = mix(sqrt(color), sqrt(waterFog.rgb), waterFog.a);
         color *= color;
+        #if defined GI && defined GI_DYNAMIC_LIGHTS
+        transientLight=max(combined*combined-color,vec3(0.0));
+        #endif
     }
     #endif
 
@@ -137,11 +198,23 @@ void main() {
         #endif
 
         color = color * volumetrics.a + volumetrics.rgb;
+        #if defined GI && defined GI_DYNAMIC_LIGHTS
+        transientLight *= volumetrics.a;
+        #endif
     }
     #endif
 
     /* DRAWBUFFERS:0 */
     gl_FragData[0] = vec4(color, 1.0);
+    #if defined GI && defined GI_DYNAMIC_LIGHTS
+    /* RENDERTARGETS: 0,11,9 */
+    gl_FragData[1] = vec4(float(reactive),0.0,0.0,1.0);
+    // colortex9's deferred direct-light role has finished. Do not accumulate transient radiance in TAA.
+    gl_FragData[2] = vec4(transientLight,1.0);
+    #elif defined GI && defined TAA
+    /* RENDERTARGETS: 0,11 */
+    gl_FragData[1] = vec4(float(reactive),0.0,0.0,1.0);
+    #endif
 }
 
 #endif

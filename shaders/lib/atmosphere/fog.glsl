@@ -1,19 +1,21 @@
 //1.19 Darkness Fog
 #if MC_VERSION >= 11900
-void getDarknessFog(inout vec3 color, float lViewPos) {
+float getDarknessFog(inout vec3 color, float lViewPos) {
 	float fog = lViewPos * darknessFactor * 0.01;
 		  fog = (1.0 - exp(-fog)) * darknessFactor;
 
     color *= 1.0 - fog;
+    return 1.0 - fog;
 }
 #endif
 
 //Blindness Fog
-void getBlindFog(inout vec3 color, float lViewPos) {
+float getBlindFog(inout vec3 color, float lViewPos) {
 	float fog = lViewPos * blindFactor * 0.1;
 		  fog = (1.0 - exp(-4.0 * fog * fog * fog)) * blindFactor;
 
 	color *= 1.0 - fog;
+    return 1.0 - fog;
 }
 
 //Powder Snow / Lava Fog
@@ -22,15 +24,16 @@ vec3 densefogCol[2] = vec3[2](
 	vec3(0.05, 0.07, 0.12)
 );
 
-void getDenseFog(inout vec3 color, float lViewPos) {
+float getDenseFog(inout vec3 color, float lViewPos) {
 	float fog = lViewPos * (0.15 + float(isEyeInWater == 3) * 0.5);
 		  fog = 1.0 - exp(-2.0 * fog * fog);
 
 	color = fmix(color, densefogCol[isEyeInWater - 2], fog);
+    return 1.0 - clamp(fog, 0.0, 1.0);
 }
 
 //Normal Fog
-void getNormalFog(inout vec3 color, in vec3 atmosphereColor, in vec3 viewPos, in vec3 worldPos, in float lViewPos, in float lWorldPos, in float z0) {
+float getNormalFog(inout vec3 color, in vec3 atmosphereColor, in vec3 viewPos, in vec3 worldPos, in float lViewPos, in float lWorldPos, in float z0) {
     float farPlane = far;
 
 	//Overworld Fog
@@ -138,22 +141,25 @@ void getNormalFog(inout vec3 color, in vec3 atmosphereColor, in vec3 viewPos, in
 	#endif
 
 	color = fmix(color, fogCol, fog);
+    return 1.0 - clamp(fog, 0.0, 1.0);
 }
 
-void Fog(inout vec3 color, in vec3 viewPos, in vec3 atmosphereColor, in float z0) {
+float Fog(inout vec3 color, in vec3 viewPos, in vec3 atmosphereColor, in float z0) {
     float lViewPos = length(viewPos.xz);
+    float transmission = 1.0;
 
 	if (isEyeInWater < 1) {
         // Underwater, lava and powder-snow fog do not use the world-space position.
         vec3 worldPos = ToWorld(viewPos);
         float lWorldPos = length(worldPos.xz);
-        getNormalFog(color, atmosphereColor, viewPos, worldPos, lViewPos, lWorldPos, z0);
+        transmission *= getNormalFog(color, atmosphereColor, viewPos, worldPos, lViewPos, lWorldPos, z0);
     } else if (isEyeInWater > 1) {
-        getDenseFog(color, lViewPos);
+        transmission *= getDenseFog(color, lViewPos);
     }
-	if (blindFactor > 0.0) getBlindFog(color, lViewPos);
+	if (blindFactor > 0.0) transmission *= getBlindFog(color, lViewPos);
 
 	#if MC_VERSION >= 11900
-	if (darknessFactor > 0.0) getDarknessFog(color, lViewPos);
+	if (darknessFactor > 0.0) transmission *= getDarknessFog(color, lViewPos);
 	#endif
+    return transmission;
 }

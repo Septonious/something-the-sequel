@@ -8,10 +8,17 @@
 in vec4 color;
 in vec3 normal;
 in vec2 texCoord, lmCoord;
+#if defined GI && defined GI_DYNAMIC_LIGHTS
+in vec3 dynamicEntityViewPos;
+#endif
 
 // Uniforms //
 uniform int isEyeInWater;
 uniform int frameCounter;
+#ifdef IS_IRIS
+uniform int currentRenderedItemId;
+uniform int entityId;
+#endif
 
 uniform float viewWidth, viewHeight;
 uniform float blindFactor, nightVision;
@@ -33,6 +40,9 @@ uniform vec4 lightningBoltPosition;
 uniform vec4 entityColor;
 
 uniform sampler2D texture, noisetex;
+#if defined GI && defined GI_LABPBR_EMISSION
+uniform sampler2D specular;
+#endif
 
 #ifdef VX_SUPPORT
 uniform sampler3D floodfillSampler, floodfillSamplerCopy;
@@ -80,16 +90,26 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 
 #ifdef VX_SUPPORT
 #include "/lib/vx/blocklightColor.glsl"
+#include "/lib/vx/giSource.glsl"
 #include "/lib/vx/voxelization.glsl"
 #endif
 
 #include "/lib/lighting/lightning.glsl"
 #include "/lib/lighting/shadows.glsl"
 #include "/lib/lighting/gbuffersLighting.glsl"
+#if defined GI && defined GI_DYNAMIC_LIGHTS
+#include "/lib/vx/giMovingEmission.glsl"
+#endif
+#if (defined GENERATED_EMISSION || defined GENERATED_SPECULAR) && defined IS_IRIS
+#include "/lib/pbr/generatedPBR.glsl"
+#endif
+#ifdef GENERATED_MATERIAL_DATA
+#include "/lib/pbr/generatedMaterialData.glsl"
+#endif
 
 // Main //
 void main() {
-	vec4 albedo = texture2D(texture, texCoord);
+    vec4 albedo = texture2D(texture, texCoord);
 	if (albedo.a < 0.00001) discard;
 	albedo *= color;
 	albedo.rgb = mix(albedo.rgb, entityColor.rgb * entityColor.rgb * 2.0, entityColor.a);
@@ -97,19 +117,54 @@ void main() {
     vec2 lightmap = clamp(lmCoord, vec2(0.0), vec2(1.0));
     vec3 newNormal = normal;
     vec3 screenPos = vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), gl_FragCoord.z);
+    #if defined GI && defined GI_DYNAMIC_LIGHTS
+    vec3 viewPos = dynamicEntityViewPos;
+    #else
     vec3 viewPos = ToNDC(screenPos);
+    #endif
     vec3 worldPos = ToWorld(viewPos);
 
 	float subsurface = 0.0;
-    float emission = 0.0;
+    float emission = 0.0, smoothness = 0.0, metalness = 0.0;
+    #if (defined GENERATED_EMISSION || defined GENERATED_SPECULAR) && defined IS_IRIS
+    generateIPBR(albedo, worldPos, viewPos, lightmap, emission, smoothness, metalness, subsurface);
+    smoothness = clamp(smoothness, 0.0, 0.95) * (1.0 - emission);
+    metalness = clamp(metalness, 0.0, 1.0) * (1.0 - emission);
+    #endif
+    #ifdef GENERATED_MATERIAL_DATA
+    vec3 reflectance = pbrF0(albedo.rgb, metalness);
+    #endif
+    #ifndef WORLD_SPACE_REFLECTIONS
+    metalness = 0.0;
+    #endif
 
 	float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
 	float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
 	float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
 
+    #if defined GI && defined GI_LABPBR_EMISSION
+    // LabPBR alpha 255 is reserved; 0..254 is linear emission.
+    float labEmission = texture2D(specular, texCoord).a * 255.0;
+    emission = max(emission, labEmission < 254.5 ? labEmission / 254.0 : 0.0);
+    #endif
     vec3 shadow = vec3(0.0);
-    gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission, 0.0, 0.0, 0.0, 0.0);
+    gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission, smoothness, 0.0, metalness, smoothness > 0.0 ? 0.04 : 0.0);
 
+    #if defined GI && defined GI_DYNAMIC_LIGHTS
+    bool movingEmitter = (entityId == 112
+        #ifdef GI_FIREWORK_LIGHTS
+        || entityId == 113
+        #endif
+        ) && maxOf(giEmission) > 0.0 && isInsideVoxelVolume(worldToVoxel(worldPos));
+    #endif
+    #if defined GI && defined IS_IRIS
+    int sourceId = currentRenderedItemId >= 10000 && currentRenderedItemId < 10200 ? currentRenderedItemId - 10000 : currentRenderedItemId;
+    if (emission > 0.0 && isInsideVoxelVolume(worldToVoxel(worldPos)) && giCalibratedSource(sourceId)
+        #ifdef GI_DYNAMIC_LIGHTS
+        && !movingEmitter
+        #endif
+        ) giEmission = giSourcePixel(sourceId, getBlocklightColor(sourceId), giEmission / EMISSION_STRENGTH);
+    #endif
     /* DRAWBUFFERS:0 */
     gl_FragData[0] = albedo;
 
@@ -118,7 +173,7 @@ void main() {
     gl_FragData[1] = vec4(directLighting, albedo.a);
     #endif
 
-    #if AO_TYPE > 0
+    #if AO_TYPE == 1 || AO_TYPE == 2
     #ifdef SCREEN_SPACE_SHADOWS
     /* RENDERTARGETS: 0,9,10,11 */
     gl_FragData[2] = vec4(occludableLighting, albedo.a);
@@ -134,12 +189,16 @@ void main() {
     /* RENDERTARGETS: 0,9,10,11,13 */
     gl_FragData[1] = vec4(directLighting, albedo.a);
     gl_FragData[2] = vec4(occludableLighting, albedo.a);
-    gl_FragData[3] = vec4(0.0, giSurface, albedo.a);
-    gl_FragData[4] = vec4(giReceptor, albedo.a);
+    #ifdef GI_DYNAMIC_LIGHTS
+    gl_FragData[3] = movingEmitter ? vec4(giMovingMarker, giSurface, giPackMovingEmission(giEmission)) : vec4(0.0, giSurface, giPackEmission(giEmission));
+    #else
+    gl_FragData[3] = vec4(0.0, giSurface, giPackEmission(giEmission));
+    #endif
+    gl_FragData[4] = vec4(giReceptor, giFarBlockIntensity);
     #endif
 
-    #ifdef RAIN_PUDDLES
-    vec4 puddleData = vec4(0.0, 0.0, 0.0, albedo.a);
+    #ifdef GENERATED_MATERIAL_DATA
+    vec4 puddleData = pbrEncode(normalize(newNormal), smoothness, lightmap.y, reflectance, 0.0, false);
     #include "/lib/pbr/puddleTarget.glsl"
     #endif
 }
@@ -156,6 +215,9 @@ void main() {
 out vec4 color;
 out vec3 normal;
 out vec2 texCoord, lmCoord;
+#if defined GI && defined GI_DYNAMIC_LIGHTS
+out vec3 dynamicEntityViewPos;
+#endif
 
 // Uniforms //
 #ifdef TAA
@@ -186,6 +248,9 @@ void main() {
 
 	//Position
 	vec4 position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex;
+    #if defined GI && defined GI_DYNAMIC_LIGHTS
+    dynamicEntityViewPos = (gl_ModelViewMatrix*gl_Vertex).xyz;
+    #endif
 
 	gl_Position = gl_ProjectionMatrix * gbufferModelView * position;
 

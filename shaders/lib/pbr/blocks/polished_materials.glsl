@@ -1,3 +1,3 @@
 else if (material2 == 302) {// Polished & smooth blocks
-    smoothness = clamp(pow(lAlbedo, 1.5) * 0.2, 0.0, 0.3);
+    smoothness = mix(0.32, 0.52, lAlbedo);
 }

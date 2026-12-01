@@ -8,12 +8,20 @@ vec3 getBlocklightColor(int id) {
 	//Torch, Lantern, Campfire, Fire
 	else if(id == 5 || id == 15) {
 		vec3 fireAnimation = vec3(1.0 - cos(sin(frameTimeCounter * 3.0) * 5.0 + frameTimeCounter) * 0.1);
-		color = pow(vec3(TLCF_R, TLCF_G, TLCF_B), fireAnimation) * TLCF_I;
+		#ifdef GI
+        color = vec3(TLCF_R, TLCF_G, TLCF_B) * TLCF_I;
+        #else
+        color = pow(vec3(TLCF_R, TLCF_G, TLCF_B), fireAnimation) * TLCF_I;
+        #endif
 	}
 	//Soul Torch, Soul Lantern, Soul Campfire, Soul Fire
 	else if(id == 6 || id == 16) {
 		vec3 fireAnimation = vec3(1.0 - cos(sin(frameTimeCounter * 2.0) * 4.0 + frameTimeCounter * 1.25) * 0.15);
-		color = pow(vec3(SOUL_R, SOUL_G, SOUL_B), fireAnimation) * SOUL_I;
+		#ifdef GI
+        color = vec3(SOUL_R, SOUL_G, SOUL_B) * SOUL_I;
+        #else
+        color = pow(vec3(SOUL_R, SOUL_G, SOUL_B), fireAnimation) * SOUL_I;
+        #endif
 	}
 	//End Rod
 	else if(id == 7) color = vec3(ER_R, ER_G, ER_B) * ER_I;
@@ -184,7 +192,30 @@ vec3 getBlocklightColor(int id) {
     //Light Block
     else if(id == 85) color = vec3(LIGHT_R, LIGHT_G, LIGHT_B) * LIGHT_I;
 
-	//Generic emitters with different colors
+	// Vanilla state-aware source strengths relative to their family maximum.
+    else if(id==95) color=vec3(SLRL_R,SLRL_G,SLRL_B)*SLRL_I;
+    else if(id>=96&&id<=99) color=vec3(SLRL_R,SLRL_G,SLRL_B)*SLRL_I*(id==96?1.0:id==97?0.8:id==98?0.5333:0.2667);
+    else if(id==100) color=vec3(0.20,0.65,0.45)*0.467;
+    else if(id==101) color=vec3(0.45,0.85,1.0);
+    else if(id==102) color=vec3(0.10,0.65,0.65)*0.4;
+    else if(id==103) color=vec3(0.20,0.55,1.0)/15.0;
+    else if(id==104) color=vec3(0.8,0.25,0.8)/15.0;
+    else if(id==105) color=vec3(0.8,0.55,0.3)/15.0;
+    else if(id==106) color=vec3(0.5,0.15,0.8)/15.0;
+    else if(id==107||id==142) color=vec3(1.0,0.45,0.12)*(id==107?0.4:0.8);
+    else if(id==108) color=vec3(EP_R,EP_G,EP_B)*EP_I/15.0;
+    else if(id==109) color=vec3(0.7,1.0,0.2)*0.1333;
+    else if(id>=110&&id<=124) color=vec3(LIGHT_R,LIGHT_G,LIGHT_B)*LIGHT_I*float(id-109)/15.0;
+    else if(id>=125&&id<=128) color=vec3(0.40,1.0,0.50)*float(id-123)*0.2;
+    else if(id>=129&&id<=132) color=vec3(TLCF_R,TLCF_G,TLCF_B)*TLCF_I*float(id-128)*0.2;
+    else if(id>=133&&id<=136) color=vec3(RACO_R,RACO_G,RACO_B)*RACO_I*(id==133?0.2:id==134?0.467:id==135?0.733:1.0);
+    else if(id>=137&&id<=140) color=vec3(AM_R,AM_G,AM_B)*AM_I*(id==137?0.2:id==138?0.4:id==139?0.8:1.0);
+    else if(id==141) color=vec3(0.55,0.6,0.85);
+    else if(id==143||id==144) color=vec3(1.0,0.5,0.15)*(id==143?0.267:0.533);
+    else if(id==147) color=vec3(1.0,0.05,0.0)*0.6;
+    else if(id==145||id==146||id==149||id==150) color=vec3(0.15,0.75,1.0)*(id==145?0.267:id==146?0.533:id==149?0.4:0.8);
+    else if(id==148) color=vec3(TLCF_R,TLCF_G,TLCF_B)*TLCF_I*0.867;
+    //Generic emitters with different colors
 	//Blocks in this range will emit their respective color
 	//A good way to quickly make modded blocks emit light
 	else if(id == 194) color = normalize(vec3(1.00, 0.05, 0.05)) * 0.50; //block.10194, red
@@ -195,6 +226,11 @@ vec3 getBlocklightColor(int id) {
 	else if(id == 199) color = normalize(vec3(0.70, 0.10, 1.00)) * 0.50; //block.10199, purple
 	else if(id == 200) color = normalize(vec3(0.80, 0.80, 0.80)) * 0.50; //block.10200, white
 
+	else if(id == 90) color = (normalize(vec3(1.0, 0.1, 0.1))) * 0.25;
+	else if(id == 91) color = (normalize(vec3(1.0, 1.0, 0.1))) * 0.25;
+	else if(id == 92) color = (normalize(vec3(0.1, 0.1, 1.0))) * 0.25;
+	else if(id == 93) color = (normalize(vec3(1.0, 0.1, 1.0))) * 0.25;
+	else if(id == 94) color = (normalize(vec3(1.0, 0.5, 1.0))) * 0.25;
 	return color;
 }
 

@@ -1,3 +1,3 @@
 else if (material2 == 309) {//Quartz blocks
-    smoothness = length(pow(albedo.rgb, vec3(5.0))) * 0.25;
+    smoothness = mix(0.30, 0.52, lAlbedo);
 }

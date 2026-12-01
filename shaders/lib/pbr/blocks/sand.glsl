@@ -1,3 +1,3 @@
 else if (material2 == 300) {// Sand
-    smoothness = pow7(albedo.b) * 0.5;
+    smoothness = 0.03 + 0.07 * pow2(albedo.b);
 }

@@ -21,6 +21,11 @@ vec2 giDepthCoord(vec2 giUV) {
     return (floor(giUV * viewSize - 0.5) + 0.5) / viewSize;
 }
 
+// Continuous confidence at the existing plane-reprojection boundary.
+float giPlaneHistoryConfidence(float offset, float tolerance) {
+    return 1.0 - smoothstep(0.5, 1.0, abs(offset) / max(tolerance, 1e-6));
+}
+
 float giDepthScale(float depth) {
     return gbufferProjectionInverse[2].w * (depth * 2.0 - 1.0) + gbufferProjectionInverse[3].w;
 }
@@ -52,10 +57,13 @@ vec3 giViewNormal(vec2 coord, vec3 viewPos, out bool thin) {
 
     vec3 horizontal = useRight ? giToView(vec3(coord + stepX, depthRight)) - viewPos : viewPos - giToView(vec3(coord - stepX, depthLeft));
     vec3 vertical = useUp ? giToView(vec3(coord + stepY, depthUp)) - viewPos : viewPos - giToView(vec3(coord - stepY, depthDown));
-    vec3 normal = normalize(cross(horizontal, vertical));
+    vec3 area = cross(horizontal, vertical);
+    float area2 = dot(area, area);
+    vec3 normal = area2 > 1e-20 && !isinf(area2) ? area * inversesqrt(area2) : vec3(0.0, 0.0, 1.0);
 
     normal = faceforward(normal, viewPos, normal);
 
+    #ifdef GI_VOXEL_NORMALS
     vec3 blockDirection = mat3(gbufferModelViewInverse) * viewPos;
     vec3 blockPos = worldToVoxel(blockDirection + gbufferModelViewInverse[3].xyz);
 
@@ -101,8 +109,11 @@ vec3 giViewNormal(vec2 coord, vec3 viewPos, out bool thin) {
         }
     }
 
+    #endif
     return normal;
 }
+
+vec3 giViewNormal(vec2 coord, vec3 viewPos) { bool thin; return giViewNormal(coord,viewPos,thin); }
 
 int giFace(vec3 normal) {
     vec3 extent = abs(normal);

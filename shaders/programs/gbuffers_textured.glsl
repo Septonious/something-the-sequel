@@ -8,6 +8,9 @@
 in vec4 color;
 in vec3 normal;
 in vec2 texCoord, lmCoord;
+#ifdef GI_PARTICLE_PASS
+in vec3 particleViewPos;
+#endif
 
 // Uniforms //
 uniform int isEyeInWater;
@@ -39,6 +42,9 @@ uniform vec3 cameraPosition;
 uniform vec4 lightningBoltPosition;
 
 uniform sampler2D texture, noisetex;
+#if defined GI && defined GI_PARTICLE_PASS && defined GI_PARTICLE_LIGHTING
+uniform sampler3D floodfillSampler, floodfillSamplerCopy, giCacheSampler;
+#endif
 
 uniform mat4 gbufferProjectionInverse;
 uniform mat4 gbufferModelView;
@@ -79,6 +85,19 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 #include "/lib/color/lightColor.glsl"
 #include "/lib/lighting/lightning.glsl"
 #include "/lib/lighting/shadows.glsl"
+#if defined GI && defined GI_PARTICLE_PASS && defined GI_PARTICLE_LIGHTING
+#include "/lib/vx/voxelization.glsl"
+#ifdef GI_FAR_COLOR_BLUR
+#include "/lib/vx/giFarColor.glsl"
+#endif
+#include "/lib/vx/giParticle.glsl"
+#endif
+#if defined GI && defined GI_DYNAMIC_LIGHTS && defined GI_FIREWORK_LIGHTS && defined GI_PARTICLE_LATE
+#include "/lib/vx/giMovingEmission.glsl"
+#endif
+#if defined GI && defined GI_FIREWORK_LIGHTS && defined GI_PARTICLE_LATE
+#include "/lib/vx/giParticleEmission.glsl"
+#endif
 #include "/lib/lighting/gbuffersLighting.glsl"
 
 #ifdef OVERWORLD
@@ -89,23 +108,41 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 
 // Main //
 void main() {
-    vec4 albedo = texture2D(texture, texCoord) * color;
+    vec4 rawParticle = texture2D(texture, texCoord);
+    vec4 albedo = rawParticle * color;
 
     if (albedo.a <= 0.02) discard;
-    if (albedo.r < 0.29 && albedo.g < 0.45 && albedo.b > 0.75) discard; //Water splash particles
+    #ifndef GI_PARTICLE_PASS
+    if (albedo.r < 0.29 && albedo.g < 0.45 && albedo.b > 0.75) discard; // Legacy splash filter, not colored sparks
+    #endif
 
     vec2 lightmap = clamp(lmCoord, vec2(0.0), vec2(1.0));
     vec3 newNormal = normal;
     vec3 screenPos = vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), gl_FragCoord.z);
+    #ifdef GI_PARTICLE_PASS
+    vec3 viewPos = particleViewPos;
+    newNormal = upVec; // The billboard has no reliable surface normal.
+    #else
     vec3 viewPos = ToNDC(screenPos);
+    #endif
     vec3 worldPos = ToWorld(viewPos);
 
 	float subsurface = 0.0;
     float emission = 0.0;
+    #if defined GI && defined GI_FIREWORK_LIGHTS && defined GI_PARTICLE_LATE
+    float particleEmission = giParticleEmission(rawParticle,color,lightmap,textureSize(texture,0).x);
+    if(particleEmission>0.0) {
+        emission=particleEmission;
+    }
+    #endif
 
 	float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
 	float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
 	float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
+    #ifdef GI_PARTICLE_PASS
+    // Isotropic sprite response: no light flicker as its billboard turns with the camera.
+    NoU = 0.0; NoE = 0.0; NoL = 0.5;
+    #endif
 
     vec3 shadow = vec3(0.0);
     gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission, 0.0, 0.0, 0.0, 0.0);
@@ -124,13 +161,22 @@ void main() {
 
     /* DRAWBUFFERS:0 */
     gl_FragData[0] = albedo;
+    #if defined GI && defined GI_PARTICLE_LATE
+    /* RENDERTARGETS: 0,11 */
+    // Reserved marker: written only after all static GI/reflection passes.
+    #if defined GI_DYNAMIC_LIGHTS && defined GI_FIREWORK_LIGHTS
+    gl_FragData[1] = vec4(1.0, giPackMovingDepth(gl_FragCoord.z), giPackMovingEmission(giEmission * albedo.a));
+    #else
+    gl_FragData[1] = vec4(1.0, 0.0, 0.0, 0.0);
+    #endif
+    #endif
 
-    #ifdef SCREEN_SPACE_SHADOWS
+    #if defined SCREEN_SPACE_SHADOWS && !defined GI_PARTICLE_LATE
     /* DRAWBUFFERS:09 */
     gl_FragData[1] = vec4(0.0, 0.0, 0.0, albedo.a);
     #endif
 
-    #if AO_TYPE > 0
+    #if (AO_TYPE == 1 || AO_TYPE == 2) && !defined GI_PARTICLE_LATE
     #ifdef SCREEN_SPACE_SHADOWS
     /* RENDERTARGETS: 0,9,10,11 */
     gl_FragData[2] = vec4(0.0, 0.0, 0.0, albedo.a);
@@ -142,12 +188,16 @@ void main() {
     #endif
     #endif
 
-    #ifdef GI
+    #if defined GI && !defined GI_PARTICLE_LATE
     /* RENDERTARGETS: 0,9,10,11,13 */
     gl_FragData[1] = vec4(0.0, 0.0, 0.0, albedo.a);
     gl_FragData[2] = vec4(0.0, 0.0, 0.0, albedo.a);
-    gl_FragData[3] = vec4(0.45, 0.0, 0.0, albedo.a);
-    gl_FragData[4] = vec4(0.0, 0.0, 0.0, albedo.a);
+    gl_FragData[3] = vec4(0.0);
+    gl_FragData[4] = vec4(0.0);
+    #endif
+    #if defined GENERATED_MATERIAL_DATA && !defined GI_PARTICLE_LATE
+    vec4 puddleData = vec4(0.0);
+    #include "/lib/pbr/puddleTarget.glsl"
     #endif
 }
 
@@ -163,6 +213,9 @@ void main() {
 out vec4 color;
 out vec3 normal;
 out vec2 texCoord, lmCoord;
+#ifdef GI_PARTICLE_PASS
+out vec3 particleViewPos;
+#endif
 
 // Attributes //
 attribute vec4 mc_Entity;
@@ -178,6 +231,9 @@ void main() {
 
     normal = normalize(gl_NormalMatrix * gl_Normal);
 
+    #ifdef GI_PARTICLE_PASS
+    particleViewPos = (gl_ModelViewMatrix * gl_Vertex).xyz;
+    #endif
 	gl_Position = ftransform();
 }
 

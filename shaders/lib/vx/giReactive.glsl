@@ -2,7 +2,7 @@
 uniform sampler3D giReactiveSampler;
 
 float giEditConfidence(vec3 voxelPos) {
-    ivec3 size = textureSize(giReactiveSampler, 0);
+    ivec3 size = textureSize(giReactiveSampler, 0) / ivec3(3, 1, 1);
     vec3 pos = voxelPos / 16.0 - 0.5;
     ivec3 base = ivec3(floor(pos));
     vec3 f = fract(pos);

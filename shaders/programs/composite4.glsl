@@ -11,11 +11,17 @@ in vec2 texCoord;
 uniform float viewWidth, viewHeight;
 
 uniform sampler2D colortex0;
+#if defined GI && defined GI_DYNAMIC_LIGHTS
+uniform sampler2D colortex9;
+#endif
 uniform sampler2D colortex2;
 uniform sampler2D depthtex1;
 
 #ifdef TAA
 uniform sampler2D colortex7;
+#ifdef GI
+uniform sampler2D colortex11;
+#endif
 uniform sampler2D depthtex0;
 
 uniform vec3 cameraPosition, previousCameraPosition;
@@ -47,10 +53,20 @@ void main() {
 
     if (depth0 > 0.56 && texture2D(colortex7, texCoord).b < 0.2) depth = depth0;
 
+    #ifdef GI
+    // Store current reactivity in the red channel of the existing RGBA history.
+    float reactive = texelFetch(colortex11, ivec2(gl_FragCoord.xy), 0).r;
+    temporalHistory = TemporalAA(color, reactive, depth);
+    #else
     temporalHistory = TemporalAA(color, 0.0, depth);
+    #endif
     color = temporalHistory.gba;
     #endif
 
+    #if defined GI && defined GI_DYNAMIC_LIGHTS
+    // Only the resolved display receives transient radiance. History remains static.
+    color += texelFetch(colortex9,ivec2(gl_FragCoord.xy),0).rgb;
+    #endif
     // colortex3: stable HDR scene used by bloom and later color processing.
     // colortex2: HDR TAA history.
     /* DRAWBUFFERS:32 */

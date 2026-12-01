@@ -62,13 +62,16 @@ uniform sampler2D colortex9;
 uniform mat4 gbufferProjection;
 #endif
 
-#if AO_TYPE > 0
+#if AO_TYPE == 1 || AO_TYPE == 2
 uniform sampler2D colortex10;
 uniform sampler2D colortex12;
 #endif
 
 #ifdef GI
 uniform sampler2D colortex11;
+#ifdef GENERATED_MATERIAL_DATA
+uniform sampler2D colortex7;
+#endif
 uniform sampler2D colortex13;
 uniform sampler2D colortex14;
 uniform sampler2D colortex15;
@@ -156,8 +159,12 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 #ifdef GI
 #include "/lib/vx/voxelization.glsl"
 #include "/lib/vx/giVoxel.glsl"
+#define GI_VOXEL_NORMALS
 #include "/lib/vx/giNormal.glsl"
 #include "/lib/vx/giApply.glsl"
+#ifdef GI_FAR_COLOR_BLUR
+#include "/lib/vx/giFarColor.glsl"
+#endif
 #endif
 
 // Main //
@@ -297,7 +304,7 @@ void main() {
 		}
 		#endif
 
-		#if AO_TYPE > 0
+		#if AO_TYPE == 1 || AO_TYPE == 2
 		vec3 occludableLighting = texture2D(colortex10, texCoord).rgb;
 		if (z0 > 0.56 && maxOf(occludableLighting) > 0.0) {
 			vec2 aoSize = vec2(textureSize(colortex12, 0));
@@ -326,17 +333,22 @@ void main() {
 		#ifdef GI
 		vec3 giReceptor = texture2D(colortex13, texCoord).rgb;
 		     giReceptor *= giReceptor;
-		float giFade = giVolumeFade(worldPos);
+		bool giInside = isInsideVoxelVolume(worldToVoxel(ToWorld(giToView(vec3(texCoord,z0)))));
+        float giFade = float(giInside);
 
 		#if GI_DEBUG == 7
 		if (texCoord.x > 0.5) giReceptor = vec3(0.0);
 		#endif
 
-		#ifndef GI_SCREEN_TRACE
-		if (giFade <= 0.0) giReceptor = vec3(0.0);
-		#endif
-
-		if (z0 > 0.56 && maxOf(giReceptor) > 0.0) {
+        if (z0 > 0.56 && maxOf(giReceptor) > 0.0 && !giInside) {
+            float level = texelFetch(colortex13, ivec2(gl_FragCoord.xy), 0).a;
+            vec3 farLight = blockLightCol * (level * level * 4.5);
+            #ifdef GI_FAR_COLOR_BLUR
+            farLight = giFarTint(farLight, texCoord, -giToView(vec3(texCoord,z0)).z);
+            #endif
+            color = pow(max(pow(color, vec3(2.2)) + giReceptor * farLight, vec3(0.0)), vec3(1.0 / 2.2));
+        }
+        if (z0 > 0.56 && maxOf(giReceptor) > 0.0 && giInside) {
 			vec3 giSurface = texture2D(colortex11, texCoord).rgb;
 			vec2 giSize = vec2(textureSize(colortex14, 0));
 			#ifdef GI_REUSE
@@ -367,7 +379,9 @@ void main() {
 				vec2 tent = max(1.0 - abs(giTap - giPos) * (i < 16 ? 0.5 : 0.125), 0.0);
 				vec4 giTapSurface = texelFetch(colortex15, giTexel, 0);
 				if (abs(giTapSurface.g) < 0.5 || any(isnan(giTapSurface)) || any(isinf(giTapSurface))) continue;
-				float dz = abs(abs(giTapSurface.r) + giView.z);
+				vec2 tapUV = giDepthCoord((vec2(giTexel) + 0.5) / giSize) - giJitterUV(frameCounter);
+                vec3 tapView = vec3((tapUV * 2.0 - 1.0) * vec2(gbufferProjectionInverse[0].x, gbufferProjectionInverse[1].y) * abs(giTapSurface.r), -abs(giTapSurface.r));
+                float dz = giFoliage ? distance(tapView, giView) : abs(dot(tapView - giView, mat3(gbufferModelView) * giPixelNormal));
 				float pixelSize = -giView.z * gbufferProjectionInverse[1].y * 2.0 / giSize.y;
 				float tolerance = giFoliage ? max(0.35, pixelSize * 3.0) : max(0.04, pixelSize * 2.0);
 				float weight = tent.x * tent.y / (0.01 + dz / -giView.z);
@@ -388,11 +402,20 @@ void main() {
 				giWeight += localWeight;
 				if (i < 16) giNearest = max(giNearest, localWeight);
 			}
-			float match = giFoliage ? smoothstep(0.03, 0.45, giWeight / max(fallbackWeight, 0.000001)) : float(giWeight > 0.00001);
+			float match = smoothstep(0.03, 0.45, giWeight / max(fallbackWeight, 0.000001));
 			vec4 fallback = fallbackWeight > 0.00001 ? giFallback / fallbackWeight : vec4(0.0, 0.0, 0.0, 1.0);
 			gi = mix(fallback, gi / max(giWeight, 0.000001), match);
 			giContact = mix(fallbackContact / max(fallbackWeight, 0.000001), giContact / max(giWeight, 0.000001), match);
-			giContact = 1.0 - 0.3 * smoothstep(0.3, 1.5, giContact);
+            if (GI_FILTER <= 0.0 && GI_RESOLUTION == 1) {
+                ivec2 rawPixel = clamp(ivec2(gl_FragCoord.xy), ivec2(0), ivec2(giSize) - 1);
+                #ifdef GI_REUSE
+                gi = texelFetch(giFarSampler, min(rawPixel, shownSize - 1) + shownOffset, 0);
+                #else
+                gi = texelFetch(colortex14, rawPixel, 0);
+                #endif
+                giContact = abs(texelFetch(colortex15, rawPixel, 0).a);
+            }
+            giContact = 1.0 - 0.3 * smoothstep(0.3, 1.5, giContact);
 
 			#if GI_DEBUG == 4
 			gi = vec4(0.0);
@@ -400,7 +423,12 @@ void main() {
 
 			float receptorWeight = max(1.0 - giSurface.b * giScreenShadow - (1.0 - float(giSurface.r > 0.5) * 0.35) * giOcclusion, 0.0);
 			float lightWeight = max(1.0 - (1.0 - float(giSurface.r > 0.5) * 0.35) * giOcclusion, 0.0);
-			vec3 giDelta = giAmbientDelta(gi * giContact, giSurface.g, giFade, viewPos);
+			#if AO_TYPE == 3
+            // Near-hit contact is a bounded visibility proxy, not a second diffuse shadow.
+            gi.a *= pow(giContact, AO_STRENGTH * giFade);
+            giContact = 1.0;
+            #endif
+            vec3 giDelta = giAmbientDelta(gi * giContact, giSurface.g, giFade, viewPos);
 
 			#if GI_DEBUG == 8
 			color = vec3(gi.a);
@@ -433,8 +461,7 @@ void main() {
 	if (z0 < 1.0) color = texture2D(colortex14, texCoord).rgb;
 	#elif GI_DEBUG == 11
 	if (z0 < 1.0) {
-		bool giCacheThin;
-		ivec3 giCacheCell = ivec3(worldToVoxel(worldPos) + mat3(gbufferModelViewInverse) * giViewNormal(texCoord, giToView(vec3(texCoord, z0)), giCacheThin) * 0.5);
+		ivec3 giCacheCell = ivec3(worldToVoxel(worldPos) + mat3(gbufferModelViewInverse) * giViewNormal(texCoord, giToView(vec3(texCoord, z0))) * 0.5);
 		vec4 giCache = any(lessThan(giCacheCell, ivec3(0))) || any(greaterThanEqual(giCacheCell, ivec3(voxelVolumeSize))) ? vec4(0.0, 0.0, 0.0, -1.0) : texelFetch(giCacheSampler, giCacheCell + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), 0);
 
 		color = giCache.a < 0.0 ? vec3(1.0, 0.0, 1.0) : vec3(giCache.a);
