@@ -543,7 +543,7 @@ vec3 giHitRadianceWithAlbedo(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hit
 	vec3 blockLight = floodfill.a > 1.5 && (floodfill.a < 199.5 || floodfill.a > 216.5) ? pow(floodfill.rgb, vec3(1.0 / FLOODFILL_RADIUS)) * FLOODFILL_BRIGHTNESS * (giVoxelNonFull(hitWord) ? 10.0 : 2.0) : vec3(0.0);
 
 	#ifdef GENERATED_REFLECTION_TRACE
-    vec4 cached = giReflectionCache(hitCell, hitFace, hitPos, hitWord);
+    vec4 cached = giReflectionCache(hitCell, hitFace, hitPos);
     #else
     vec4 cached = giCacheFetch(hitCell + hitFace);
     #endif
