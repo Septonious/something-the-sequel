@@ -78,7 +78,7 @@ vec3 pbrWorldRay(vec3 worldPos, vec3 geometryNormal, vec3 direction, float sky, 
             if(trans.a>=0.999) return accumulated;
         }
 #endif
-        if(!hit) return accumulated+throughput*(pbrSkyRadiance(direction,sky)*giPassTint+giPassLight);
+        if(!hit) return accumulated+throughput*(pbrSkyRadiance(direction,1.0)*giPassTint+giPassLight);
         vec3 hitPos = origin + direction * hitDistance;
         traveled += hitDistance;
         vec3 albedo = reflectionHitAlbedo(reflectionAtlas, hitFace, hitPos, hitWord, traveled * 2.0 / max(gbufferProjection[1][1] * viewHeight, 1.0));
