@@ -1,6 +1,8 @@
 // Sample the Minecraft atlas at a verified world-space hit. UV rectangles use integer texels.
+float reflectionHitAlpha = -1.0;
 vec3 reflectionHitAlbedo(sampler2D atlas, ivec3 face, vec3 hitPos, uint word, float footprint) {
     giReflectionTextureValid = false;
+    reflectionHitAlpha = -1.0;
     vec3 fallback = giVoxelAlbedo(word);
     vec2 low, high, uv;
     bool tinted = false;
@@ -31,6 +33,7 @@ vec3 reflectionHitAlbedo(sampler2D atlas, ivec3 face, vec3 hitPos, uint word, fl
     vec2 mipLow = low / float(scale), mipHigh = high / float(scale);
     vec2 texel = clamp(mix(mipLow, mipHigh, clamp(uv, 0.0, 1.0)), mipLow + 0.5, mipHigh - 0.5);
     vec4 colour = textureLod(atlas, texel * float(scale) / size, float(lod));
+    reflectionHitAlpha = colour.a;
     if (colour.a < 0.1) return fallback;
     if (tinted) {
         vec3 average = textureLod(atlas, (low + high) * 0.5 / size, min(4.0, floor(log2(min(extent.x, extent.y))))).rgb;

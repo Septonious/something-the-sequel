@@ -3,13 +3,14 @@ vec4 voxelReflectionTrace(sampler2D atlas, vec3 origin, vec3 direction, vec3 lig
     vec3 accumulated = vec3(0.0), throughput = vec3(1.0);
     hitDistance = 0.0;
     float skyVisibility = 1.0;
+    int layers = 0;
     for (int bounce = 0; bounce < 3; ++bounce) {
     ivec3 hitCell, hitFace;
     uint hitWord;
     float segment;
     if (!voxelReflectionHit(origin, direction, hitCell, hitFace, segment, hitWord)) {
         hitDistance += segment;
-        if (bounce == 0) return vec4(giPassLight, 1.0);
+        if (bounce == 0 && layers == 0) return vec4(giPassLight, 1.0);
         vec3 sky = direction.y > 0.0 ? getSkyCapture(direction) : vec3(0.0);
         return vec4(accumulated + throughput * pow(max(sky, vec3(0.0)), vec3(2.2)) * giPassTint * pow4(skyVisibility), 0.0);
     }
@@ -29,6 +30,15 @@ vec4 voxelReflectionTrace(sampler2D atlas, vec3 origin, vec3 direction, vec3 lig
 
     vec3 albedo = reflectionHitAlbedo(atlas, hitFace, hitPos, hitWord, (cameraDistance + hitDistance) * 2.0 / max(gbufferProjection[1][1] * viewHeight, 1.0));
     vec3 shadedLinear = max(giHitRadianceWithAlbedo(hitCell, hitFace, hitPos, hitWord, lightDirection, 1.0, albedo) + giPassLight, vec3(0.0));
+    if (giVoxelSeeThrough(hitWord)) {
+        if (++layers > 4) return vec4(accumulated, 0.0);
+        float alpha = max(reflectionHitAlpha, 0.0);
+        accumulated += throughput * shadedLinear * alpha;
+        throughput *= giPassTint * (reflectionHitAlpha < 0.0 ? reflectionGlassTint(hitWord) : vec3(1.0 - alpha));
+        origin = hitPos + direction * 0.01;
+        --bounce;
+        continue;
+    }
     if (bounce < 2 && giVoxelReflective(hitWord) && giReflectionTextureValid) {
         skyVisibility = min(skyVisibility, giVoxelSkyLight(hitWord));
         vec3 n = giHitNormal;

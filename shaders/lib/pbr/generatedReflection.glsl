@@ -66,6 +66,7 @@ vec3 pbrWorldRay(vec3 worldPos, vec3 geometryNormal, vec3 direction, float sky, 
     if (startWord != 0u && !giVoxelNonFull(startWord) && !giVoxelSeeThrough(startWord) && !giVoxelPlant(startWord)) return vec3(0.0);
     vec3 accumulated = vec3(0.0), throughput = vec3(1.0);
     float traveled = length(worldPos);
+    int layers = 0;
     for (int bounce = 0; bounce < 3; ++bounce) {
         ivec3 hitCell, hitFace; float hitDistance; uint hitWord;
         bool hit=voxelReflectionHit(origin,direction,hitCell,hitFace,hitDistance,hitWord);
@@ -83,6 +84,15 @@ vec3 pbrWorldRay(vec3 worldPos, vec3 geometryNormal, vec3 direction, float sky, 
         traveled += hitDistance;
         vec3 albedo = reflectionHitAlbedo(reflectionAtlas, hitFace, hitPos, hitWord, traveled * 2.0 / max(gbufferProjection[1][1] * viewHeight, 1.0));
         vec3 radiance = giHitRadianceWithAlbedo(hitCell, hitFace, hitPos, hitWord, mat3(gbufferModelViewInverse) * lightVec, 1.0, albedo);
+        if (giVoxelSeeThrough(hitWord)) {
+            if (++layers > 4) return accumulated;
+            float alpha = max(reflectionHitAlpha, 0.0);
+            accumulated += throughput * radiance * alpha;
+            throughput *= giPassTint * (reflectionHitAlpha < 0.0 ? reflectionGlassTint(hitWord) : vec3(1.0 - alpha));
+            origin = hitPos + direction * 0.01;
+            --bounce;
+            continue;
+        }
         // Off-screen generated conductor class; no new voxel allocation. Avoid tracing
         // extra rays for ordinary rough materials and for faint secondary lobes.
         if (bounce == 2 || !giVoxelReflective(hitWord) || roughness > 0.55 || !giReflectionTextureValid) {

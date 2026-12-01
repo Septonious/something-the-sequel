@@ -40,6 +40,13 @@ float voxelHitScreen(sampler2D depthSampler, vec3 hitPos, ivec3 hitFace, out vec
 uint reflectionQuadIndex = 0xffffffffu;
 vec2 reflectionQuadUV = vec2(0.0);
 
+vec3 reflectionGlassTint(uint word) {
+    vec3 glass = vec3((word >> 14u) & 127u, (word >> 7u) & 127u, word & 127u) / 127.0;
+    float peak = max(maxOf(glass), 0.001);
+    glass /= peak;
+    return glass * glass * mix(peak, 1.0, 1.0 - min(glass.r, min(glass.g, glass.b)));
+}
+
 bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec3 hitFace, out float hitDistance, out uint hitWord) {
 	vec3 directionSign = vec3(greaterThanEqual(direction, vec3(0.0))) * 2.0 - 1.0;
 	vec3 delta = 1.0 / max(abs(direction), vec3(0.00001));
@@ -135,10 +142,19 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 				if (passFloodfill.a > 1.5 && (passFloodfill.a < 199.5 || passFloodfill.a > 216.5)) {
                     // Do not render luminous voxels as cubes in specular rays.
                 } else if (passFloodfill.a > 199.5) {
-                    vec3 glass = vec3((hitWord >> 14u) & 127u, (hitWord >> 7u) & 127u, hitWord & 127u) / 127.0;
-                    float peak = max(maxOf(glass), 0.001);
-                    glass /= peak;
-                    giPassTint *= glass * glass * mix(peak, 1.0, 1.0 - min(glass.r, min(glass.g, glass.b)));
+                    if (giVoxelNonFull(hitWord)) giPassTint *= reflectionGlassTint(hitWord);
+                    else {
+                        uint behindWord = texelFetch(voxelGiSampler, cell + hitFace, 0).r;
+                        float behindId = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, cell + hitFace, 0).a : texelFetch(floodfillSampler, cell + hitFace, 0).a;
+
+                        if (!giVoxelSeeThrough(behindWord) || giVoxelNonFull(behindWord) || abs(behindId - passFloodfill.a) > 0.5) {
+                            hitCell = cell;
+                            giHitOwner = cell;
+                            giHitNormal = vec3(hitFace);
+
+                            return true;
+                        }
+                    }
                 }
 
 				continue;
