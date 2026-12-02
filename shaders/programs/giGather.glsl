@@ -1200,40 +1200,59 @@ void main() {
             if (nearFar.a > 8.0 && !any(isnan(nearFar))) historyFar.rgb += historyGi.rgb * clamp(dot(nearFar.rgb, luminance) / max(dot(texelFetch(colortex14, min(neighbourPixel, textureSize(colortex14, 0) - 1), 0).rgb, luminance), 0.000001), 0.0, 0.5);
         }
         float guideLuminance = uintBitsToFloat(guide.a);
-        ivec3 slotCells[3];
-        float slotWeights[3];
+        #ifdef GI_REUSE
+        float slotScale = reuseTurn ? 1.0 : 0.98;
+        #else
+        const float slotScale = 0.98;
+        #endif
+        ivec3 slotCell0 = giGuideCell(guide.x) + cellShift;
+        ivec3 slotCell1 = giGuideCell(guide.y) + cellShift;
+        ivec3 slotCell2 = giGuideCell(guide.z) + cellShift;
+        float slotWeight0 = giGuideWeight(guide.x) * slotScale;
+        float slotWeight1 = giGuideWeight(guide.y) * slotScale;
+        float slotWeight2 = giGuideWeight(guide.z) * slotScale;
         int weakest = 0;
-        int strongest = 0;
+        float weakestWeight = slotWeight0;
+        uint strongestCode = neighbour.x;
 
         if (isnan(guideLuminance) || isinf(guideLuminance)) guideLuminance = 0.0;
 
-        for (int i = 0; i < 3; i++) {
-            slotCells[i] = giGuideCell(guide[i]) + cellShift;
-            #ifdef GI_REUSE
-            slotWeights[i] = giGuideWeight(guide[i]) * (reuseTurn ? 1.0 : 0.98);
-            #else
-            slotWeights[i] = giGuideWeight(guide[i]) * 0.98;
-            #endif
+        if (slotWeight1 < weakestWeight) {
+            weakest = 1;
+            weakestWeight = slotWeight1;
+        }
+        if (slotWeight2 < weakestWeight) {
+            weakest = 2;
+            weakestWeight = slotWeight2;
+        }
+        if (giGuideWeight(neighbour.y) > giGuideWeight(strongestCode)) strongestCode = neighbour.y;
+        if (giGuideWeight(neighbour.z) > giGuideWeight(strongestCode)) strongestCode = neighbour.z;
 
-            if (slotWeights[i] < slotWeights[weakest]) weakest = i;
-            if (giGuideWeight(neighbour[i]) > giGuideWeight(neighbour[strongest])) strongest = i;
+        ivec3 strongestCell = giGuideCell(strongestCode) + cellShift;
+
+        if (temporalChange < 0.15 && giGuideWeight(strongestCode) > weakestWeight * 2.0 && strongestCell != slotCell0 && strongestCell != slotCell1 && strongestCell != slotCell2) {
+            float strongestWeight = giGuideWeight(strongestCode) * 0.25;
+
+            if (weakest == 0) {
+                slotCell0 = strongestCell;
+                slotWeight0 = strongestWeight;
+            } else if (weakest == 1) {
+                slotCell1 = strongestCell;
+                slotWeight1 = strongestWeight;
+            } else {
+                slotCell2 = strongestCell;
+                slotWeight2 = strongestWeight;
+            }
         }
 
-        ivec3 strongestCell = giGuideCell(neighbour[strongest]) + cellShift;
-
-        if (temporalChange < 0.15 && giGuideWeight(neighbour[strongest]) > slotWeights[weakest] * 2.0 && strongestCell != slotCells[0] && strongestCell != slotCells[1] && strongestCell != slotCells[2]) {
-            slotCells[weakest] = strongestCell;
-            slotWeights[weakest] = giGuideWeight(neighbour[strongest]) * 0.25;
-        }
-
-        vec3 boxLow[3];
-        vec3 boxHigh[3];
-        float boxTotals[3];
-        float boxWeights[3];
+        vec3 boxLow0 = vec3(0.0), boxLow1 = vec3(0.0), boxLow2 = vec3(0.0);
+        vec3 boxHigh0 = vec3(0.0), boxHigh1 = vec3(0.0), boxHigh2 = vec3(0.0);
+        float boxTotal0 = 0.0, boxTotal1 = 0.0, boxTotal2 = 0.0;
+        float boxWeight0 = 0.0, boxWeight1 = 0.0, boxWeight2 = 0.0;
+        float lampTarget0 = 0.0, lampTarget1 = 0.0, lampTarget2 = 0.0;
         float boxTotal = 0.0;
         float guideProbability = 0.0;
 
-        float lampTargets[3];
         float lampSum = 0.0;
         float lampTarget = 0.0;
         float lampBoxTotal = 0.0;
@@ -1255,32 +1274,54 @@ void main() {
         #endif
 
         for (int i = 0; i < 3; i++) {
-            boxTotals[i] = 0.0;
-            boxWeights[i] = 0.0;
-            lampTargets[i] = 0.0;
-            if (slotWeights[i] <= 0.0) continue;
+            ivec3 slotCell = i == 0 ? slotCell0 : (i == 1 ? slotCell1 : slotCell2);
+            float slotWeight = i == 0 ? slotWeight0 : (i == 1 ? slotWeight1 : slotWeight2);
 
+            if (slotWeight <= 0.0) continue;
+
+            vec3 slotLow, slotHigh;
             uint boxWord;
-            boxTotals[i] = giGuideBox(slotCells[i], origin, worldNormal, boxLow[i], boxHigh[i], boxWord);
-            lampTargets[i] = lampSearch && slotWeights[i] > 0.0 ? giLampTarget(slotCells[i], origin, boxTotals[i], boxWord) * mix(4.0, 1.0, localFactor) : 0.0;
-            boxWeights[i] = slotWeights[i] > 0.0 && boxTotals[i] > 0.0 && lampTargets[i] <= 0.0 ? slotWeights[i] : 0.0;
-            boxTotal += boxWeights[i];
-            lampSum += lampTargets[i];
+            float slotTotal = giGuideBox(slotCell, origin, worldNormal, slotLow, slotHigh, boxWord);
+            float slotTarget = lampSearch && slotWeight > 0.0 ? giLampTarget(slotCell, origin, slotTotal, boxWord) * mix(4.0, 1.0, localFactor) : 0.0;
+            float slotBoxWeight = slotWeight > 0.0 && slotTotal > 0.0 && slotTarget <= 0.0 ? slotWeight : 0.0;
 
-            if (lampTargets[i] > 0.0 && giRandom() * lampSum <= lampTargets[i]) {
-                lampCell = slotCells[i];
-                lampLow = boxLow[i];
-                lampHigh = boxHigh[i];
-                lampBoxTotal = boxTotals[i];
-                lampTarget = lampTargets[i];
+            boxTotal += slotBoxWeight;
+            lampSum += slotTarget;
+
+            if (i == 0) {
+                boxLow0 = slotLow;
+                boxHigh0 = slotHigh;
+                boxTotal0 = slotTotal;
+                boxWeight0 = slotBoxWeight;
+                lampTarget0 = slotTarget;
+            } else if (i == 1) {
+                boxLow1 = slotLow;
+                boxHigh1 = slotHigh;
+                boxTotal1 = slotTotal;
+                boxWeight1 = slotBoxWeight;
+                lampTarget1 = slotTarget;
+            } else {
+                boxLow2 = slotLow;
+                boxHigh2 = slotHigh;
+                boxTotal2 = slotTotal;
+                boxWeight2 = slotBoxWeight;
+                lampTarget2 = slotTarget;
+            }
+
+            if (slotTarget > 0.0 && giRandom() * lampSum <= slotTarget) {
+                lampCell = slotCell;
+                lampLow = slotLow;
+                lampHigh = slotHigh;
+                lampBoxTotal = slotTotal;
+                lampTarget = slotTarget;
             }
         }
 
         if (lampSearch && giLampsNear(origin)) {
             ivec3 gridCell = ivec3(origin) >> 4;
             ivec3 gridSize = ivec3(voxelVolumeSize) >> 4;
-            ivec3 drawnCells[giLampDraws];
-            vec2 drawnShares[giLampDraws];
+            ivec3 drawnCell0 = ivec3(0), drawnCell1 = ivec3(0);
+            vec2 drawnShare0 = vec2(0.0), drawnShare1 = vec2(0.0);
             float cellTotal = 0.0;
             int exactBudget = 8;
             int outerTurn = (frameCounter + int(gl_FragCoord.x) + int(gl_FragCoord.y) * 3) % 7;
@@ -1333,7 +1374,9 @@ void main() {
                         uint data = texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 1 + j, cell.yz), 0).r;
                         ivec3 drawnCell = ivec3(giLampPosition(data));
                         int guided = -1;
-                        for (int k=0;k<3;++k) if (lampTargets[k] > 0.0 && drawnCell == slotCells[k]) { guided=k; exactGuides |= 1<<k; }
+                        if (lampTarget0 > 0.0 && drawnCell == slotCell0) { guided=0; exactGuides |= 1; }
+                        if (lampTarget1 > 0.0 && drawnCell == slotCell1) { guided=1; exactGuides |= 2; }
+                        if (lampTarget2 > 0.0 && drawnCell == slotCell2) { guided=2; exactGuides |= 4; }
                         vec3 drawnLow, drawnHigh;
                         uint drawnWord;
                         float drawnTotal = giGuideBox(drawnCell, origin, worldNormal, drawnLow, drawnHigh, drawnWord);
@@ -1356,11 +1399,13 @@ void main() {
                 }
                 cellTotal += pickWeight;
 
-                for (int j = 0; j < giLampDraws; j++) {
-                    if (giRandom() * cellTotal <= pickWeight) {
-                        drawnCells[j] = cell;
-                        drawnShares[j] = vec2(cellWeight, cellCount);
-                    }
+                if (giRandom() * cellTotal <= pickWeight) {
+                    drawnCell0 = cell;
+                    drawnShare0 = vec2(cellWeight, cellCount);
+                }
+                if (giRandom() * cellTotal <= pickWeight) {
+                    drawnCell1 = cell;
+                    drawnShare1 = vec2(cellWeight, cellCount);
                 }
             }
 
@@ -1369,7 +1414,9 @@ void main() {
             // considered lamp was enumerated and no outer-phase lamp exists.
             if (masked && exactCount > 0 && cellTotal == 0.0 && exactSum > 0.0) {
                 int required=0;
-                for(int k=0;k<3;++k) if(lampTargets[k]>0.0) required |= 1<<k;
+                if(lampTarget0>0.0) required |= 1;
+                if(lampTarget1>0.0) required |= 2;
+                if(lampTarget2>0.0) required |= 4;
                 uint outerAll=0u;
                 for(int k=1;k<=4;++k) outerAll |= texelFetch(lightGridSampler,giLampMaskAddress(gridCell,k),0).r;
                 exactSparse = (exactGuides & required)==required && outerAll==0u;
@@ -1389,18 +1436,19 @@ void main() {
             }
             #endif
             for (int j = 0; j < giLampDraws && cellTotal > 0.0; j++) {
-                ivec3 cell = drawnCells[j];
-                int stored = int(min(drawnShares[j].y, 15.0));
+                ivec3 cell = j == 0 ? drawnCell0 : drawnCell1;
+                vec2 drawnShare = j == 0 ? drawnShare0 : drawnShare1;
+                int stored = int(min(drawnShare.y, 15.0));
                 uint data = texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 1 + min(int(giRandom() * float(stored)), stored - 1), cell.yz), 0).r;
                 ivec3 drawnCell = ivec3(data & 1023u, (data >> 10u) & 1023u, (data >> 20u) & 1023u);
 
-                if ((lampTargets[0] > 0.0 && drawnCell == slotCells[0]) || (lampTargets[1] > 0.0 && drawnCell == slotCells[1]) || (lampTargets[2] > 0.0 && drawnCell == slotCells[2])) continue;
+                if ((lampTarget0 > 0.0 && drawnCell == slotCell0) || (lampTarget1 > 0.0 && drawnCell == slotCell1) || (lampTarget2 > 0.0 && drawnCell == slotCell2)) continue;
 
                 vec3 drawnLow, drawnHigh;
                 uint drawnWord;
                 float drawnTotal = giGuideBox(drawnCell, origin, worldNormal, drawnLow, drawnHigh, drawnWord);
                 float drawnTarget = giLampTarget(drawnCell, origin, drawnTotal, drawnWord);
-                float drawnWeight = drawnTarget * cellTotal * drawnShares[j].y / (drawnShares[j].x * float(giLampDraws));
+                float drawnWeight = drawnTarget * cellTotal * drawnShare.y / (drawnShare.x * float(giLampDraws));
 
                 lampSum += drawnWeight;
 
@@ -1465,7 +1513,11 @@ void main() {
             sampleWeight = cosinePdf * lampSum / (lampDensity * lampTarget * lampChance);
             if (exactSparse && cosinePdf > 0.0) {
                 float boxDensity=0.0;
-                if (guideProbability>0.0) for(int j=0;j<3;++j) if(boxWeights[j]>0.0) boxDensity+=boxWeights[j]*giGuideDensity(origin,direction,boxLow[j],boxHigh[j],boxTotals[j]);
+                if (guideProbability>0.0) {
+                    if(boxWeight0>0.0) boxDensity+=boxWeight0*giGuideDensity(origin,direction,boxLow0,boxHigh0,boxTotal0);
+                    if(boxWeight1>0.0) boxDensity+=boxWeight1*giGuideDensity(origin,direction,boxLow1,boxHigh1,boxTotal1);
+                    if(boxWeight2>0.0) boxDensity+=boxWeight2*giGuideDensity(origin,direction,boxLow2,boxHigh2,boxTotal2);
+                }
                 float otherPdf=guideProbability>0.0 ? mix(cosinePdf,boxDensity/boxTotal,guideProbability) : cosinePdf;
                 sampleWeight=cosinePdf/max(lampChance*(lampTarget/lampSum)*lampDensity+(1.0-lampChance)*otherPdf,1e-12);
             }
@@ -1475,18 +1527,26 @@ void main() {
 
             if (giRandom() < guideProbability) {
                 float pick = giRandom() * boxTotal;
+                vec3 chosenLow = vec3(0.0);
+                vec3 chosenHigh = vec3(0.0);
+                float chosenTotal = 0.0;
 
                 for (int i = 0; i < 3; i++) {
-                    if (boxWeights[i] <= 0.0) continue;
+                    float slotBoxWeight = i == 0 ? boxWeight0 : (i == 1 ? boxWeight1 : boxWeight2);
+
+                    if (slotBoxWeight <= 0.0) continue;
 
                     chosen = i;
+                    chosenLow = i == 0 ? boxLow0 : (i == 1 ? boxLow1 : boxLow2);
+                    chosenHigh = i == 0 ? boxHigh0 : (i == 1 ? boxHigh1 : boxHigh2);
+                    chosenTotal = i == 0 ? boxTotal0 : (i == 1 ? boxTotal1 : boxTotal2);
 
-                    if (pick < boxWeights[i]) break;
+                    if (pick < slotBoxWeight) break;
 
-                    pick -= boxWeights[i];
+                    pick -= slotBoxWeight;
                 }
 
-                chosenDensity = giGuideAim(origin, boxLow[chosen], boxHigh[chosen], boxTotals[chosen], point, direction);
+                chosenDensity = giGuideAim(origin, chosenLow, chosenHigh, chosenTotal, point, direction);
             }
 
             float facing = max(dot(worldNormal, direction), 0.0);
@@ -1494,7 +1554,9 @@ void main() {
             float boxDensity = 0.0;
 
             for (int i = 0; i < 3; i++) {
-                if (boxWeights[i] > 0.0) boxDensity += boxWeights[i] * (i == chosen ? chosenDensity : giGuideDensity(origin, direction, boxLow[i], boxHigh[i], boxTotals[i]));
+                float slotBoxWeight = i == 0 ? boxWeight0 : (i == 1 ? boxWeight1 : boxWeight2);
+
+                if (slotBoxWeight > 0.0) boxDensity += slotBoxWeight * (i == chosen ? chosenDensity : giGuideDensity(origin, direction, i == 0 ? boxLow0 : (i == 1 ? boxLow1 : boxLow2), i == 0 ? boxHigh0 : (i == 1 ? boxHigh1 : boxHigh2), i == 0 ? boxTotal0 : (i == 1 ? boxTotal1 : boxTotal2)));
             }
 
             insideBox = boxDensity > 0.0;
@@ -1684,19 +1746,32 @@ void main() {
         const float traceStep = 1.0;
         #endif
 
-        weakest = slotWeights[1] < slotWeights[0] ? 1 : 0;
-        weakest = slotWeights[2] < slotWeights[weakest] ? 2 : weakest;
+        weakest = slotWeight1 < slotWeight0 ? 1 : 0;
+        weakestWeight = weakest == 1 ? slotWeight1 : slotWeight0;
+
+        if (slotWeight2 < weakestWeight) {
+            weakest = 2;
+            weakestWeight = slotWeight2;
+        }
 
         if (candidateWeight > 0.0) {
-            if (slotWeights[0] > 0.0 && candidateCell == slotCells[0]) {
-                slotWeights[0] += candidateWeight;
-            } else if (slotWeights[1] > 0.0 && candidateCell == slotCells[1]) {
-                slotWeights[1] += candidateWeight;
-            } else if (slotWeights[2] > 0.0 && candidateCell == slotCells[2]) {
-                slotWeights[2] += candidateWeight;
-            } else if (giRandom() * (slotWeights[weakest] + candidateWeight) < candidateWeight) {
-                slotCells[weakest] = candidateCell;
-                slotWeights[weakest] = candidateWeight;
+            if (slotWeight0 > 0.0 && candidateCell == slotCell0) {
+                slotWeight0 += candidateWeight;
+            } else if (slotWeight1 > 0.0 && candidateCell == slotCell1) {
+                slotWeight1 += candidateWeight;
+            } else if (slotWeight2 > 0.0 && candidateCell == slotCell2) {
+                slotWeight2 += candidateWeight;
+            } else if (giRandom() * (weakestWeight + candidateWeight) < candidateWeight) {
+                if (weakest == 0) {
+                    slotCell0 = candidateCell;
+                    slotWeight0 = candidateWeight;
+                } else if (weakest == 1) {
+                    slotCell1 = candidateCell;
+                    slotWeight1 = candidateWeight;
+                } else {
+                    slotCell2 = candidateCell;
+                    slotWeight2 = candidateWeight;
+                }
             }
         }
 
@@ -1754,9 +1829,13 @@ void main() {
         uvec4 guideState = uvec4(0u, 0u, 0u, floatBitsToUint(guideSample) & ~7u);
 
         for (int i = 0; i < 3; i++) {
-            guideState[i] = giGuidePack(slotCells[i], slotWeights[i], giRandom());
+            uint slotCode = giGuidePack(i == 0 ? slotCell0 : (i == 1 ? slotCell1 : slotCell2), i == 0 ? slotWeight0 : (i == 1 ? slotWeight1 : slotWeight2), giRandom());
 
-            if (inVolume && guideState[i] != 0u && giCellEmits(giGuideCell(guideState[i]))) guideState.a |= 1u << uint(i);
+            if (i == 0) guideState.x = slotCode;
+            else if (i == 1) guideState.y = slotCode;
+            else guideState.z = slotCode;
+
+            if (inVolume && slotCode != 0u && giCellEmits(giGuideCell(slotCode))) guideState.a |= 1u << uint(i);
         }
 
         imageStore(gi_guide_img, guidePixel + guideWrite, inVolume ? guideState : uvec4(0u));
