@@ -105,7 +105,9 @@ uniform mat4 shadowModelView;
 void main() {
     vec4 albedoTexture = texture2D(texture, texCoord);
     vec4 albedo = albedoTexture * color;
+    #ifndef GBUFFERS_TERRAIN_SOLID
     if (!(albedo.a > 0.1)) discard;
+    #endif
 
     vec2 lightmap = clamp(lmCoord, vec2(0.0), vec2(1.0));
     vec3 newNormal = normal;
