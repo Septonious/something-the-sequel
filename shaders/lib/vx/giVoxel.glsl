@@ -127,11 +127,23 @@ void updateVoxelGi(int blockId, float skyLight) {
 
 		if (texture2DLod(tex, uvLow + uvSize * 0.5, 4.0).a <= 0.99) {
 			alphaMask = uvec2(0u);
+			vec2 atlasTexels = vec2(textureSize(tex, 0));
 
-			for (int i = 0; i < 64; i++) {
-				uint texelBit = uint(texture2DLod(tex, uvLow + uvSize * (vec2(i % 8, i / 8) + 0.5) / 8.0, 0.0).a >= 0.1) << uint(i & 31);
+			if (all(lessThan(abs(uvSize * atlasTexels - 8.0), vec2(0.01)))) {
+				for (int i = 0; i < 16; i++) {
+					ivec2 block = ivec2(i & 3, i >> 2);
+					uvec4 opaque = uvec4(greaterThanEqual(textureGather(tex, uvLow + vec2(block * 2 + 1) / atlasTexels, 3), vec4(0.1)));
+					int bit = (block.x * 2 + block.y * 16) & 31;
+					uint blockBits = (opaque.w << uint(bit)) | (opaque.z << uint(bit + 1)) | (opaque.x << uint(bit + 8)) | (opaque.y << uint(bit + 9));
 
-				if (i < 32) alphaMask.x |= texelBit; else alphaMask.y |= texelBit;
+					if (block.y < 2) alphaMask.x |= blockBits; else alphaMask.y |= blockBits;
+				}
+			} else {
+				for (int i = 0; i < 64; i++) {
+					uint texelBit = uint(texture2DLod(tex, uvLow + uvSize * (vec2(i % 8, i / 8) + 0.5) / 8.0, 0.0).a >= 0.1) << uint(i & 31);
+
+					if (i < 32) alphaMask.x |= texelBit; else alphaMask.y |= texelBit;
+				}
 			}
 		}
 
