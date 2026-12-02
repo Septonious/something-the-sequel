@@ -6,9 +6,12 @@
 
 // VSH Data //
 in vec4 color;
+in vec2 texCoord;
+#ifndef SHADOW_TERRAIN_OPAQUE
 in vec3 worldPos;
-in vec2 texCoord, lmCoord;
+in vec2 lmCoord;
 flat in int mat;
+#endif
 
 // Uniforms //
 #ifdef WATER_CAUSTICS
@@ -36,8 +39,9 @@ float eBS = eyeBrightnessSmooth.y / 240.0;
 void main() {
     vec4 albedo = texture2D(tex, texCoord) * color;
 
+	#ifndef SHADOW_TERRAIN_OPAQUE
 	float tintedGlass = float(mat >= 10201 && mat <= 10216);
-	float skyLightMap = lmCoord.y;
+	#endif
 
 	if (albedo.a < 0.01) discard;
 
@@ -46,7 +50,7 @@ void main() {
 	albedo.rgb *= albedo.rgb;
 	albedo.rgb *= 1.0 - pow32(albedo.a);
 
-	#ifdef WATER_CAUSTICS
+	#if defined WATER_CAUSTICS && !defined SHADOW_TERRAIN_OPAQUE
 	if (mat == 10001 && lmCoord.y >= 0.99){
 		float caustics = getWaterCaustics(worldPos + cameraPosition);
         albedo.rgb = mix(vec3(1.0), pow(waterColorSqrt, vec3(0.75)), 0.25 + 0.75 * caustics);
@@ -54,7 +58,9 @@ void main() {
 	}
 	#endif
 
+	#ifndef SHADOW_TERRAIN_OPAQUE
 	if (tintedGlass > 0.5 && albedo.a < 0.35) discard;
+	#endif
 	#endif
 	
 	gl_FragData[0] = albedo;
@@ -68,9 +74,16 @@ void main() {
 
 // VSH Data //
 out vec4 color;
+out vec2 texCoord;
+#ifdef SHADOW_TERRAIN_OPAQUE
+vec3 worldPos;
+vec2 lmCoord;
+int mat;
+#else
 out vec3 worldPos;
-out vec2 texCoord, lmCoord;
+out vec2 lmCoord;
 flat out int mat;
+#endif
 
 // Uniforms //
 #ifdef VX_SUPPORT
