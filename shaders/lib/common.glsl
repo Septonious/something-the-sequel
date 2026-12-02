@@ -206,6 +206,7 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define GI_REUSE_FILTER_NORMAL
 #define GI_SHARED_REFLECTIONS
 #define GI_CACHE_SAMPLES 2 //[1 2 4]
+#define GI_QUAD_REFRESH 4 //[1 2 4 8]
 #define REFLECTION_CAPTURE_RESOLUTION 256 //[256 512]
 #define GI_FALLBACK_STRENGTH 2.00 //[1.00 1.50 2.00 2.50 3.00]
 #define GI_RAY_STEPS 32 //[16 24 32 48 64]

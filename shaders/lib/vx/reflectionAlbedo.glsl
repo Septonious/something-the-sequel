@@ -8,7 +8,7 @@ vec3 reflectionHitAlbedo(sampler2D atlas, ivec3 face, vec3 hitPos, uint word, fl
     bool tinted = false;
     if (reflectionQuadIndex != 0xffffffffu) {
         uint index = reflectionQuadIndex;
-        ivec3 address = ivec3(int(index & 63u) * GI_QUAD_STRIDE, int((index >> 6u) & 63u), int(index >> 12u));
+        ivec3 address = ivec3(int(index & 63u) * GI_QUAD_STRIDE, int((index >> 6u) & 63u), int(index >> 12u) + giQuadHalf(frameCounter + GI_QUAD_REFRESH));
         uint lo = texelFetch(quadHashSampler, address + ivec3(13, 0, 0), 0).r;
         uint hi = texelFetch(quadHashSampler, address + ivec3(14, 0, 0), 0).r;
         low = vec2(lo & 65535u, lo >> 16u);

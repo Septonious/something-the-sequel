@@ -1,4 +1,5 @@
 #include "/lib/common.glsl"
+#include "/lib/vx/giVoxel.glsl"
 
 layout (local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 
@@ -18,9 +19,10 @@ layout(r32ui) uniform uimage3D light_grid_img;
 #define GI_LAMP_MASK_BUILD
 #include "/lib/vx/giLampMask.glsl"
 #endif
+uniform vec3 cameraPosition;
 #ifdef GI_EDIT_RECOVERY
 layout(r16f) uniform image3D gi_reactive_img;
-uniform vec3 cameraPosition, previousCameraPosition;
+uniform vec3 previousCameraPosition;
 #endif
 layout(rgba32ui) uniform uimage3D quad_pool_img;
 
@@ -33,6 +35,12 @@ layout(std430, binding = 1) buffer giWantedList {
 	uint giWantedBits[];
 };
 
+#if GI_QUAD_REFRESH > 1
+layout(std430, binding = 3) buffer giQuadAnchors {
+	ivec4 giQuadAnchor[2];
+};
+#endif
+
 uniform int frameCounter;
 
 const int giWantedWords = VOXEL_VOLUME_SIZE * VOXEL_VOLUME_SIZE * (VOXEL_VOLUME_SIZE / 2) / 32;
@@ -43,7 +51,7 @@ shared uint linkInnerMask[4];
 
 void main() {
 	ivec3 slot = ivec3(gl_GlobalInvocationID);
-	ivec3 base = ivec3(slot.x * GI_QUAD_STRIDE, slot.yz);
+	ivec3 base = ivec3(slot.x * GI_QUAD_STRIDE, slot.y, slot.z + giQuadHalf(frameCounter + GI_QUAD_REFRESH));
 
 	if (slot == ivec3(0)) surfaceDispatch = uvec4(0u, 1u, 1u, 0u);
 
@@ -143,6 +151,12 @@ void main() {
 
 	if ((frameCounter & 31) == 0 && slotIndex < giWantedWords) giWantedBits[((frameCounter >> 5) & 1) * giWantedWords + slotIndex] = 0u;
 
+	#if GI_QUAD_REFRESH > 1
+	ivec4 quadAnchor = giQuadAnchor[(frameCounter / GI_QUAD_REFRESH + 1) & 1];
+
+	if (quadAnchor.w == 0) return;
+	#endif
+
 	if (texelFetch(quadHashSampler, base, 0).r == 0u) return;
 
 	uint corner = texelFetch(quadHashSampler, base + ivec3(2, 0, 0), 0).r;
@@ -154,6 +168,10 @@ void main() {
 	ivec3 cell = ivec3(cellIndex % VOXEL_VOLUME_SIZE, (cellIndex / VOXEL_VOLUME_SIZE) % (VOXEL_VOLUME_SIZE / 2), cellIndex / (VOXEL_VOLUME_SIZE * (VOXEL_VOLUME_SIZE / 2)));
 	uint index = uint(slot.x + slot.y * 64 + slot.z * 4096);
 	if (cell.z >= VOXEL_VOLUME_SIZE) return;
+	#if GI_QUAD_REFRESH > 1
+	cell += quadAnchor.xyz - ivec3(floor(cameraPosition));
+	if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(VOXEL_VOLUME_SIZE, VOXEL_VOLUME_SIZE / 2, VOXEL_VOLUME_SIZE)))) return;
+	#endif
 	ivec3 pointA = ivec3(corner & 63u, (corner >> 6u) & 63u, (corner >> 12u) & 63u);
 	ivec3 pointB = ivec3(edgeA & 63u, (edgeA >> 6u) & 63u, (edgeA >> 12u) & 63u);
 	ivec3 pointC = ivec3(edgeB & 63u, (edgeB >> 6u) & 63u, (edgeB >> 12u) & 63u);

@@ -47,7 +47,7 @@ bool giQuadOpen(uint index, uint flags, vec2 point) {
 
 	ivec2 grid = clamp(ivec2(uv * 16.0), ivec2(0), ivec2(15));
 	int bit = (grid.x & 7) + (grid.y & 7) * 8;
-	uint mask = texelFetch(quadHashSampler, ivec3(int(index & 63u) * GI_QUAD_STRIDE + 5 + (grid.x >> 3) * 2 + (grid.y >> 3) * 4 + (bit >> 5), int((index >> 6u) & 63u), int(index >> 12u)), 0).r;
+	uint mask = texelFetch(quadHashSampler, ivec3(int(index & 63u) * GI_QUAD_STRIDE + 5 + (grid.x >> 3) * 2 + (grid.y >> 3) * 4 + (bit >> 5), int((index >> 6u) & 63u), int(index >> 12u) + giQuadHalf(frameCounter + GI_QUAD_REFRESH)), 0).r;
 
 	return ((mask >> uint(bit & 31)) & 1u) != 0u;
 }

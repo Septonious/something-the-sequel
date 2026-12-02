@@ -26,6 +26,14 @@ vec3 giVoxelAlbedo(uint word) {
 	return pow(albedo, vec3(2.2));
 }
 
+int giQuadHalf(int frame) {
+	#if GI_QUAD_REFRESH > 1
+	return ((frame / GI_QUAD_REFRESH) & 1) * (VOXEL_VOLUME_SIZE == 256 ? 256 : (VOXEL_VOLUME_SIZE == 192 ? 128 : 64));
+	#else
+	return 0;
+	#endif
+}
+
 #ifdef WORLD_SPACE_REFLECTIONS
 ivec3 giFaceLightAddress(ivec3 cell) {
 	return ivec3(VOXEL_VOLUME_SIZE * 6 + VOXEL_VOLUME_SIZE / 32 + cell.x, cell.yz);
@@ -56,6 +64,12 @@ void giWriteVoxelWord(ivec3 cell, uint word) {
 }
 
 const uint giQuadSlots = VOXEL_VOLUME_SIZE == 256 ? 1048576u : (VOXEL_VOLUME_SIZE == 192 ? 524288u : 262144u);
+
+#if GI_QUAD_REFRESH > 1
+layout(std430, binding = 3) buffer giQuadAnchors {
+	ivec4 giQuadAnchor[2];
+};
+#endif
 
 uint giHash(uint value) {
 	value ^= value >> 16u;
@@ -103,8 +117,18 @@ void updateVoxelGi(int blockId, float skyLight) {
 	ivec3 previousCell = cell + ivec3(floor(cameraPosition) - floor(previousCameraPosition));
 	int quadVertex = (gl_VertexID - gl_BaseVertexARB) & 3;
 	uint shape = 0u;
+	#if GI_QUAD_REFRESH > 1
+	ivec3 quadBlock = cell + ivec3(floor(cameraPosition));
+	ivec4 quadAnchor = giQuadAnchor[(frameCounter / GI_QUAD_REFRESH) & 1];
+	ivec3 quadCell = quadBlock - quadAnchor.xyz;
+	ivec3 quadSection = quadBlock >> 4;
+	bool quadTurn = quadAnchor.w != 0 && ((quadSection.x + quadSection.y * 3 + quadSection.z * 5 + frameCounter) & (GI_QUAD_REFRESH - 1)) == 0 && all(greaterThanEqual(quadCell, ivec3(0))) && all(lessThan(quadCell, ivec3(voxelVolumeSize)));
+	#else
+	ivec3 quadCell = cell;
+	const bool quadTurn = true;
+	#endif
 
-	if (!plant && all(lessThan(cell, ivec3(voxelVolumeSize))) && all(greaterThanEqual(previousCell, ivec3(0))) && all(lessThan(previousCell, ivec3(voxelVolumeSize)))) {
+	if (quadTurn && !plant && all(lessThan(cell, ivec3(voxelVolumeSize))) && all(greaterThanEqual(previousCell, ivec3(0))) && all(lessThan(previousCell, ivec3(voxelVolumeSize)))) {
 		shape = texelFetch(voxelShapeSampler, previousCell + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), 0).r;
 	}
 
@@ -112,8 +136,8 @@ void updateVoxelGi(int blockId, float skyLight) {
     // quads. Register the whole quad in the current frame; a previous-frame
     // shape tag is not sufficient after placement or a camera-cell shift.
     bool thinLamp = blockId == 10005 || blockId == 10006 || blockId == 10007 || blockId == 10083 || blockId == 10084;
-    if (shape == uint((frameCounter + 254) % 255 + 1) || thinLamp || (modeledLamp && !corner)) {
-		uint cellIndex = uint(cell.x + (cell.y + cell.z * (VOXEL_VOLUME_SIZE / 2)) * VOXEL_VOLUME_SIZE);
+    if (quadTurn && (shape == uint((frameCounter + 254) % 255 + 1) || thinLamp || (modeledLamp && !corner))) {
+		uint cellIndex = uint(quadCell.x + (quadCell.y + quadCell.z * (VOXEL_VOLUME_SIZE / 2)) * VOXEL_VOLUME_SIZE);
 		uint quadId = uint(gl_VertexID - quadVertex) + uint(renderStage) * 0x9e3779b9u;
 		uint keyA = giHash(quadId + giHash(cellIndex)) | 1u;
 		uint keyB = giHash(cellIndex + giHash(quadId ^ 0x85ebca6bu)) | 1u;
@@ -148,7 +172,7 @@ void updateVoxelGi(int blockId, float skyLight) {
 		}
 
 		for (int i = 0; i < 16 && (quadVertex != 2 || alphaMask != uvec2(0xFFFFFFFFu)); i++) {
-			ivec3 base = ivec3(int(slot & 63u) * GI_QUAD_STRIDE, int((slot >> 6u) & 63u), int(slot >> 12u));
+			ivec3 base = ivec3(int(slot & 63u) * GI_QUAD_STRIDE, int((slot >> 6u) & 63u), int(slot >> 12u) + giQuadHalf(frameCounter));
 			uint owner = imageAtomicCompSwap(quad_hash_img, base, 0u, keyA);
 
 			if (owner == 0u || owner == keyA) {
