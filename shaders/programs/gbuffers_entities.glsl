@@ -224,7 +224,7 @@ void main() {
     /* RENDERTARGETS: 0,9,10,11,13,4 */
     #endif
     int flags = MATERIAL_ENTITY | (smoothness > 0.0 ? MATERIAL_F0 : 0);
-    writeOpaqueMaterial(albedo,newNormal,normal,lightmap,color.a,pow2(color.a),emission,smoothness,metalness,subsurface,flags,marker,packedEmission,reflectionData);
+    writeOpaqueMaterial(albedo,newNormal,normal,lightmap,color.a,pow2(color.a),emission,smoothness,metalness,subsurface,flags,marker,packedEmission,0.0,reflectionData);
     #endif
 }
 

@@ -62,6 +62,9 @@ uniform sampler2D colortex6;
 
 #ifdef SOLAS_DEFERRED_LIGHTING
 uniform sampler2D colortex4, colortex9, colortex10, colortex11, colortex13;
+#if defined GENERATED_MATERIAL_DATA && !defined GI
+uniform sampler2D colortex7;
+#endif
 uniform vec4 lightningBoltPosition;
 uniform mat4 shadowProjection, shadowModelView;
 #if defined VX_SUPPORT && !defined GI
@@ -159,6 +162,9 @@ uniform mat4 gbufferProjectionInverse;
 #endif
 
 #ifdef SOLAS_DEFERRED_LIGHTING
+#ifdef GENERATED_MATERIAL_DATA
+#include "/lib/pbr/generatedMaterialData.glsl"
+#endif
 #include "/lib/lighting/opaqueMaterial.glsl"
 #include "/lib/util/transformMacros.glsl"
 #include "/lib/util/ToShadow.glsl"
@@ -208,6 +214,9 @@ void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec3 color = texelFetch(colortex0, pixel, 0).rgb;
     vec4 resolvedSurface = vec4(0.0), resolvedReceptor = vec4(0.0);
+    #ifdef GENERATED_MATERIAL_DATA
+    vec4 reflectionOut = texelFetch(colortex7, pixel, 0);
+    #endif
     #ifdef GI
          color = max(color, vec3(0.0));
     #endif
@@ -312,6 +321,14 @@ void main() {
         vec3 linearColor;
         if (materialIsOpaque(stagedNormal)) {
             OpaqueMaterial surface = materialDecode(stagedNormal,texelFetch(colortex10,pixel,0).rgb,stagedMeta,stagedLight);
+            #ifdef GENERATED_MATERIAL_DATA
+            if ((surface.flags & 3) == MATERIAL_TERRAIN) {
+                reflectionOut = pbrEncodeTerrain(materialSafeNormal(surface.shadingNormal),materialSafeNormal(mat3(gbufferModelViewInverse)*surface.geometryNormal),surface.smoothness,surface.lightmap.y,pbrF0(color,surface.metalness),surface.puddle);
+                #ifndef WORLD_SPACE_REFLECTIONS
+                surface.metalness = 0.0;
+                #endif
+            }
+            #endif
             linearColor = resolveOpaqueSurface(color,texCoord,z0,surfaceView,surfaceWorld,surface,stagedMeta,
                 resolvedSurface,resolvedReceptor,directContribution,occludableContribution);
         } else {
@@ -529,11 +546,21 @@ void main() {
     // Marker/emission in colortex11 already have the final representation.
     // Only the moving-light pass needs the full-resolution diffuse receptor later.
     #if defined GI && defined GI_DYNAMIC_LIGHTS
+    #ifdef GENERATED_MATERIAL_DATA
+    /* RENDERTARGETS: 0,4,5,6,13,9,7 */
+    gl_FragData[6]=reflectionOut;
+    #else
     /* RENDERTARGETS: 0,4,5,6,13,9 */
+    #endif
     gl_FragData[4]=resolvedReceptor;
     gl_FragData[5]=vec4(0.0);
     #else
+    #ifdef GENERATED_MATERIAL_DATA
+    /* RENDERTARGETS: 0,4,5,6,9,7 */
+    gl_FragData[5]=reflectionOut;
+    #else
     /* RENDERTARGETS: 0,4,5,6,9 */
+    #endif
     gl_FragData[4]=vec4(0.0);
     #endif
     gl_FragData[0].rgb = color;

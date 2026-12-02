@@ -193,7 +193,7 @@ void main() {
     #else
     /* RENDERTARGETS: 0,9,10,11,13,4 */
     #endif
-    writeOpaqueMaterial(albedo,newNormal,normal,lightmap,color.a,pow2(color.a),emission,0.0,0.0,subsurface,flags,0.0,packedEmission,vec4(0.0));
+    writeOpaqueMaterial(albedo,newNormal,normal,lightmap,color.a,pow2(color.a),emission,0.0,0.0,subsurface,flags,0.0,packedEmission,0.0,vec4(0.0));
     #endif
 }
 

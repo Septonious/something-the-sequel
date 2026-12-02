@@ -23,6 +23,7 @@ struct OpaqueMaterial {
     float vanillaAo;
     float emission;
     float smoothness;
+    float puddle;
     float metalness;
     float subsurface;
     int flags;
@@ -41,16 +42,21 @@ float materialFlags(int flags,float metalness) {
     uint m=uint(clamp(metalness,0.0,1.0)*2047.0+0.5);
     return float((m << 5u) | uint(flags & 31))/65535.0;
 }
+float materialSmoothness(float smoothness,float puddle) {
+    return float(uint(clamp(smoothness,0.0,1.0)*8191.0+0.5) | (uint(clamp(puddle,0.0,1.0)*7.0+0.5) << 13u))/65535.0;
+}
 OpaqueMaterial materialDecode(vec4 normals,vec3 parameters,vec4 metadata,vec4 lighting) {
     OpaqueMaterial m;
     uint bits=uint(metadata.b*65535.0+0.5);
+    uint smoothBits=uint(metadata.g*65535.0+0.5);
     m.shadingNormal=pbrOctDecode(normals.rg)*parameters.g;
     m.geometryNormal=pbrOctDecode(vec2(normals.b,-1.0-normals.a));
     m.lightmap=lighting.rg;
     m.vertexAlpha=lighting.b;
     m.vanillaAo=lighting.a;
     m.emission=parameters.r;
-    m.smoothness=metadata.g;
+    m.smoothness=float(smoothBits & 8191u)/8191.0;
+    m.puddle=float(smoothBits >> 13u)/7.0;
     m.metalness=float(bits >> 5u)/2047.0;
     m.subsurface=parameters.b;
     m.flags=int(bits & 31u);

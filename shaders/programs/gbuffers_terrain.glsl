@@ -1,4 +1,5 @@
 #define GBUFFERS_TERRAIN
+#define OPAQUE_TERRAIN_OUTPUT
 
 #include "/lib/common.glsl"
 
@@ -94,9 +95,6 @@ uniform mat4 shadowModelView;
 #ifdef GENERATED_NORMALS
 #include "/lib/pbr/generatedNormals.glsl"
 #endif
-#ifdef GENERATED_MATERIAL_DATA
-#include "/lib/pbr/generatedMaterialData.glsl"
-#endif
 #ifdef TAA
 #include "/lib/antialiasing/jitterPattern.glsl"
 #endif
@@ -173,13 +171,6 @@ void main() {
 	}
 	#endif
 
-    #ifdef GENERATED_MATERIAL_DATA
-    vec3 reflectance = pbrF0(albedo.rgb, metalness);
-    float reflectionSmoothness = smoothness;
-    #ifndef WORLD_SPACE_REFLECTIONS
-    metalness = 0.0;
-    #endif
-    #endif
     #if defined GI && defined GI_LABPBR_EMISSION
     // LabPBR alpha 255 is reserved; 0..254 is linear emission.
     float labEmission = texture2D(specular, texCoord).a * 255.0;
@@ -204,14 +195,8 @@ void main() {
     #endif
     int flags = MATERIAL_TERRAIN | (leaves > 0.5 ? MATERIAL_LEAF_OR_HEAD : 0)
         | (foliage > 0.5 ? MATERIAL_FOLIAGE : 0) | (f0 > 0.0 ? MATERIAL_F0 : 0);
-    vec4 reflectionData = vec4(0.0);
-    #ifdef GENERATED_MATERIAL_DATA
-    reflectionData = pbrEncodeTerrain(materialSafeNormal(newNormal),materialSafeNormal(mat3(gbufferModelViewInverse)*normal),reflectionSmoothness,lightmap.y,reflectance,puddle);
-    /* RENDERTARGETS: 0,9,10,11,13,7,4 */
-    #else
-    /* RENDERTARGETS: 0,9,10,11,13,4 */
-    #endif
-    writeOpaqueMaterial(albedo,newNormal,normal,lightmap,color.a,vanillaAo,emission,smoothness,metalness,subsurface,flags,marker,packedEmission,reflectionData);
+    /* RENDERTARGETS: 0,9,10,11,13 */
+    writeOpaqueMaterial(albedo,newNormal,normal,lightmap,color.a,vanillaAo,emission,smoothness,metalness,subsurface,flags,marker,packedEmission,puddle,vec4(0.0));
 }
 
 #endif
