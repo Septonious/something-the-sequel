@@ -33,7 +33,8 @@ layout(rgba32f) uniform image2D gi_far_img;
 uniform mat4 gbufferProjectionInverse;
 uniform mat4 gbufferModelViewInverse;
 
-uniform vec3 cameraPosition;
+uniform vec3 cameraPosition, previousCameraPosition;
+uniform mat4 gbufferModelView, gbufferPreviousModelView;
 
 #include "/lib/util/ToView.glsl"
 #include "/lib/vx/voxelization.glsl"
@@ -271,6 +272,37 @@ void main() {
                 float gradient=dot(slopeX,luma)*dot(slopeX,luma)*offsetVar.x+dot(slopeY,luma)*dot(slopeY,luma)*offsetVar.y;
                 float coherenceGate=smoothstep(0.5,2.0,gradient/max(neighborNoise,1e-8));
                 vec3 predicted=max(local.rgb-(slopeX*offsetMean.x+slopeY*offsetMean.y)*coherenceGate,vec3(0.0));
+                if (cameraPosition != previousCameraPosition || gbufferModelView != gbufferPreviousModelView) {
+                    vec3 ringSum = vec3(0.0);
+                    float ringLum = 0.0, ringLum2 = 0.0, ringCount = 0.0;
+                    for (int i = 0; i < 8; i++) {
+                        ivec2 ringOffset = i < 4 ? ivec2(i == 0 ? 3 : (i == 1 ? -3 : 0), i == 2 ? 3 : (i == 3 ? -3 : 0)) : ivec2((i & 1) == 0 ? 2 : -2, (i & 2) == 0 ? 2 : -2);
+                        ivec2 ringTap = pixel + ringOffset;
+                        if (any(lessThan(ringTap, ivec2(0))) || any(greaterThanEqual(ringTap, validSize))) continue;
+                        ivec2 ringLocal = ivec2(gl_LocalInvocationID.xy) + ringOffset;
+                        bool ringShared = giTileContains(ringLocal);
+                        int ringIndex = giTileIndex(ringLocal);
+                        vec4 ringSurface = ringShared ? giTileSurface[ringIndex] : texelFetch(colortex15, ringTap, 0);
+                        if (abs(ringSurface.g) < 0.5 || giStoredFace(ringSurface) != face || any(isnan(ringSurface)) || any(isinf(ringSurface))) continue;
+                        vec2 ringCoord = (vec2(ringTap) + 0.5) / giSize;
+                        vec3 ringPos = vec3(((giDepthCoord(ringCoord) - giJitterUV(frameCounter)) * 2.0 - 1.0) * viewScale * abs(ringSurface.r), -abs(ringSurface.r));
+                        if (abs(dot(ringPos - viewPos, normal)) >= 0.005 + abs(ringSurface.r) * 0.002) continue;
+                        vec4 ringGi = ringShared ? giTileLight[ringIndex] : imageLoad(gi_far_img, ringTap + scratch);
+                        if (any(isnan(ringGi)) || any(isinf(ringGi))) continue;
+                        float ringL = dot(ringGi.rgb, luma);
+                        ringSum += ringGi.rgb;
+                        ringLum += ringL;
+                        ringLum2 += ringL * ringL;
+                        ringCount += 1.0;
+                    }
+                    if (ringCount >= 6.0) {
+                        float ringMean = ringLum / ringCount;
+                        float ringSigma = sqrt(max(ringLum2 / ringCount - ringMean * ringMean, 0.0));
+                        float rise = mean - ringMean;
+                        float blob = smoothstep(0.03, 0.08, rise / max(ringMean, 1e-6)) * smoothstep(1.0, 2.0, rise / max(ringSigma, 1e-6)) * (1.0 - smoothstep(2.0, 4.0, rise / sqrt(max(centerNoise + meanVariance, 1e-8))));
+                        predicted = mix(predicted, ringSum / ringCount, blob);
+                    }
+                }
                 float deviation=abs(center-dot(predicted,luma));
                 float significant=smoothstep(2.0,4.0,deviation/sqrt(max(centerNoise+meanVariance,1e-8)));
                 float shrink=centerNoise/max(centerNoise+signal*1.5+meanVariance,1e-8);
