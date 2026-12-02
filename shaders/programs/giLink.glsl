@@ -119,9 +119,9 @@ void main() {
 	uint corner = texelFetch(quadHashSampler, base + ivec3(2, 0, 0), 0).r;
 	uint edgeA = texelFetch(quadHashSampler, base + ivec3(3, 0, 0), 0).r;
 	uint edgeB = texelFetch(quadHashSampler, base + ivec3(4, 0, 0), 0).r;
-	if ((edgeA & 0x80000000u) == 0u || (edgeB & 0xc0000000u) != 0xc0000000u) return;
-	uint uvFlags = corner >> 30u;
-	int cellIndex = int(((corner >> 18u) & 4095u) | (((edgeA >> 18u) & 2047u) << 12u));
+	if ((corner & edgeA & edgeB & 0x80000000u) == 0u) return;
+	uint uvFlags = (corner >> 29u) & 3u;
+	int cellIndex = int(((corner >> 18u) & 2047u) | (((edgeB >> 20u) & 1u) << 11u) | (((edgeA >> 18u) & 2047u) << 12u));
 	ivec3 cell = ivec3(cellIndex % VOXEL_VOLUME_SIZE, (cellIndex / VOXEL_VOLUME_SIZE) % (VOXEL_VOLUME_SIZE / 2), cellIndex / (VOXEL_VOLUME_SIZE * (VOXEL_VOLUME_SIZE / 2)));
 	uint index = uint(slot.x + slot.y * 64 + slot.z * 4096);
 	if (cell.z >= VOXEL_VOLUME_SIZE) return;

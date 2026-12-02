@@ -120,7 +120,7 @@ void updateVoxelGi(int blockId, float skyLight) {
 		uint slot = (keyA >> 1u) & (giQuadSlots - 1u);
 		uvec3 point = uvec3(clamp(floor((0.5 - midBlock / 64.0) * 32.0 + 0.5), 0.0, 32.0));
 		uint uvCorner = uint(gl_MultiTexCoord0.x > mc_midTexCoord.x) | (uint(gl_MultiTexCoord0.y > mc_midTexCoord.y) << 1u);
-		uint entry = point.x | (point.y << 6u) | (point.z << 12u) | ((quadVertex == 0 ? (cellIndex & 4095u) | (uvCorner << 12u) : (quadVertex == 1 ? (cellIndex >> 12u) | (uvCorner << 11u) : uvCorner)) << 18u);
+		uint entry = point.x | (point.y << 6u) | (point.z << 12u) | ((quadVertex == 0 ? (cellIndex & 2047u) | (uvCorner << 11u) : (quadVertex == 1 ? (cellIndex >> 12u) | (uvCorner << 11u) : uvCorner | (((cellIndex >> 11u) & 1u) << 2u))) << 18u) | 0x80000000u;
 		vec2 uvLow = min(gl_MultiTexCoord0.xy, mc_midTexCoord.xy);
 		vec2 uvSize = abs(mc_midTexCoord.xy - gl_MultiTexCoord0.xy);
 		uvec2 alphaMask = uvec2(0xFFFFFFFFu);
@@ -156,14 +156,7 @@ void updateVoxelGi(int blockId, float skyLight) {
 
 				if (owner == 0u || owner == keyB) {
 					// Publish vertex presence independently of the packed position (which may be zero).
-                    if (quadVertex == 0) {
-                        imageStore(quad_hash_img, base + ivec3(2, 0, 0), uvec4(entry));
-                        imageAtomicOr(quad_hash_img, base + ivec3(4, 0, 0), 0x40000000u);
-                    } else if (quadVertex == 1) {
-                        imageStore(quad_hash_img, base + ivec3(3, 0, 0), uvec4(entry | 0x80000000u));
-                    } else if (quadVertex == 3) {
-                        imageAtomicOr(quad_hash_img, base + ivec3(4, 0, 0), entry | 0x80000000u);
-                    }
+                    if (quadVertex != 2) imageStore(quad_hash_img, base + ivec3(2 + min(quadVertex, 2), 0, 0), uvec4(entry));
                     #ifdef WORLD_SPACE_REFLECTIONS
                     if (quadVertex == 0 && !head) {
                         vec2 otherUV = mc_midTexCoord.xy * 2.0 - gl_MultiTexCoord0.xy;
