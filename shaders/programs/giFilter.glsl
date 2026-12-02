@@ -29,8 +29,8 @@ void main() {
     vec2 viewSize = vec2(textureSize(depthtex0, 0));
     vec2 coord = (floor(texCoord * viewSize - 0.5) + 0.5) / viewSize;
     float z0 = texture2D(depthtex0, coord).r;
-    vec4 gi = texture2D(colortex14, texCoord);
-    vec4 surface = texture2D(colortex15, texCoord);
+    vec4 gi = texelFetch(colortex14, ivec2(gl_FragCoord.xy), 0);
+    vec4 surface = texelFetch(colortex15, ivec2(gl_FragCoord.xy), 0);
 
     #if GI_DEBUG == 12
     z0 = 1.0;
@@ -71,7 +71,8 @@ void main() {
             vec2 tapUV = tapView.xy / (-tapView.z * viewScale) * 0.5 + 0.5 + giJitterUV(frameCounter) + texCoord - coord;
             if (any(lessThan(tapUV, vec2(0.0))) || any(greaterThanEqual(tapUV, vec2(1.0)))) continue;
             vec2 tapCoord = (floor(tapUV * giSize) + 0.5) / giSize;
-            vec4 tapSurface = texture2D(colortex15, tapCoord);
+            ivec2 tapTexel = ivec2(floor(tapUV * giSize));
+            vec4 tapSurface = texelFetch(colortex15, tapTexel, 0);
 
             if (abs(tapSurface.g) < 0.5 || giStoredFace(tapSurface) != face || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;
 
@@ -81,7 +82,7 @@ void main() {
 
             if (weight <= 0.0) continue;
 
-            vec4 tapGi = texture2D(colortex14, tapCoord);
+            vec4 tapGi = texelFetch(colortex14, tapTexel, 0);
             if (any(isnan(tapGi)) || any(isinf(tapGi))) continue;
 
             gi += tapGi * weight;
