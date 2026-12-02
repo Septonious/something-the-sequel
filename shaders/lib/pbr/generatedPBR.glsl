@@ -12,7 +12,7 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
     smoothness += 0.03 * lAlbedo * (1.0 - float(subsurface > 0.0));
     #endif
 
-    if (material > 0) {
+    if ((material >= 3 && material <= 150) || (material >= 305 && material <= 312) || (material2 >= 298 && material2 <= 324)) {
     #include "/lib/pbr/blocks/amethyst_block.glsl"
     #include "/lib/pbr/blocks/amethyst.glsl"
     #include "/lib/pbr/blocks/anvil.glsl"
@@ -77,8 +77,10 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
     }
 
     #ifdef GENERATED_EMISSION
-    float vanillaMask = vanillaEmissionMask(material, albedo.rgb);
-    if (vanillaMask >= 0.0) emission = vanillaMask;
+    if (material >= 83 && material <= 150) {
+        float vanillaMask = vanillaEmissionMask(material, albedo.rgb);
+        if (vanillaMask >= 0.0) emission = vanillaMask;
+    }
     emission = clamp(emission, 0.0, 1.0);
     #else
     emission = 0.0;
