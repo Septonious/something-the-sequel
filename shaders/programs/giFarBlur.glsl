@@ -2,7 +2,7 @@
 #ifdef FSH
 /* RENDERTARGETS: 3 */
 #if defined GI && defined GI_FAR_COLOR_BLUR
-uniform sampler2D depthtex0, colortex11, colortex3;
+uniform sampler2D depthtex0, colortex11, colortex3, colortex0;
 uniform vec3 cameraPosition, previousCameraPosition;
 uniform int frameCounter;
 uniform mat4 gbufferProjectionInverse, gbufferModelViewInverse, gbufferProjection;
@@ -40,9 +40,16 @@ void main() {
     for(int y=lo.y;y<hi.y;++y) for(int x=lo.x;x<hi.x;++x) {
         ivec2 p=ivec2(x,y);
         vec4 data=texelFetch(colortex11,p,0);
-        if(!giFarVanillaSource(data.r)||!giEmissionValid(data.a)) continue;
-        vec3 emission=giUnpackEmission(data.a);
-        seed += emission / max(EMISSION_STRENGTH,0.001);
+        if(!giFarVanillaSource(data.r)) continue;
+        // The source classification is independent of the PBR emission mask.
+        // colortex0 is still unlit material albedo at this stage. Use it as
+        // a color seed if a vanilla emitter has no PBR radiance.
+        vec3 emission=giEmissionValid(data.a) ? giUnpackEmission(data.a) / max(EMISSION_STRENGTH,0.001) : vec3(0.0);
+        if(maxOf(emission)<=0.0) {
+            vec3 albedo=clamp(texelFetch(colortex0,p,0).rgb,vec3(0.0),vec3(1.0));
+            emission=pow(albedo,vec3(2.2));
+        }
+        seed += emission;
     }
     seed /= float(max((hi.x-lo.x)*(hi.y-lo.y),1));
     // Reproject the persistent field in the same manner as BSL. A sky sample

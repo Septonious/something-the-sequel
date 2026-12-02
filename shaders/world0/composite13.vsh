@@ -3,4 +3,4 @@
 #define VSH
 #define OVERWORLD
 
-#include "/programs/composite12.glsl"
+#include "/programs/bloomMerge.glsl"

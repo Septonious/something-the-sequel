@@ -185,17 +185,31 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define GI_SKY_INTENSITY 0.65 //[0.25 0.40 0.50 0.65 0.75 0.85 1.00]
 #define GI_SKY_SHADOW 1.00 //[0.00 0.10 0.20 0.30 0.40 0.50 0.60 0.70 0.80 0.90 1.00]
 #define GI_FAR_COLOR_BLUR
+//#define GI_FAR_MAPPED_SOURCES
 #define GI_PIXEL_EMISSION
 //#define GI_LABPBR_EMISSION
 #define GI_PARTICLE_LIGHTING
 #define GI_DYNAMIC_LIGHTS
 #define GI_FIREWORK_LIGHTS
-#define GI_RESOLUTION 2 //[1 2 4]
+#define GI_RESOLUTION 2 //[1 2 3 4]
 #define GI_RAY_RATE 1 //[1 2 4]
 #define GI_REUSE
 #define GI_BRICK_TRAVERSAL
 #define GI_TILED_FILTER
 #define GI_VOLUME_TILING
+#define GI_CACHE_RING
+#define GI_ADAPTIVE_RAYS
+#define GI_LAMP_MASK
+#define GI_MATERIAL_NORMALS
+#define GI_FAST_UPSAMPLE
+#define GI_COHERENT_RAYS
+#define GI_COMPACT_FILTER
+#define GI_FIXED_SPIRAL
+#define GI_PHASE_LAMP_MASK
+#define GI_REUSE_FILTER_NORMAL
+#define GI_SKY_HISTORY_SKIP
+#define GI_SETTLED_RAY_PERIOD 2 //[2 4]
+#define GI_SHARED_REFLECTIONS
 #define GI_CACHE_SAMPLES 2 //[1 2 4]
 #define REFLECTION_CAPTURE_RESOLUTION 256 //[256 512]
 #define GI_FALLBACK_STRENGTH 2.00 //[1.00 1.50 2.00 2.50 3.00]
@@ -205,9 +219,9 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define GI_LEAF_PASS 0.50 //[0.00 0.25 0.50 0.75 1.00]
 #define GI_CACHE_RANGE 0.20 //[0.00 0.10 0.20 0.30 0.40 0.50 0.75 1.00]
 // One additional word in each cleared light-grid cell holds the emitter edit bit.
-#define GI_LIGHT_STRIDE 21
+#define GI_LIGHT_STRIDE 17
 #define GI_EDIT_RECOVERY
-#define GI_DEBUG 0 //[0 1 2 3 4 5 6 7 8 9 11 12]
+#define GI_DEBUG 0 //[0 1 2 3 4 5 6 7 8 9 11 12 13 14 15]
 
 // Tonemap //
 #define TONEMAP_CONTRAST 2.8 //[1.0 1.2 1.4 1.6 1.8 2.0 2.2 2.4 2.6 2.8 3.0 3.2 3.4 3.6 3.8 4.0]
@@ -588,4 +602,17 @@ vec3 pow8(vec3 x) {return x*x*x*x*x*x*x*x;}
 #endif
 
 #ifdef GI_REUSE
+#endif
+#ifdef GI_CACHE_RING
+#if defined GI && !defined LPV_FOG
+#define GI_CACHE_RING_ACTIVE
+#endif
+#endif
+
+#ifdef GI_SHARED_REFLECTIONS
+#if defined GI && defined WORLD_SPACE_REFLECTIONS && defined GENERATED_SPECULAR && PBR_REFLECTION_SAMPLES == 1
+#define GI_SHARED_REFLECTIONS_ACTIVE
+#endif
+#endif
+#ifdef GI_ADAPTIVE_RAYS
 #endif

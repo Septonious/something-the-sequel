@@ -37,3 +37,4 @@ void updateVoxelMap(uint id) {
 	}
 }
 #endif
+#include "/lib/vx/giCacheAddress.glsl"

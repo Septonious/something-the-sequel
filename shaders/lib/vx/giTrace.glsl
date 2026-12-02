@@ -287,30 +287,21 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
 #ifndef GI_TRACE_VISIBILITY_ONLY
 // Main-branch light-grid packing.
+#ifdef GI_LAMP_MASK
+#include "/lib/vx/giLampMask.glsl"
+#endif
 uvec3 giLampPosition(uint key) { return uvec3(key & 1023u, (key >> 10u) & 1023u, (key >> 20u) & 1023u); }
 
 uint giLampCount(ivec3 cell) {
 	return texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE, cell.yz), 0).r & 0x7FFFFFFFu;
 }
 
-uvec4 giLampMask(ivec3 gridCell) {
-	if (any(lessThan(gridCell, ivec3(0))) || any(greaterThanEqual(gridCell, ivec3(voxelVolumeSize) >> 4))) return uvec4(0xFFFFFFFFu);
-
-	ivec3 base = ivec3(gridCell.x * GI_LIGHT_STRIDE + 17, gridCell.yz);
-
-	return uvec4(texelFetch(lightGridSampler, base, 0).r, texelFetch(lightGridSampler, base + ivec3(1, 0, 0), 0).r, texelFetch(lightGridSampler, base + ivec3(2, 0, 0), 0).r, texelFetch(lightGridSampler, base + ivec3(3, 0, 0), 0).r);
-}
-
-bool giLampMaskHas(uvec4 mask, ivec3 offset) {
-	int bit = (offset.x + 2) + (offset.y + 2) * 5 + (offset.z + 2) * 25;
-	uint word = bit < 32 ? mask.x : (bit < 64 ? mask.y : (bit < 96 ? mask.z : mask.w));
-
-	return ((word >> uint(bit & 31)) & 1u) != 0u;
-}
-
 bool giLampsNear(vec3 origin) {
 	ivec3 cell = ivec3(origin) >> 4;
 
+    #ifdef GI_LAMP_MASK
+    if (giLampMaskAvailable(cell)) return (giLampInnerMask(cell) >> 31u) != 0u;
+    #endif
 	return any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize) >> 4)) || (texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE, cell.yz), 0).r >> 31u) != 0u;
 }
 
@@ -320,8 +311,14 @@ float giBlockVisibility(vec3 origin) {
 	vec3 lightPos = vec3(0.0);
 	float weightSum = 0.0;
 
-	for (int i = 0; i < 27; i++) {
-		ivec3 cell = gridCell + ivec3(i % 3, (i / 3) % 3, i / 9) - 1;
+	#if defined GI_LAMP_MASK && defined GI_PHASE_LAMP_MASK
+    uint candidates = giLampMaskAvailable(gridCell) ? giLampInnerMask(gridCell) & 0x07ffffffu : 0x07ffffffu;
+    while (candidates != 0u) {
+        int i = findLSB(candidates); candidates &= candidates - 1u;
+    #else
+    for (int i = 0; i < 27; i++) {
+    #endif
+        ivec3 cell = gridCell + ivec3(i % 3, (i / 3) % 3, i / 9) - 1;
 
 		if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, gridSize)) || distance(clamp(origin, vec3(cell) * 16.0, vec3(cell) * 16.0 + 16.0), origin) >= 16.0) continue;
 
@@ -433,12 +430,15 @@ float giLampPick(vec3 origin, vec3 normal, out ivec3 lampCell, out uint activeCe
 
 	if (!giLampsNear(origin)) return 0.0;
 
-	uvec4 lampMask = giLampMask(gridCell);
+	#if defined GI_LAMP_MASK && defined GI_PHASE_LAMP_MASK
+    uint candidates = giLampMaskAvailable(gridCell) ? giLampInnerMask(gridCell) & 0x07ffffffu : 0x07ffffffu;
+    while (candidates != 0u) {
+        int i = findLSB(candidates); candidates &= candidates - 1u;
+    #else
+    for (int i = 0; i < 27; i++) {
+    #endif
+        ivec3 cell = gridCell + ivec3(i % 3, (i / 3) % 3, i / 9) - 1;
 
-	for (int i = 0; i < 27; i++) {
-		ivec3 cell = gridCell + ivec3(i % 3, (i / 3) % 3, i / 9) - 1;
-
-		if (!giLampMaskHas(lampMask, cell - gridCell)) continue;
 		if (!giLampGridInRange(cell, gridSize, origin, normal)) continue;
 
 		uint stored = min(giLampCount(cell), 15u);
@@ -536,7 +536,11 @@ vec3 giHitRadianceWithAlbedo(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hit
 	vec3 faceNormal = dot(giHitNormal, giHitNormal) > 0.5 ? giHitNormal : vec3(hitFace);
 	float skyLight = giVoxelSkyLight(hitWord);
 	#ifdef GENERATED_REFLECTION_TRACE
-	if (!giVoxelNonFull(hitWord)) skyLight = float((texelFetch(voxelGiSampler, giFaceLightAddress(giHitOwner), 0).r >> giFaceLightShift(hitFace)) & 15u) / 15.0;
+	if (!giVoxelNonFull(hitWord) && isInsideVoxelVolume(vec3(giHitOwner)) && abs(hitFace.x)+abs(hitFace.y)+abs(hitFace.z)==1) {
+        uint shift = giFaceLightShift(hitFace);
+        uint packedSky = texelFetch(voxelGiSampler, giFaceLightAddress(giHitOwner), 0).r;
+        if ((packedSky & (1u << (24u + shift / 4u))) != 0u) skyLight = float((packedSky >> shift) & 15u) / 15.0;
+    }
 	#endif
 
 	float sunFacing = clamp(dot(faceNormal, lightDirection) * 1.01 - 0.01, 0.0, 1.0);
@@ -565,7 +569,7 @@ vec3 giHitRadianceWithAlbedo(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hit
 	vec3 blockLight = floodfill.a > 1.5 && (floodfill.a < 199.5 || floodfill.a > 216.5) ? pow(floodfill.rgb, vec3(1.0 / FLOODFILL_RADIUS)) * FLOODFILL_BRIGHTNESS * (giVoxelNonFull(hitWord) ? 10.0 : 2.0) : vec3(0.0);
 
 	#ifdef GENERATED_REFLECTION_TRACE
-    vec4 cached = giReflectionCache(hitCell, hitFace, hitPos);
+    vec4 cached = giReflectionCache(hitCell, hitFace, hitPos, hitWord);
     #else
     vec4 cached = giCacheFetch(hitCell + hitFace);
     #endif

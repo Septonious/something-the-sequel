@@ -6,6 +6,8 @@ layout (local_size_x = 8, local_size_y = 8) in;
 const vec2 workGroupsRender = vec2(1.0, 1.0);
 #elif GI_RESOLUTION == 2
 const vec2 workGroupsRender = vec2(0.5, 0.5);
+#elif GI_RESOLUTION == 3
+const vec2 workGroupsRender = vec2(0.33333334, 0.33333334);
 #else
 const vec2 workGroupsRender = vec2(0.25, 0.25);
 #endif
@@ -17,6 +19,9 @@ uniform float frameTime;
 
 uniform sampler2D depthtex0;
 uniform sampler2D colortex11;
+#ifdef GI_MATERIAL_NORMALS
+uniform sampler2D colortex9;
+#endif
 uniform sampler2D colortex14;
 uniform sampler2D colortex15;
 uniform sampler2D noisetex;
@@ -35,6 +40,11 @@ uniform vec3 cameraPosition;
 #include "/lib/vx/giVoxel.glsl"
 #define GI_VOXEL_NORMALS
 #include "/lib/vx/giNormal.glsl"
+#include "/lib/vx/giWorldHistory.glsl"
+#include "/lib/vx/giSpiral.glsl"
+#if GI_SHOW_PASS == 1
+#include "/lib/vx/giVariance.glsl"
+#endif
 
 const int giShowTaps = 32;
 #if GI_SHOW_PASS == 1 && defined GI_TILED_FILTER
@@ -63,20 +73,49 @@ void main() {
     #else
     vec4 surface = texelFetch(colortex15, pixel, 0);
     #endif
+    #ifdef GI_SKY_HISTORY_SKIP
+    if (giSkyHistoryMarker(surface)) {
+        #if GI_SHOW_PASS == 0
+        imageStore(gi_far_img, pixel + scratch, texelFetch(colortex14, pixel, 0));
+        #else
+        #ifdef GI_TILED_FILTER
+        vec4 sky = GI_FILTER > 0.0 ? giTileLight[centerIndex] : imageLoad(gi_far_img, pixel + scratch);
+        #else
+        vec4 sky = imageLoad(gi_far_img, pixel + scratch);
+        #endif
+        imageStore(gi_far_img, pixel + shownOffset, sky);
+        #endif
+        return;
+    }
+    #endif
     ivec2 stateRow = ivec2(shownSize.x * 2, (frameCounter & 1) * shownSize.y);
     float warm = imageLoad(gi_far_img, pixel + stateRow).a;
+    #if GI_SHOW_PASS == 0
+    float minPitch = abs(surface.r) * gbufferProjectionInverse[1].y * 2.0 / float(giPixels.y);
+    if (GI_FILTER <= 0.0 || (warm >= -0.5 && minPitch <= 0.01)) {
+        imageStore(gi_far_img, pixel + scratch, texelFetch(colortex14, pixel, 0));
+        return;
+    }
+    #endif
     float age = abs(surface.g);
     float accumulationLength = clamp(0.75 / max(frameTime, 0.001), 31.0, 250.0) * (GI_ACCUMULATION / 0.75);
     vec2 giSize = vec2(giPixels);
     vec2 texCoord = (vec2(pixel) + 0.5) / giSize;
     vec2 viewSize = vec2(textureSize(depthtex0, 0));
     vec2 coord = (floor(texCoord * viewSize - 0.5) + 0.5) / viewSize;
-    float marker = texture2D(colortex11, coord).r;
+    vec4 meta = texture2D(colortex11,coord);
+    float marker = meta.r;
     bool canopy = giIsCanopy(marker);
     float texelBlocks = abs(surface.r) * gbufferProjectionInverse[1].y * 2.0 / float(giPixels.y);
     float far = canopy ? smoothstep(0.01, 0.04, texelBlocks) : smoothstep(0.05, 0.2, texelBlocks);
     float widePixels = warm < -1.5 ? 6.0 : (warm < -0.5 ? min(96.0 / sqrt(clamp(age, 4.0, max(accumulationLength * 0.5, 4.0))), 16.0) : far * 4.0);
     widePixels *= min(1.0, GI_FILTER * 2.0);
+    // Do not increase the settled opaque kernel with distance. The display
+    // pass can remove local noise without discarding history or tiny shadows.
+    if (!canopy && !giIsFoliage(marker)) {
+        if (warm >= -0.5) widePixels = 0.0;
+        else widePixels = min(widePixels, mix(6.0, 2.0, smoothstep(4.0, 24.0, age)));
+    }
     // The existing second display pass also resolves local settled noise.
     // This never modifies the temporal history or reservoir banks.
     bool settledLocal = warm >= -0.5 && !canopy && !giIsFoliage(marker) && GI_FILTER > 0.0;
@@ -103,7 +142,13 @@ void main() {
             if ((warm < -0.5 || (GI_SHOW_PASS == 1 && settledLocal)) && !canopy) {
                 bool thin;
 
-                normal = giViewNormal(coord, viewPos, thin);
+                #if defined GI_MATERIAL_NORMALS && defined GI_REUSE_FILTER_NORMAL
+                normal = giFilterNormal(colortex9,coord,viewPos,meta,surface,thin);
+                #elif defined GI_MATERIAL_NORMALS
+                normal = giSurfaceNormal(coord,viewPos,texture2D(colortex9,coord),meta,thin);
+                #else
+                normal = giViewNormal(coord,viewPos,thin);
+                #endif
                 foliage = thin || giIsFoliage(marker);
 
                 if (foliage) normal = vec3(0.0, 0.0, 1.0);
@@ -117,12 +162,13 @@ void main() {
             float localWeight = 0.0;
             float localMoment = 0.0;
             float localColorMoment = 0.0;
+            float localNoise = 0.0;
+            float meanNoise = 0.0;
             vec2 offsetSum = vec2(0.0), offsetMoment = vec2(0.0);
             vec3 colorX = vec3(0.0), colorY = vec3(0.0);
 
             #if GI_SHOW_PASS == 0
             float pixelSize = -viewPos.z * viewScale.y * 2.0 / giSize.y;
-            float rotation = 0.0;
             vec3 viewDirection = normalize(viewPos);
             vec3 tangent = foliage ? vec3(1.0, 0.0, 0.0) : normalize(cross(normal, viewDirection + vec3(0.0, 0.001, 0.0)));
             vec3 bitangent = foliage ? vec3(0.0, 1.0, 0.0) : cross(normal, tangent) / max(abs(dot(normal, viewDirection)), 0.15);
@@ -130,20 +176,32 @@ void main() {
             int taps = warm < -0.5 ? giShowTaps : 12;
 
             for (int i = 0; i < taps; i++) {
-                float angle = (foliage ? 0.0 : rotation) + float(i) * 2.39996323;
-                vec3 tapView = viewPos + (tangent * cos(angle) + bitangent * sin(angle)) * (sqrt((float(i) + 0.5) / float(taps)) * widePixels * pixelSize);
+                vec2 direction = giSpiralDirection(i);
+                vec3 tapView = viewPos + (tangent * direction.x + bitangent * direction.y) * (sqrt((float(i) + 0.5) / float(taps)) * widePixels * pixelSize);
 
                 if (tapView.z > -0.05) continue;
 
                 ivec2 tap = ivec2(floor((tapView.xy / (-tapView.z * viewScale) * 0.5 + 0.5 + giJitterUV(frameCounter) + texCoord - coord) * giSize));
                 float tapShare = 1.0;
             #else
-            for (int i = 0; i < 25; i++) {
+            #ifdef GI_COMPACT_FILTER
+            const int filterOrder[25] = int[25](6,7,8,11,12,13,16,17,18,0,1,2,3,4,5,9,10,14,15,19,20,21,22,23,24);
+            bool compactAllowed=settledLocal && !foliage && age>=64.0;
+            vec4 compactLo=shown,compactHi=shown; int compactCount=0;
+            #endif
+            for (int step = 0; step < 25; step++) {
+                #ifdef GI_COMPACT_FILTER
+                if (step==9 && compactAllowed && compactCount==8 && all(lessThanEqual(compactHi.rgb-compactLo.rgb,max(vec3(0.001),0.04*max(compactHi.rgb,vec3(0.025))))) && compactHi.a-compactLo.a<=0.025) break;
+                int i=filterOrder[step];
+                #else
+                int i=step;
+                #endif
                 ivec2 tapOffset = ivec2(i % 5, i / 5) - 2;
                 ivec2 tap = pixel + tapOffset;
                 float tapShare = (3.0 - float(abs(tapOffset.x))) * (3.0 - float(abs(tapOffset.y)));
 
                 if (tapOffset == ivec2(0)) continue;
+                if (settledLocal && !foliage && max(abs(tapOffset.x),abs(tapOffset.y)) > 1) continue;
             #endif
 
                 if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, validSize))) continue;
@@ -179,12 +237,27 @@ void main() {
                 #endif
                 if (any(isnan(tapGi)) || any(isinf(tapGi))) continue;
 
+                #if GI_SHOW_PASS == 1 && defined GI_COMPACT_FILTER
+                if (step<9 && sameFace && abs(tapSurface.g)>=32.0 && offset<=0.15 && weight>0.0) {
+                    compactCount++; compactLo=min(compactLo,tapGi); compactHi=max(compactHi,tapGi);
+                }
+                #endif
                 if (GI_SHOW_PASS == 1 && settledLocal) {
                     // Measure local variance without forcing every color to match a noisy center.
                     localSum += tapGi * weight;
                     localWeight += weight;
                     float l = dot(tapGi.rgb, vec3(0.2126, 0.7152, 0.0722));
                     localMoment += l*l*weight;
+                    #if GI_SHOW_PASS == 1
+                    #ifdef GI_TILED_FILTER
+                    vec2 tapVariance=sharedTap ? giTileVariance[tapIndex] : giVarianceRead(tap,frameCounter);
+                    float noise=giVarianceNoise(tapVariance,abs(tapSurface.g),max(l,0.0));
+                    #else
+                    float noise=giVarianceNoise(tap,frameCounter,abs(tapSurface.g),max(l,0.0));
+                    #endif
+                    localNoise += noise*weight;
+                    meanNoise += noise*weight*weight;
+                    #endif
                     vec2 offset = vec2(tap - pixel);
                     localColorMoment += dot(tapGi.rgb,tapGi.rgb)*weight;
                     offsetSum += offset*weight;
@@ -208,22 +281,31 @@ void main() {
                 float mean = dot(local.rgb, luma);
                 float sigma = sqrt(max(localMoment / localWeight - mean*mean, 0.0));
                 float center = dot(shown.rgb, luma);
-                // Blend only a compact same-surface neighborhood. Reject genuine
-                // strong boundaries rather than indiscriminately spreading light.
-                float deviation = abs(center - mean);
-                float relative = deviation / max(mean + center, 0.001);
-                float edge = 1.0 - smoothstep(0.12, 0.40, relative);
-                float outlier = smoothstep(2.5, 4.0, (center - mean) / max(sigma, 0.02 * mean + 0.001));
-                // A coherent color gradient is signal, not independent noise.
-                vec2 offsetMean = offsetSum / localWeight;
-                vec2 offsetVar = max(offsetMoment / localWeight - offsetMean*offsetMean, vec2(0.001));
-                vec3 covX = colorX / localWeight - local.rgb*offsetMean.x;
-                vec3 covY = colorY / localWeight - local.rgb*offsetMean.y;
-                float colorVar = max(localColorMoment / localWeight - dot(local.rgb,local.rgb), 0.0);
-                float coherence = (dot(covX,covX)/offsetVar.x + dot(covY,covY)/offsetVar.y) / max(colorVar, 1e-8);
-                float detail = 1.0 - smoothstep(0.20, 0.55, coherence);
-                float strength = max(GI_FILTER * 1.3 * edge * detail, min(2.0 * GI_FILTER, 1.0) * outlier * detail);
-                shown.rgb = mix(shown.rgb, local.rgb, strength);
+                #if GI_SHOW_PASS == 1
+                // Compare spatial variation with the measured Monte Carlo uncertainty.
+                // A statistically significant gradient/edge is not a noise outlier.
+                #ifdef GI_TILED_FILTER
+                float centerNoise=giVarianceNoise(giTileVariance[centerIndex],age,max(center,0.0));
+                #else
+                float centerNoise=giVarianceNoise(pixel,frameCounter,age,max(center,0.0));
+                #endif
+                float neighborNoise=localNoise/localWeight;
+                float meanVariance=meanNoise/(localWeight*localWeight);
+                float signal=max(sigma*sigma-neighborNoise+meanVariance,0.0);
+                vec2 offsetMean=offsetSum/localWeight;
+                vec2 offsetVar=max(offsetMoment/localWeight-offsetMean*offsetMean,vec2(0.001));
+                vec3 covX=colorX/localWeight-local.rgb*offsetMean.x;
+                vec3 covY=colorY/localWeight-local.rgb*offsetMean.y;
+                vec3 slopeX=covX/offsetVar.x, slopeY=covY/offsetVar.y;
+                float gradient=dot(slopeX,luma)*dot(slopeX,luma)*offsetVar.x+dot(slopeY,luma)*dot(slopeY,luma)*offsetVar.y;
+                float coherenceGate=smoothstep(0.5,2.0,gradient/max(neighborNoise,1e-8));
+                vec3 predicted=max(local.rgb-(slopeX*offsetMean.x+slopeY*offsetMean.y)*coherenceGate,vec3(0.0));
+                float deviation=abs(center-dot(predicted,luma));
+                float significant=smoothstep(2.0,4.0,deviation/sqrt(max(centerNoise+meanVariance,1e-8)));
+                float shrink=centerNoise/max(centerNoise+signal*1.5+meanVariance,1e-8);
+                float strength=clamp(GI_FILTER*1.85*shrink*(1.0-significant*0.85),0.0,0.95);
+                shown.rgb=mix(shown.rgb,predicted,strength);
+                #endif
             } else {
                 shown = mix(shown, wideGi / wideSum, (warm < -0.5 ? 1.0 : far) * min(1.0, GI_FILTER * 2.0));
             }
@@ -234,6 +316,31 @@ void main() {
     imageStore(gi_far_img, pixel + scratch, shown);
     #else
     imageStore(gi_far_img, pixel + shownOffset, shown);
+    // Publish raw converged radiance after all gather reads have finished.
+    // Stagger writes; repeated pixels in a stable world bin refresh one entry.
+    int cacheFace=giStoredFace(surface);
+    if (GI_ACCUMULATION > 0.0 && frameCounter > 0 && age >= 32.0 && warm >= -0.5 && cacheFace < 6 && !canopy && !giIsFoliage(marker) && !giIsTransientSurface(marker) && ((pixel.x+pixel.y+frameCounter)&7)==0) {
+        float depth=texelFetch(depthtex0,ivec2(coord*viewSize),0).r;
+        if (depth>0.56 && depth<1.0) {
+            vec4 tracking=imageLoad(gi_far_img,pixel+ivec2(shownSize.x*3,(frameCounter&1)*shownSize.y));
+            vec4 light=texelFetch(colortex14,pixel,0);
+            if ((tracking.a<0.0 || (tracking.a>=1.0 && tracking.a<1.05)) && giWorldHistoryFinite(light) && giWorldHistoryFinite(surface) && giWorldHistoryFinite(tracking)) {
+                vec3 v=giToView(vec3(coord,depth));
+                vec3 world=mat3(gbufferModelViewInverse)*v+gbufferModelViewInverse[3].xyz;
+                float key;
+                ivec2 address=giWorldHistoryAddress(world,cacheFace,texelBlocks,shownSize,key);
+                vec4 data=vec4(key,giSurfaceLuminance(surface),abs(surface.a),tracking.a<0.0?-1.0:tracking.r);
+                float stamp=float(frameCounter);
+                // Protect a mature, recently visible bin against a short excursion.
+                // A stale or weaker incumbent is replaceable; same-key updates refresh it.
+                vec4 incumbent=imageLoad(gi_far_img,address+ivec2(2,0));
+                if (incumbent.x!=key && incumbent.x>0.0 && incumbent.z>0.0 && incumbent.z<=stamp && stamp-incumbent.z<=240.0 && incumbent.w>=max(age-16.0,32.0) && giWorldHistoryFinite(incumbent)) return;
+                imageStore(gi_far_img,address,light);
+                imageStore(gi_far_img,address+ivec2(1,0),data);
+                imageStore(gi_far_img,address+ivec2(2,0),vec4(key,giWorldHistoryChecksum(light,data,stamp,age),stamp,age));
+            }
+        }
+    }
     #endif
     #endif
 }

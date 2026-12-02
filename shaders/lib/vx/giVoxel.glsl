@@ -203,7 +203,18 @@ void updateVoxelGi(int blockId, float skyLight) {
 		uint sprite = (uint(texel.a >= 0.5) << 31u) | (uint(any(lessThan(gl_Color.rgb, vec3(0.99)))) << 30u) | (spriteLow.x << 17u) | (spriteLow.y << 4u) | uint(findMSB(max(spriteSize, 1u)));
 
 		imageAtomicMax(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE * 3 + cell.x * 3 + (gl_Normal.y > 0.5 ? 0 : (gl_Normal.y < -0.5 ? 1 : 2)), cell.yz), sprite);
-		imageAtomicOr(voxel_gi_img, giFaceLightAddress(cell), uint(clamp(skyLight, 0.0, 1.0) * 15.0 + 0.5) << giFaceLightShift(ivec3(round(gl_Normal))));
+		ivec3 faceLight = giFaceLightAddress(cell);
+        uint shift = giFaceLightShift(ivec3(round(gl_Normal)));
+        uint level = uint(clamp(skyLight,0.0,1.0)*15.0+0.5);
+        uint validBit = 1u << (24u + shift / 4u);
+        uint oldWord = imageAtomicOr(voxel_gi_img,faceLight,0u);
+        // CAS preserves other face nibbles while converging to the maximum level.
+        while ((oldWord & validBit) == 0u || ((oldWord >> shift) & 15u) < level) {
+            uint nextWord = (oldWord & ~(15u << shift)) | (max(level, (oldWord >> shift) & 15u) << shift) | validBit;
+            uint observed = imageAtomicCompSwap(voxel_gi_img,faceLight,oldWord,nextWord);
+            if (observed == oldWord) break;
+            oldWord=observed;
+        }
 	}
 
 	#endif

@@ -80,6 +80,9 @@ uniform sampler2D colortex12;
 #endif
 
 #ifdef GI
+#if defined GI_FAR_COLOR_BLUR && GI_DEBUG == 13
+#include "/lib/vx/giFarSource.glsl"
+#endif
 #ifndef SOLAS_DEFERRED_LIGHTING
 uniform sampler2D colortex11, colortex13;
 #endif
@@ -436,12 +439,19 @@ void main() {
 	if (z0 < 1.0) color = vec3(resolvedSurface.g);
 	#elif GI_DEBUG == 3
 	if (z0 < 1.0) color = vec3(resolvedSurface.b);
-	#elif GI_DEBUG == 12
+    #elif GI_DEBUG == 13 && defined GI_FAR_COLOR_BLUR
+    color = vec3(0.0, float(giFarVanillaSource(texelFetch(colortex11,pixel,0).r)), 0.0);
+    #elif GI_DEBUG == 14 && defined GI_FAR_COLOR_BLUR
+    vec3 field = giFarField(colortex3,texCoord);
+    color = clamp(field * 64.0,vec3(0.0),vec3(1.0));
+    #elif GI_DEBUG == 15
+    color = vec3(1.0-giVolumeWeight(worldToVoxel(worldPos)),giVolumeWeight(worldToVoxel(worldPos)),0.0);
+    #elif GI_DEBUG == 12
 	if (z0 < 1.0) color = texture2D(colortex14, texCoord).rgb;
 	#elif GI_DEBUG == 11
 	if (z0 < 1.0) {
 		ivec3 giCacheCell = ivec3(worldToVoxel(worldPos) + mat3(gbufferModelViewInverse) * giViewNormal(texCoord, giToView(vec3(texCoord, z0))) * 0.5);
-		vec4 giCache = any(lessThan(giCacheCell, ivec3(0))) || any(greaterThanEqual(giCacheCell, ivec3(voxelVolumeSize))) ? vec4(0.0, 0.0, 0.0, -1.0) : texelFetch(giCacheSampler, giCacheCell + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), 0);
+		vec4 giCache = any(lessThan(giCacheCell, ivec3(0))) || any(greaterThanEqual(giCacheCell, ivec3(voxelVolumeSize))) ? vec4(0.0, 0.0, 0.0, -1.0) : texelFetch(giCacheSampler, giCacheAddressAt(giCacheCell, frameCounter), 0);
 
 		color = giCache.a < 0.0 ? vec3(1.0, 0.0, 1.0) : vec3(giCache.a);
 	}

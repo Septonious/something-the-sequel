@@ -16,7 +16,7 @@ vec3 opaqueHeadBounce(vec3 viewPos,vec3 worldPos,vec3 shading,SurfaceLightingRes
         ivec3 corner=ivec3(i&1,(i>>1)&1,i>>2);
         ivec3 cell=ivec3(floor(cachePos))+corner;
         if(any(lessThan(cell,ivec3(0)))||any(greaterThanEqual(cell,ivec3(voxelVolumeSize))))continue;
-        vec4 cached=texelFetch(giCacheSampler,cell+ivec3(0,(1-(frameCounter&1))*(VOXEL_VOLUME_SIZE/2),0),0);
+        vec4 cached=texelFetch(giCacheSampler,giCacheAddressAt(cell,frameCounter),0);
         if(cached.a<0.0)continue;
         vec3 side=mix(1.0-blend,blend,vec3(corner));
         float w=side.x*side.y*side.z;

@@ -235,6 +235,9 @@ value.GI_DEBUG.8=Sky Visibility
 value.GI_DEBUG.9=Bounce
 value.GI_DEBUG.11=Cache Sky Visibility
 value.GI_DEBUG.12=Traced Shapes
+value.GI_DEBUG.13=Fallback Source Mask
+value.GI_DEBUG.14=Fallback Color Field
+value.GI_DEBUG.15=WSPT / Fallback Blend
 
 screen.SHADOWS=Direct Lighting
 screen.SHADOWS.comment=Light that comes straight from the sun and moon, and the shadows it casts.
@@ -529,8 +532,57 @@ option.DEFERRED_ENTITIES.comment=Render opaque entities and block entities into 
 option.GI_VOLUME_TILING=Shared Volume Updates
 option.GI_VOLUME_TILING.comment=Reuse workgroup-local floodfill and voxel occupancy data. No change to lighting weights.
 option.GI_CACHE_SAMPLES=Settled Cache Samples
-option.GI_CACHE_SAMPLES.comment=Ray pairs per established near-cache surface. New and reactive cells retain four pairs. Higher values respond faster to gradual changes.
+option.GI_CACHE_SAMPLES.comment=Ray pairs per established near-cache surface. Persistent Cache doubles this count per four-frame update. New and reactive cells retain four pairs. Higher values respond faster to gradual changes.
 option.REFLECTION_CAPTURE_RESOLUTION=Reflection Capture Resolution
 option.REFLECTION_CAPTURE_RESOLUTION.comment=Resolution of sky and distant water reflection caches. Lower values reduce work and VRAM, not direct cloud or world-space reflection resolution.
 option.GI_FALLBACK_STRENGTH=Fallback Lighting Strength
 option.GI_FALLBACK_STRENGTH.comment=Linear multiplier of vanilla-anchored exterior block lighting before the WSPT blend.
+
+option.GI_CACHE_RING=Persistent Staggered Cache
+option.GI_CACHE_RING.comment=World-addressed cache updates one quarter of cells per frame instead of copying the entire volume. Established dense cells use twice the Settled Cache Samples setting per four-frame update. Disabled with LPV Fog. May respond more slowly to changes.
+option.GI_ADAPTIVE_RAYS=Adaptive Settled Rays
+option.GI_ADAPTIVE_RAYS.comment=Reduce primary rays on mature stationary surfaces, while preserving full rate during motion, edits, warmup and raw PT. Applies to Full Ray Rate.
+
+option.GI_SHARED_REFLECTIONS=Shared Rough Reflections
+option.GI_SHARED_REFLECTIONS.comment=Trace rough planar opaque reflections at half resolution and reuse geometry-compatible samples. Mirror-like materials, water, puddles and multi-sample specular settings retain full-resolution tracing.
+
+profile.PT_REFERENCE=PT Reference
+profile.PT_VOLUME=PT Test: Smaller Volume
+profile.PT_RAYS=PT Test: Fewer Rays
+profile.PT_SCREEN=PT Test: Quarter-resolution GI
+profile.PT_REFLECTION=PT Test: No World-space Reflections
+profile.PT_SECONDARY=PT Test: Secondary Effects
+profile.PT_FAST=PT Performance
+
+option.GI_FAR_MAPPED_SOURCES=Fallback Source Compatibility
+option.GI_FAR_MAPPED_SOURCES.comment=Also identify known emitting blocks by material ID if Iris reports zero emission. Use when the fallback source mask is empty. Some modded blocks sharing those IDs may be classified approximately.
+
+value.GI_RESOLUTION.3=Third
+option.GI_LAMP_MASK=Sparse Lamp Search
+option.GI_LAMP_MASK.comment=Precompute exact occupied light-grid neighborhoods once per frame, skipping empty lamp candidates without changing their order.
+option.GI_MATERIAL_NORMALS=Reuse Terrain Normals
+option.GI_MATERIAL_NORMALS.comment=Use staged geometric normals on verified full block faces; retain depth reconstruction for thin and special geometry.
+option.GI_FAST_UPSAMPLE=Adaptive GI Reconstruction
+option.GI_FAST_UPSAMPLE.comment=Use four central samples on mature, smooth, same-face lighting; retain the wide reconstruction at discontinuities.
+option.GI_COHERENT_RAYS=Coherent Settled Rays
+option.GI_COHERENT_RAYS.comment=Schedule mature stationary ray work in coherent 8x8 tiles instead of alternating individual pixels.
+profile.PT_BALANCED=PT Balanced (Third Resolution)
+profile.PT_GI_LEGACY=PT Test: Legacy Screen GI
+
+option.GI_COMPACT_FILTER=Adaptive Compact GI Filter
+option.GI_COMPACT_FILTER.comment=Use a compact display neighborhood when the mature local signal is smooth. The original temporal filter and full display filter remain for difficult surfaces.
+
+option.GI_FIXED_SPIRAL=Precomputed GI Kernel
+option.GI_FIXED_SPIRAL.comment=Use precomputed fixed-angle directions in temporal and display filters.
+
+option.GI_PHASE_LAMP_MASK=Phase-Indexed Lamp Search
+option.GI_PHASE_LAMP_MASK.comment=Visit only occupied scheduled outer cells without extra storage.
+option.GI_REUSE_FILTER_NORMAL=Reuse Verified Filter Normals
+option.GI_REUSE_FILTER_NORMAL.comment=Reuse validated full-block face normals from the GI gather instead of repeating voxel checks.
+option.GI_SETTLED_RAY_PERIOD=Settled Ray Period
+option.GI_SETTLED_RAY_PERIOD.comment=2 is the reference rate; 4 traces fewer paths on mature stable surfaces. Recovery and periodic checks remain full rate.
+
+option.GI_SKY_HISTORY_SKIP=Skip Cleared Sky History
+option.GI_SKY_HISTORY_SKIP.comment=Do not rewrite already cleared history banks on persistent sky pixels. Geometry and transient surfaces still initialize their history normally.
+
+profile.PT_SETTLED_FAST=PT Test: Lower Settled Ray Rate

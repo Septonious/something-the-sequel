@@ -91,7 +91,7 @@ vec2 pbrJitterUV() {
 vec4 giCacheFetch(ivec3 cell) {
     if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) return vec4(0.0, 0.0, 0.0, -1.0);
 
-    vec4 cached = texelFetch(giCacheSampler, cell + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), 0);
+    vec4 cached = texelFetch(giCacheSampler, giCacheAddressAt(cell, frameCounter), 0);
     // Wanted bits persist across 32-frame banks; stagger refreshes of valid hits.
     if (cached.a < 0.0 || (ivec2(gl_FragCoord.xy) & 1) == ivec2(frameCounter & 1, (frameCounter >> 1) & 1)) giWantedMark(cell);
     return cached;
@@ -129,16 +129,49 @@ vec2 getRainRipples(vec2 pos) {
 
 vec3 pbrSkyRadiance(vec3 direction, float sky) {
     if (sky <= 0.125 || isEyeInWater != 0) return vec3(0.0);
-    float hardMix = 0.0;
-    vec3 viewDirection = mat3(gbufferModelView) * direction;
-    vec3 atmosphere = getAtmosphere(viewDirection, direction, hardMix);
+    // The persistent sky capture already evaluates the atmosphere. Avoid
+    // evaluating it again when the sampled capture is valid.
     if (direction.y > 0.0) {
         vec4 capture = texture2D(colortex8, skyCaptureCoord(direction));
-        if (capture.a > 0.5 && !any(isnan(capture)) && !any(isinf(capture))) atmosphere = capture.rgb;
+        if (capture.a > 0.5 && !any(isnan(capture)) && !any(isinf(capture)))
+            return pow(max(capture.rgb, vec3(0.0)), vec3(2.2)) * pow4(sky);
     }
-    return pow(max(atmosphere, vec3(0.0)), vec3(2.2)) * pow4(sky) * float(isEyeInWater == 0);
+    float hardMix = 0.0;
+    vec3 atmosphere = getAtmosphere(mat3(gbufferModelView) * direction, direction, hardMix);
+    return pow(max(atmosphere, vec3(0.0)), vec3(2.2)) * pow4(sky);
 }
 
+#ifdef GI_SHARED_REFLECTIONS_ACTIVE
+#include "/lib/pbr/sharedReflection.glsl"
+#endif
+
+#ifdef SOLAS_REFLECTION_PREPASS
+void main() {
+    /* RENDERTARGETS: 9 */
+    gl_FragData[0] = vec4(0.0);
+    #ifdef GI_SHARED_REFLECTIONS_ACTIVE
+    ivec2 pixel = ivec2(gl_FragCoord.xy) * 2;
+    ivec2 size = textureSize(depthtex0, 0);
+    if (any(greaterThanEqual(pixel, size))) return;
+    vec4 material = texelFetch(colortex7, pixel, 0);
+    if (!pbrSharedEligible(material)) return;
+    float depth = texelFetch(depthtex0, pixel, 0).r;
+    if (depth <= 0.56 || depth >= 1.0 || depth < texelFetch(depthtex1, pixel, 0).r) return;
+    vec3 viewPos = ToView(vec3((vec2(pixel) + 0.5) / vec2(size) - pbrJitterUV(), depth));
+    vec3 normal = pbrDecodeNormal(material);
+    float smoothness = pbrSmoothness(material);
+    if (maxOf(pbrReflectionWeight(pbrDecodeF0(material), normal, viewPos, smoothness)) <= 0.004) return;
+    vec3 geometry = pbrGeometryNormal(material);
+    vec3 worldPos = ToWorld(viewPos);
+    vec3 incident = normalize(mat3(gbufferModelViewInverse) * normalize(viewPos));
+    vec3 shading = normalize(mat3(gbufferModelViewInverse) * normal);
+    vec3 direction = pbrReflectionDirection(incident, shading, geometry);
+    vec3 reflection = pbrWorldRay(worldPos, geometry, direction, pbrSky(material), 1.0 - smoothness);
+    if (!any(isnan(reflection)) && !any(isinf(reflection)))
+        gl_FragData[0] = vec4(clamp(reflection, vec3(0.0), vec3(65504.0)), 1.0);
+    #endif
+}
+#else
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec3 color = texelFetch(colortex0, pixel, 0).rgb;
@@ -161,7 +194,7 @@ void main() {
     #ifndef RAIN_PUDDLES
     puddle = 0.0;
     #endif
-    if (smoothness > 0.01 || puddle > 0.0) {
+    if (smoothness > 0.10 || puddle > 0.0) {
         float z0 = frontDepth;
         if (z0 > 0.56 && z0 < 1.0) {
             vec3 viewPos = ToView(vec3(texCoord - pbrJitterUV(), z0));
@@ -208,7 +241,11 @@ void main() {
                 int rays = smoothness > 0.88 || puddle > 0.0 || maxOf(weight) < 0.035 ? 1 : PBR_REFLECTION_SAMPLES;
                 vec3 worldIncident = normalize(mat3(gbufferModelViewInverse) * incident);
                 vec3 worldShading = normalize(mat3(gbufferModelViewInverse) * normal);
-                for (int i = 0; i < rays; i++) {
+                bool sharedHit = false;
+                #ifdef GI_SHARED_REFLECTIONS_ACTIVE
+                sharedHit = pbrSharedEligible(material) && pbrSharedResolve(pixel, material, viewPos, normal, geometryNormal, reflection);
+                #endif
+                if (!sharedHit) for (int i = 0; i < rays; i++) {
                     float rayVisibility;
                     vec3 direction = pbrRoughDirection(worldIncident, worldShading, worldGeometry, smoothness, i, rays, rayVisibility);
                     if (rayVisibility > 0.0) reflection += pbrWorldRay(worldPos, worldGeometry, direction, pbrSky(material), puddle > 0.0 ? 0.0 : 1.0 - smoothness) * rayVisibility;
@@ -231,6 +268,7 @@ void main() {
     gl_FragData[0] = vec4(color, 1.0);
     gl_FragData[1] = vec4(0.0);
 }
+#endif // SOLAS_REFLECTION_PREPASS
 
 #endif
 

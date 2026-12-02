@@ -14,6 +14,9 @@ uniform vec3 cameraPosition, previousCameraPosition;
 
 uniform sampler2D depthtex0;
 uniform sampler2D colortex11;
+#ifdef GI_MATERIAL_NORMALS
+uniform sampler2D colortex9;
+#endif
 uniform sampler2D colortex14;
 uniform sampler2D colortex15;
 uniform sampler2D shadowtex1;
@@ -61,7 +64,7 @@ vec4 giCacheFetch(ivec3 cell) {
 
     giWantedMark(cell);
 
-    return texelFetch(giCacheSampler, cell + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), 0);
+    return texelFetch(giCacheSampler, giCacheAddressAt(cell, frameCounter), 0);
 }
 
 #if defined VC_SHADOWS && defined VOLUMETRIC_CLOUDS && defined OVERWORLD
@@ -73,7 +76,12 @@ uniform float frameTimeCounter;
 #include "/lib/vx/giTrace.glsl"
 #define GI_VOXEL_NORMALS
 #include "/lib/vx/giNormal.glsl"
+#include "/lib/vx/giSpiral.glsl"
 #include "/lib/vx/giHistoryReconstruct.glsl"
+#include "/lib/vx/giWorldHistory.glsl"
+#ifdef GI_REUSE
+#include "/lib/vx/giVariance.glsl"
+#endif
 #include "/lib/vx/giReactive.glsl"
 #include "/lib/vx/giEmission.glsl"
 #include "/lib/vx/giMovingEmission.glsl"
@@ -108,8 +116,9 @@ float giFloodfillNearby(vec3 position) {
 
         if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) continue;
 
-        vec4 light = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, cell, 0) : texelFetch(floodfillSampler, cell, 0);
         vec3 weights = mix(1.0 - blend, blend, vec3(offset));
+        if (any(lessThanEqual(weights,vec3(0.0)))) continue;
+        vec4 light = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, cell, 0) : texelFetch(floodfillSampler, cell, 0);
 
         if ((light.a > 1.5 && (light.a < 199.5 || light.a > 216.5) && maxOf(light.rgb) <= 0.0) || any(isnan(light))) continue;
 
@@ -179,6 +188,9 @@ vec3 giVisibleEmission(vec3 hitPos, ivec3 hitFace, vec3 radiance) {
     ivec2 base = ivec2(floor(samplePos));
     vec2 blend = fract(samplePos);
     float footprint = min(0.10, max(0.015, -view.z * scale.y * 2.0 / float(size.y)));
+    float detail = giHitLamp ? 0.35 : 1.0;
+    detail *= (1.0 - smoothstep(0.025, 0.10, footprint)) * smoothstep(0.08, 0.5, abs(dot(mat3(gbufferModelView) * vec3(hitFace), normalize(view))));
+    if (detail <= 0.0) return max(radiance, vec3(0.0));
     // Refine from individually validated texels. Never interpolate packed data,
     // and never borrow a nearby emitter from a different voxel or depth layer.
     vec3 pixelLight = vec3(0.0);
@@ -186,6 +198,8 @@ vec3 giVisibleEmission(vec3 hitPos, ivec3 hitFace, vec3 radiance) {
     for (int i=0; i<4; ++i) {
         ivec2 offset = ivec2(i & 1, i >> 1), pixel = base + offset;
         if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, size))) continue;
+        vec2 w = mix(1.0 - blend, blend, vec2(offset));
+        if (any(lessThanEqual(w,vec2(0.0)))) continue;
         float depth = texelFetch(depthtex0, pixel, 0).r;
         if (depth <= 0.56 || depth >= 1.0) continue;
         vec3 actual = giToView(vec3((vec2(pixel) + 0.5) / vec2(size), depth));
@@ -195,7 +209,6 @@ vec3 giVisibleEmission(vec3 hitPos, ivec3 hitFace, vec3 radiance) {
         if (any(lessThan(actualVoxel, vec3(giHitOwner) - 0.02)) || any(greaterThan(actualVoxel, vec3(giHitOwner) + 1.02))) continue;
         vec4 emitterData = texelFetch(colortex11, pixel, 0);
         if (giIsMovingEmitter(emitterData.r) || !giEmissionValid(emitterData.a)) continue;
-        vec2 w = mix(1.0 - blend, blend, vec2(offset));
         float weight = w.x * w.y * (1.0 - smoothstep(footprint * 0.5, footprint, separation));
         pixelLight += giUnpackEmission(emitterData.a) * weight;
         support += weight;
@@ -203,8 +216,6 @@ vec3 giVisibleEmission(vec3 hitPos, ivec3 hitFace, vec3 radiance) {
     if (support <= 0.00001) return radiance;
     pixelLight *= giPassTint / support;
     float confidence = smoothstep(0.0, 0.04, min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y))) * support;
-    float detail = giHitLamp ? 0.35 : 1.0;
-    detail *= (1.0 - smoothstep(0.025, 0.10, footprint)) * smoothstep(0.08, 0.5, abs(dot(mat3(gbufferModelView) * vec3(hitFace), normalize(view))));
     if (giHitLamp) pixelLight = min(pixelLight, max(giHitEmission * 3.0, vec3(0.05)));
     vec3 refined = mix(giHitEmission, pixelLight, confidence * detail);
     radiance += refined - giHitEmission;
@@ -231,16 +242,16 @@ vec3 giGuideFaces(vec3 origin, vec3 low, vec3 high) {
     return gap / max(range * sqrt(range), 0.000001);
 }
 
-float giGuideBox(ivec3 cell, vec3 origin, vec3 normal, out vec3 low, out vec3 high) {
+float giGuideBox(ivec3 cell, vec3 origin, vec3 normal, out vec3 low, out vec3 high, out uint word) {
+    word = 0u;
     low = vec3(cell);
     high = low + 1.0;
 
     if (all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, ivec3(voxelVolumeSize)))) {
-        uint bounds = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), 0).r;
-
-        uint word = texelFetch(voxelGiSampler, cell, 0).r;
-        if (giVoxelNonFull(word) && !giVoxelSeeThrough(word) && !giVoxelPlant(word) && bounds == 0u) return 0.0;
-        if (bounds != 0u && giVoxelNonFull(word) && !giVoxelSeeThrough(word) && !giVoxelPlant(word)) {
+        word = texelFetch(voxelGiSampler, cell, 0).r;
+        if (giVoxelNonFull(word) && !giVoxelSeeThrough(word) && !giVoxelPlant(word)) {
+            uint bounds = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), 0).r;
+            if (bounds == 0u) return 0.0;
             uvec3 boundBits = uvec3(bounds & 511u, (bounds >> 9u) & 511u, bounds >> 18u);
 
             high = low + vec3(findMSB(boundBits)) * 0.125;
@@ -293,13 +304,12 @@ float giGuideAim(vec3 origin, vec3 low, vec3 high, float total, vec2 point, out 
 
 const int giLampDraws = 2;
 
-float giLampTarget(ivec3 cell, vec3 origin, float total) {
+float giLampTarget(ivec3 cell, vec3 origin, float total, uint word) {
     vec3 toLamp = vec3(cell) + 0.5 - origin;
 
     if (total <= 0.0 || dot(toLamp, toLamp) >= float(giTraceSteps * giTraceSteps) || any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize))) || any(greaterThan(abs((cell >> 4) - (ivec3(origin) >> 4)), ivec3(2))) || (dot(toLamp, toLamp) < 16.0 && giLampCount(cell >> 4) > 15u)) return 0.0;
 
     vec4 light = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, cell, 0) : texelFetch(floodfillSampler, cell, 0);
-    uint word = texelFetch(voxelGiSampler, cell, 0).r;
 
     if (!(light.a > 1.5 && (light.a < 199.5 || light.a > 216.5) && maxOf(light.rgb) > 0.0) || word == 0u || giVoxelSeeThrough(word) || giVoxelPlant(word)) return 0.0;
 
@@ -313,12 +323,16 @@ uvec3 giLampSeed(vec3 origin, vec3 normal) {
     ivec3 gridSize = ivec3(voxelVolumeSize) >> 4;
     ivec3 cells[3] = ivec3[3](ivec3(0), ivec3(0), ivec3(0));
     vec3 weights = vec3(0.0);
-    uvec4 lampMask = giLampMask(gridCell);
 
+    #ifdef GI_LAMP_MASK
+    uint inner = giLampMaskAvailable(gridCell) ? giLampInnerMask(gridCell) & 0x07ffffffu : 0x07ffffffu;
+    while (inner != 0u) {
+        int i = findLSB(inner); inner &= inner - 1u;
+    #else
     for (int i = 0; i < 27; i++) {
+    #endif
         ivec3 cell = gridCell + ivec3(i % 3, (i / 3) % 3, i / 9) - 1;
 
-        if (!giLampMaskHas(lampMask, cell - gridCell)) continue;
         if (!giLampGridInRange(cell, gridSize, origin, normal)) continue;
 
         uint stored = min(giLampCount(cell), 15u);
@@ -360,12 +374,22 @@ float giIndependentLocal(vec3 origin) {
     ivec3 high = ivec3(floor((origin + radius) / 16.0));
     int total = 0;
     vec2 nearest = vec2(radius*radius);
-    ivec3 gridCell = ivec3(origin) >> 4;
-    uvec4 lampMask = giLampMask(gridCell);
+    #ifdef GI_LAMP_MASK
+    ivec3 maskCell = ivec3(origin) >> 4;
+    bool masked = giLampMaskAvailable(maskCell);
+    uint inner = masked ? giLampInnerMask(maskCell) & 0x07ffffffu : 0x07ffffffu;
+    if (inner == 0u) return 0.0;
+    #endif
     for (int i = 0; i < 8; ++i) {
         ivec3 cell = low + ivec3(i & 1, (i >> 1) & 1, i >> 2);
         if (any(greaterThan(cell, high)) || any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, gridSize))) continue;
-        if (!giLampMaskHas(lampMask, cell - gridCell)) continue;
+        #ifdef GI_LAMP_MASK
+        if (masked) {
+            ivec3 offset = cell - maskCell + 1;
+            if (any(lessThan(offset,ivec3(0))) || any(greaterThan(offset,ivec3(2)))) continue;
+            if ((inner & (1u << uint(offset.x+3*offset.y+9*offset.z))) == 0u) continue;
+        }
+        #endif
         int count = int(giLampCount(cell));
         if (count > 8 - total) return 0.0;
         total += count;
@@ -382,8 +406,41 @@ float giIndependentLocal(vec3 origin) {
 }
 #endif
 
+// Far-outlier spread is only needed by a real lighting update (or a periodic
+// correlated history check), never by a settled copy-only ray slot.
+void giSpreadHistory(ivec2 historyBase, vec2 historyBlend, ivec2 historySize, ivec2 farSize,
+    ivec2 farRead, ivec2 trackColumn, vec2 previousScale, vec3 previousView, vec3 previousNormal,
+    float historyTolerance, int face, bool foliage, float checkBase,
+    inout vec4 farSpread, inout float checkSum, inout float checkCount) {
+    for (int i = 0; i < 8; i++) {
+        ivec2 tap = historyBase + ivec2(round(historyBlend + giSpiralDirection(i) * (sqrt((float(i) + 0.5) / 8.0) * 6.0)));
+        if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, historySize))) continue;
+        vec4 tapSurface = texelFetch(colortex15, tap, 0);
+        vec2 tapCoord = giDepthCoord((vec2(tap) + 0.5) / vec2(historySize)) - giJitterUV(frameCounter - 1);
+        vec3 tapPos = vec3((tapCoord * 2.0 - 1.0) * previousScale * abs(tapSurface.r), -abs(tapSurface.r));
+
+        if (abs(tapSurface.g) < 0.5 || giStoredFace(tapSurface) != face || (foliage ? distance(tapPos, previousView) : abs(dot(tapPos - previousView, previousNormal))) >= historyTolerance || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;
+
+        vec4 tapFar = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead);
+
+        if (!(any(isnan(tapFar)) || any(isinf(tapFar)))) farSpread += vec4(tapFar.rgb, 1.0);
+
+        if (checkBase > 0.0) {
+            float tapCheck = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead + trackColumn).b;
+
+            if (tapCheck >= checkBase && tapCheck <= checkBase + 2.0) {
+                checkSum += tapCheck - checkBase;
+                checkCount += 1.0;
+            }
+        }
+    }
+}
+
 void main() {
     const bool rawFrame = GI_ACCUMULATION <= 0.0;
+    #ifdef GI_REUSE
+    ivec2 variancePixel=ivec2(gl_FragCoord.xy);
+    #endif
     vec2 viewSize = vec2(textureSize(depthtex0, 0));
     vec2 coord = (floor(texCoord * viewSize - 0.5) + 0.5) / viewSize;
     float z0 = texture2D(depthtex0, coord).r;
@@ -395,6 +452,7 @@ void main() {
     float inverseHitDistance = 1.0 / 32.25;
     float historyLength = 0.0;
     int face = 0;
+    bool cachedNormal = false;
 
     #if GI_DEBUG == 12
     ivec3 debugCell, debugFace;
@@ -406,6 +464,9 @@ void main() {
 
     if (giTrace(worldToVoxel(gbufferModelViewInverse[3].xyz), normalize(worldPos - gbufferModelViewInverse[3].xyz), ivec3(-1), debugCell, debugFace, debugDistance, debugWord)) gi.rgb = pow(giVoxelAlbedo(debugWord), vec3(1.0 / 2.2)) * (0.6 + 0.4 * dot(vec3(debugFace), vec3(0.3, 0.8, 0.5)));
 
+    #ifdef GI_REUSE
+    giVarianceWrite(variancePixel,frameCounter,vec2(0.0));
+    #endif
     gl_FragData[0] = gi;
     gl_FragData[1] = vec4(-viewPos.z, 0.0, 1.0, 1.0);
 
@@ -457,18 +518,39 @@ void main() {
         imageStore(gi_far_img, carryTarget + ivec2(farSize.x * 2, 0), imageLoad(gi_far_img, carrySource + ivec2(farSize.x * 2, 0)));
         #endif
 
+        #ifdef GI_REUSE
+        giVarianceWrite(variancePixel,frameCounter,giVarianceRead(carried,frameCounter-1));
+        #endif
         gl_FragData[0] = texelFetch(colortex14, carried, 0);
-        gl_FragData[1] = texelFetch(colortex15, carried, 0);
+        vec4 carriedOutput = texelFetch(colortex15, carried, 0);
+        #ifdef GI_SKY_HISTORY_SKIP
+        if (giSkyHistoryMarker(carriedOutput)) carriedOutput.b = 0.0;
+        #endif
+        gl_FragData[1] = carriedOutput;
 
         return;
     }
 
     if (traced) {
         bool thin;
-        vec3 worldNormal = mat3(gbufferModelViewInverse) * giViewNormal(coord, viewPos, thin);
-        float marker = texture2D(colortex11, coord).r;
+        vec4 meta = texture2D(colortex11,coord);
+        #ifdef GI_MATERIAL_NORMALS
+        #ifdef GI_REUSE_FILTER_NORMAL
+        vec3 viewNormal;
+        cachedNormal = giStagedTerrainNormal(texture2D(colortex9,coord),meta,viewPos,viewNormal);
+        if (cachedNormal) thin = false;
+        else viewNormal = giViewNormal(coord,viewPos,thin);
+        vec3 worldNormal = mat3(gbufferModelViewInverse) * viewNormal;
+        #else
+        vec3 worldNormal = mat3(gbufferModelViewInverse) * giSurfaceNormal(coord,viewPos,texture2D(colortex9,coord),meta,thin);
+        #endif
+        #else
+        vec3 worldNormal = mat3(gbufferModelViewInverse) * giViewNormal(coord,viewPos,thin);
+        #endif
+        float marker = meta.r;
         bool foliage = thin || giIsFoliage(marker);
         bool canopy = giIsCanopy(marker);
+        cachedNormal = cachedNormal && !foliage && !canopy;
         if (foliage || any(isnan(worldNormal))) worldNormal = vec3(0.0, 1.0, 0.0);
 
         giSeed = uint(gl_FragCoord.x) * 1973u + uint(gl_FragCoord.y) * 9277u;
@@ -477,6 +559,9 @@ void main() {
         float pointX = giRandom();
         float pointY = giRandom();
         vec2 point = fract(vec2(pointX, pointY) + vec2(uvec2(frameCounter) * uvec2(3242174889u, 2447445414u)) / 4294967296.0);
+        #if defined GI_LAMP_MASK && defined GI_PHASE_LAMP_MASK && defined GI_REUSE
+        uint sparseSeed = giSeed;
+        #endif
 
         giSeed = uint(gl_FragCoord.x) * 1973u + uint(gl_FragCoord.y) * 9277u + uint(frameCounter) * 26699u;
         giRandom();
@@ -520,15 +605,8 @@ void main() {
         float temporalChange = inVolume ? giEditConfidence(voxelPos) * 0.65 : 0.0;
 
         #ifdef GI_REUSE
-        float storeScale = exp2(-clamp(round(log2(-viewPos.z * gbufferProjectionInverse[1].y * 8.0 / float(textureSize(colortex14, 0).y))), -4.0, 0.0));
-        ivec3 storeLocal = ivec3(floor((worldPos + fract(cameraPosition) - worldNormal * 0.01) * storeScale + (vec3(giRandom(), giRandom(), giRandom()) - 0.5) * (1.0 - abs(worldNormal))));
-        ivec3 storeCell = ivec3(floor(cameraPosition)) * int(storeScale) + storeLocal;
-        vec3 storeAnchor = (vec3(storeLocal) + 0.5) / storeScale + voxelVolumeSize * 0.5;
-        uint storeHash = (uint(storeCell.x) * 73856093u) ^ (uint(storeCell.y) * 19349663u) ^ (uint(storeCell.z) * 83492791u) ^ (uint(face) * 2654435761u) ^ (uint(storeScale) * 668265263u);
-        int storeWidth = farSize.x;
-        int storeSlot = int(storeHash % uint(storeWidth * farSize.y));
-        ivec2 storeTexel = ivec2((storeSlot % storeWidth) * 3, farSize.y * 2 + storeSlot / storeWidth);
-        float storeCheck = float((storeHash * 2246822519u) >> 8u);
+        // Preserve the established path RNG sequence; the cache no longer jitters keys.
+        giRandom(); giRandom(); giRandom();
         vec4 restorePoint = vec4(0.0);
         float restoreLight = 0.0;
         float restoreValue = -1.0;
@@ -563,13 +641,13 @@ void main() {
 
                 wideHistory = i >= 13;
 
-                float wideAngle = float(i - 13) * 2.39996323;
-                ivec2 offset = i < 4 ? ivec2(i & 1, i >> 1) : (i < 13 ? ivec2((i - 4) % 3, (i - 4) / 3) - 1 + ivec2(round(historyBlend)) : ivec2(round(historyBlend + vec2(cos(wideAngle), sin(wideAngle)) * (2.5 + 7.5 * sqrt((float(i - 13) + 0.5) / 16.0)))));
+                ivec2 offset = i < 4 ? ivec2(i & 1, i >> 1) : (i < 13 ? ivec2((i - 4) % 3, (i - 4) / 3) - 1 + ivec2(round(historyBlend)) : ivec2(round(historyBlend + giSpiralDirection(i - 13) * (2.5 + 7.5 * sqrt((float(i - 13) + 0.5) / 16.0)))));
                 ivec2 tap = historyBase + offset;
                 if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, historySize))) continue;
-                vec4 tapSurface = texelFetch(colortex15, tap, 0);
                 vec2 blend = mix(1.0 - historyBlend, historyBlend, vec2(offset));
                 float weight = i < 4 ? blend.x * blend.y : 1.0;
+                if (weight <= 0.0) continue;
+                vec4 tapSurface = texelFetch(colortex15, tap, 0);
                 vec2 tapCoord = giDepthCoord((vec2(tap) + 0.5) / vec2(historySize)) - giJitterUV(frameCounter - 1);
                 vec3 tapPos = vec3((tapCoord * 2.0 - 1.0) * previousScale * abs(tapSurface.r), -abs(tapSurface.r));
 
@@ -586,7 +664,7 @@ void main() {
                 if (any(isnan(tapGi)) || any(isinf(tapGi))) continue;
                 historyPlaneConfidence = max(historyPlaneConfidence, planeConfidence);
                 if (reconstructDetail && i < 4 && planeConfidence > 0.99 && abs(tapSurface.g) >= 32.0) {
-                    vec4 value = vec4(tapGi.rgb, max(tapSurface.b, 0.0));
+                    vec4 value = vec4(tapGi.rgb, giSurfaceLuminance(tapSurface));
                     int major = historyAxisX ? offset.x : offset.y;
                     int minor = historyAxisX ? offset.y : offset.x;
                     float otherWeight = minor == 0 ? 1.0 - historyOther : historyOther;
@@ -628,31 +706,7 @@ void main() {
                 if (!(any(isnan(tapFar)) || any(isinf(tapFar)))) historyFar += tapFar * weight;
             }
 
-            float spreadAngle = 0.0;
-
-            for (int i = 0; i < 8; i++) {
-                float angle = spreadAngle + float(i) * 2.39996323;
-                ivec2 tap = historyBase + ivec2(round(historyBlend + vec2(cos(angle), sin(angle)) * (sqrt((float(i) + 0.5) / 8.0) * 6.0)));
-                if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, historySize))) continue;
-                vec4 tapSurface = texelFetch(colortex15, tap, 0);
-                vec2 tapCoord = giDepthCoord((vec2(tap) + 0.5) / vec2(historySize)) - giJitterUV(frameCounter - 1);
-                vec3 tapPos = vec3((tapCoord * 2.0 - 1.0) * previousScale * abs(tapSurface.r), -abs(tapSurface.r));
-
-                if (abs(tapSurface.g) < 0.5 || giStoredFace(tapSurface) != face || (foliage ? distance(tapPos, previousView.xyz) : abs(dot(tapPos - previousView.xyz, previousNormal))) >= historyTolerance || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;
-
-                vec4 tapFar = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead);
-
-                if (!(any(isnan(tapFar)) || any(isinf(tapFar)))) farSpread += vec4(tapFar.rgb, 1.0);
-
-                if (checkBase > 0.0) {
-                    float tapCheck = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead + trackColumn).b;
-
-                    if (tapCheck >= checkBase && tapCheck <= checkBase + 2.0) {
-                        checkSum += tapCheck - checkBase;
-                        checkCount += 1.0;
-                    }
-                }
-            }
+            if (checkBase > 0.0) giSpreadHistory(historyBase,historyBlend,historySize,farSize,farRead,trackColumn,previousScale,previousView.xyz,previousNormal,historyTolerance,face,foliage,checkBase,farSpread,checkSum,checkCount);
         }
 
         bool reprojected = historyWeight > 0.0;
@@ -662,8 +716,7 @@ void main() {
             if (wideHistory) history.g = min(history.g, 32.0);
             // Geometric confidence limits how much history we trust; do not compound
             // the same uncertainty every frame while tracking a valid surface.
-            if (foliage || canopy || wideHistory) history.g *= historyPlaneConfidence;
-            else history.g = min(history.g, mix(8.0, 250.0, historyPlaneConfidence));
+            history.g = min(history.g, mix(8.0, (foliage || canopy) ? 96.0 : 250.0, historyPlaneConfidence));
             historyGi /= historyWeight;
             // Linear interpolation of a subpixel-shifted history acts as a blur
             // every frame. Reconstruct the dominant axis with four extra taps,
@@ -682,7 +735,7 @@ void main() {
                     if (any(isnan(tapSurface)) || any(isinf(tapSurface)) || abs(tapSurface.g) < 32.0 || giStoredFace(tapSurface) != face || abs(dot(tapPos - previousView.xyz, previousNormal)) > historyTolerance * 0.5) { complete = false; break; }
                     vec4 tapGi = texelFetch(colortex14, tap, 0);
                     if (any(isnan(tapGi)) || any(isinf(tapGi))) { complete = false; break; }
-                    vec4 value = vec4(tapGi.rgb, max(tapSurface.b, 0.0)) * (minor == 0 ? 1.0 - historyOther : historyOther);
+                    vec4 value = vec4(tapGi.rgb, giSurfaceLuminance(tapSurface)) * (minor == 0 ? 1.0 - historyOther : historyOther);
                     if (i < 2) outside0 += value;
                     else outside1 += value;
                 }
@@ -704,8 +757,7 @@ void main() {
             sampleKeep = min(range * range * previousTilt * gbufferProjectionInverse[1].y * gbufferProjectionInverse[1].y / (previousRange * previousRange * tilt * previousScale.y * previousScale.y), 1.0);
             // A small change in footprint is not an edit. Limit history on large
             // magnification changes, while keeping the stricter reservoir bound.
-            if (foliage || canopy || wideHistory) history.g *= min(range * range * previousTilt / (previousRange * previousRange * tilt), 1.0);
-            else history.g = min(history.g, mix(8.0, 250.0, smoothstep(0.25, 0.9, sampleKeep)));
+            history.g = min(history.g, mix(8.0, (foliage || canopy) ? 96.0 : 250.0, smoothstep(0.25, 0.9, sampleKeep)));
 
             if (checkPhase == 2 && checkCount > 3.5 && (checkSum < giCheckBand * checkCount || checkSum * giCheckBand > checkCount)) {
                 float ratio = clamp(checkSum / checkCount, 0.0, 2.0);
@@ -752,9 +804,23 @@ void main() {
             }
         } else {
             #ifdef GI_REUSE
-            vec4 storedGi = imageLoad(gi_far_img, storeTexel);
-            vec4 storedSurface = imageLoad(gi_far_img, storeTexel + ivec2(1, 0));
-            bool stored = localFactor <= 0.0 && !rawFrame && !foliage && temporalChange < 0.15 && storedSurface.r == storeCheck && !any(isnan(storedGi)) && !any(isinf(storedGi)) && !any(isnan(storedSurface)) && !any(isinf(storedSurface)) && (floodNow < 0.0 || (storedSurface.a > 0.0 && floodNow >= storedSurface.a * giFloodBand - giFloodFloor && floodNow <= storedSurface.a / giFloodBand + giFloodFloor && !(storedSurface.a <= giFloodFloor * 2.0 && storedSurface.g > 0.25 * dot(storedGi.rgb, luminance))));
+            vec4 storedGi = vec4(0.0), storedSurface = vec4(0.0), storedTag = vec4(0.0);
+            bool stored = false;
+            if (!rawFrame && !foliage && !canopy && temporalChange < 0.08 && frameCounter > 0) {
+                float storeCheck;
+                float pitch = -viewPos.z * gbufferProjectionInverse[1].y * 2.0 / float(textureSize(colortex14,0).y);
+                ivec2 storeTexel = giWorldHistoryAddress(worldPos,face,pitch,farSize,storeCheck);
+                storedTag = imageLoad(gi_far_img,storeTexel+ivec2(2,0));
+                // No restoration across a frame reset or after a long absence.
+                if (storedTag.x == storeCheck && storedTag.z > 0.0 && float(frameCounter) > storedTag.z && float(frameCounter)-storedTag.z <= 600.0 && storedTag.w >= 32.0) {
+                    storedGi = imageLoad(gi_far_img,storeTexel);
+                    storedSurface = imageLoad(gi_far_img,storeTexel+ivec2(1,0));
+                    stored = storedSurface.x == storeCheck && giWorldHistoryFinite(storedGi) && giWorldHistoryFinite(storedSurface) && giWorldHistoryFinite(storedTag) &&
+                        storedTag.y == giWorldHistoryChecksum(storedGi,storedSurface,storedTag.z,storedTag.w) &&
+                        (!inVolume || giEditConfidenceBank(voxelPos, 1 + (frameCounter & 1)) < 0.10) &&
+                        (floodNow < 0.0 ? storedSurface.a < 0.0 : storedSurface.a >= 0.0 && floodNow >= storedSurface.a * giFloodBand - giFloodFloor && floodNow <= storedSurface.a / giFloodBand + giFloodFloor);
+                }
+            }
             int seeds = 0;
             #else
             int seeds = rawFrame ? 0 : (clamp(previousCoord, 0.0, 1.0) == previousCoord ? 1 : 2);
@@ -788,17 +854,13 @@ void main() {
             #ifdef GI_REUSE
             if (stored) {
                 historyGi = storedGi;
-                history = vec4(0.0, 64.0, storedSurface.g, storedSurface.b);
-                warm = 2;
-
-                vec4 storedPoint = imageLoad(gi_far_img, storeTexel + ivec2(2, 0));
-
-                if (GI_RAY_RATE == 1 && storedPoint.a >= 0.0 && !any(isnan(storedPoint)) && !any(isinf(storedPoint))) {
-                    restorePoint = vec4(storedPoint.a < 5.5 ? storeAnchor + storedPoint.xyz : storedPoint.xyz, floor(storedPoint.a));
-                    restoreLight = 0.00001 * exp2(fract(storedPoint.a) * 32.0);
-                }
-
-                if (storedSurface.a > 0.0 && floodNow >= 0.0) historyTrack.r = storedSurface.a;
+                // A cache bin is a spatial prior, not an exact pixel or reservoir.
+                // Never freeze it while validating a reused endpoint. Fresh paths
+                // immediately correct stale shadows and sub-bin illumination changes.
+                float priorAge = mix(24.0,12.0,localFactor);
+                history = vec4(0.0, min(storedTag.w,priorAge), storedSurface.g, storedSurface.b);
+                warm = 0;
+                if (storedSurface.a >= 0.0 && floodNow >= 0.0) historyTrack.r = storedSurface.a;
             } else {
                 history.g = 0.0;
             }
@@ -913,14 +975,14 @@ void main() {
             if (warm != 0 && ownState.b >= reuseCap) {
                 vec4 shownTap = imageLoad(gi_far_img, min(reuseTap, farSize - 1) + farSize * ivec2(3, 2));
 
-                if (localFactor < 1.0 && GI_FILTER > 0.0 && !any(isnan(shownTap)) && !any(isinf(shownTap))) {
+                if (warm == 1 && localFactor < 1.0 && GI_FILTER > 0.0 && !any(isnan(shownTap)) && !any(isinf(shownTap))) {
                     float warmLight = dot(historyGi.rgb, luminance);
 
-                    historyGi = mix(shownTap, historyGi, localFactor);
+                    historyGi = mix(shownTap, historyGi, max(localFactor, 0.80));
                     history.b = warmLight > 0.000001 ? clamp(max(history.b, 0.0) / warmLight, 0.0, 1.0) * dot(historyGi.rgb, luminance) : 0.0;
                 }
 
-                if (warm == 1 && GI_FILTER > 0.0) history.g = mix(accumulationLength, history.g, localFactor);
+                if (warm == 1 && GI_FILTER > 0.0) history.g = mix(accumulationLength, history.g, max(localFactor, 0.80));
 
                 warm = 0;
             }
@@ -932,8 +994,7 @@ void main() {
                 float restoreCount = 0.0;
 
                 for (int i = 0; i < 16; i++) {
-                    float angle = float(i) * 2.39996323;
-                    ivec2 tap = clamp(reuseTap + ivec2(round(vec2(cos(angle), sin(angle)) * (sqrt((float(i) + 0.5) / 16.0) * (restoreStage < 8.0 ? 24.0 : 8.0)))), ivec2(0), farSize - 1);
+                    ivec2 tap = clamp(reuseTap + ivec2(round(giSpiralDirection(i) * (sqrt((float(i) + 0.5) / 16.0) * (restoreStage < 8.0 ? 24.0 : 8.0)))), ivec2(0), farSize - 1);
                     float tapCheck = imageLoad(gi_far_img, tap + farRead + trackColumn).b - restoreStage;
 
                     if (tapCheck >= 0.0 && tapCheck <= 1.0) {
@@ -964,8 +1025,25 @@ void main() {
         }
         #endif
 
-        #if GI_RAY_RATE > 1
+        #if GI_RAY_RATE > 1 || defined GI_ADAPTIVE_RAYS
         ivec2 rayTile = ivec2(gl_FragCoord.xy) >> 3;
+        #if GI_RAY_RATE == 1
+        bool stableRate = !rawFrame && !foliage && !canopy && localFactor < 0.25 &&
+            !wideHistory && historyCut < 0.01 && sampleKeep > 0.99 && history.g > max(accumulationLength, 64.0) &&
+            checkPhase > 2;
+        bool stationary = max(abs(motionPixels.x), abs(motionPixels.y)) < 0.05 &&
+            cameraPosition == previousCameraPosition && gbufferModelView == gbufferPreviousModelView;
+        stableRate = stableRate && stationary;
+        #ifdef GI_REUSE
+        stableRate = stableRate && warm == 0;
+        #endif
+        // Balance parity over reuse phases; group coherent work when enabled.
+        #ifdef GI_COHERENT_RAYS
+        bool rayTurn = !stableRate || ((rayTile.x + rayTile.y + (frameCounter >> 1)) & (GI_SETTLED_RAY_PERIOD - 1)) == 0;
+        #else
+        bool rayTurn = !stableRate || ((int(gl_FragCoord.x) + int(gl_FragCoord.y) + (frameCounter >> 1)) & (GI_SETTLED_RAY_PERIOD - 1)) == 0;
+        #endif
+        #else
 
         #if GI_RAY_RATE == 2
         bool rayTurn = ((rayTile.x + rayTile.y + frameCounter) & 1) == 0;
@@ -973,7 +1051,8 @@ void main() {
         bool rayTurn = (rayTile.x & 1) + (rayTile.y & 1) * 2 == (frameCounter & 3);
         #endif
 
-        if (reprojected && !rayTurn && reactiveHistory < 0.05 && history.g > accumulationLength * 0.5) {
+        #endif
+        if (!rawFrame && reprojected && !rayTurn && reactiveHistory < 0.05 && history.g > accumulationLength * 0.5) {
             uvec4 keptGuide = uvec4(0u, 0u, 0u, guide.a & ~7u);
 
             for (int i = 0; i < 3; i++) {
@@ -991,12 +1070,25 @@ void main() {
             imageStore(gi_far_img, reusePixel + ivec2(farSize.x * 2, 0), ownState);
             #endif
 
+            #ifdef GI_REUSE
+            giVarianceWrite(variancePixel,frameCounter,giVarianceLimit(giVarianceRead(acceptedTap,frameCounter-1),history.g,dot(historyGi.rgb,luminance)));
+            #endif
             gl_FragData[0] = historyGi;
-            gl_FragData[1] = vec4(-viewPos.z, min(history.g, historyCap), max(history.b, 0.0), clamp(history.a, 1.0 / 32.25, 4.0)) * (1.0 - 2.0 * vec4(face & 1, (face >> 1) & 1, 0, face >> 2));
+            gl_FragData[1] = vec4(-viewPos.z, min(history.g, historyCap), giPackSurfaceLuminance(max(history.b, 0.0), cachedNormal), clamp(history.a, 1.0 / 32.25, 4.0)) * (1.0 - 2.0 * vec4(face & 1, (face >> 1) & 1, 0, face >> 2));
 
             return;
         }
         #endif
+
+        if (checkBase <= 0.0 && !rawFrame && previousClip.w > 0.0 && clamp(previousCoord,0.0,1.0)==previousCoord) {
+            #ifdef GI_REUSE
+            if (warm != 1)
+            #endif
+            {
+                giSpreadHistory(historyBase,historyBlend,historySize,farSize,farRead,trackColumn,previousScale,previousView.xyz,previousNormal,historyTolerance,face,foliage,checkBase,farSpread,checkSum,checkCount);
+                farSpread *= 1.0 - temporalChange;
+            }
+        }
 
         #ifdef GI_REUSE
         vec4 reusePoint = ownPoint;
@@ -1035,13 +1127,8 @@ void main() {
             tapValid[0] = true;
 
             for (int i = 1; i <= giReuseTaps; i++) {
-                tapPoints[i] = vec4(0.0);
-                tapStates[i] = vec4(0.0);
-                tapReceivers[i] = vec3(0.0);
                 tapValid[i] = false;
-
                 if (checkTurn) continue;
-
                 float angle = giRandom() * 6.28318530718;
                 float reach = sqrt(giRandom()) * reuseReach;
                 ivec2 tap = clamp(historyBase + ivec2(round(historyBlend + vec2(cos(angle), sin(angle)) * reach)), ivec2(0), historySize - 1);
@@ -1066,14 +1153,12 @@ void main() {
 
             for (int i = 0; i <= giReuseTaps; i++) {
                 if (!tapValid[i]) continue;
-
                 float densitySum = 0.0;
                 float ownDensity = 0.0;
                 float tapDensity = 0.0;
 
                 for (int j = 0; j <= giReuseTaps; j++) {
                     if (!tapValid[j]) continue;
-
                     float density = giReuseDensity(tapPoints[i], tapReceivers[j], worldNormal);
 
                     densitySum += tapStates[j].b * density;
@@ -1115,59 +1200,40 @@ void main() {
             if (nearFar.a > 8.0 && !any(isnan(nearFar))) historyFar.rgb += historyGi.rgb * clamp(dot(nearFar.rgb, luminance) / max(dot(texelFetch(colortex14, min(neighbourPixel, textureSize(colortex14, 0) - 1), 0).rgb, luminance), 0.000001), 0.0, 0.5);
         }
         float guideLuminance = uintBitsToFloat(guide.a);
-        #ifdef GI_REUSE
-        float slotScale = reuseTurn ? 1.0 : 0.98;
-        #else
-        const float slotScale = 0.98;
-        #endif
-        ivec3 slotCell0 = giGuideCell(guide.x) + cellShift;
-        ivec3 slotCell1 = giGuideCell(guide.y) + cellShift;
-        ivec3 slotCell2 = giGuideCell(guide.z) + cellShift;
-        float slotWeight0 = giGuideWeight(guide.x) * slotScale;
-        float slotWeight1 = giGuideWeight(guide.y) * slotScale;
-        float slotWeight2 = giGuideWeight(guide.z) * slotScale;
+        ivec3 slotCells[3];
+        float slotWeights[3];
         int weakest = 0;
-        float weakestWeight = slotWeight0;
-        uint strongestCode = neighbour.x;
+        int strongest = 0;
 
         if (isnan(guideLuminance) || isinf(guideLuminance)) guideLuminance = 0.0;
 
-        if (slotWeight1 < weakestWeight) {
-            weakest = 1;
-            weakestWeight = slotWeight1;
-        }
-        if (slotWeight2 < weakestWeight) {
-            weakest = 2;
-            weakestWeight = slotWeight2;
-        }
-        if (giGuideWeight(neighbour.y) > giGuideWeight(strongestCode)) strongestCode = neighbour.y;
-        if (giGuideWeight(neighbour.z) > giGuideWeight(strongestCode)) strongestCode = neighbour.z;
+        for (int i = 0; i < 3; i++) {
+            slotCells[i] = giGuideCell(guide[i]) + cellShift;
+            #ifdef GI_REUSE
+            slotWeights[i] = giGuideWeight(guide[i]) * (reuseTurn ? 1.0 : 0.98);
+            #else
+            slotWeights[i] = giGuideWeight(guide[i]) * 0.98;
+            #endif
 
-        ivec3 strongestCell = giGuideCell(strongestCode) + cellShift;
-
-        if (temporalChange < 0.15 && giGuideWeight(strongestCode) > weakestWeight * 2.0 && strongestCell != slotCell0 && strongestCell != slotCell1 && strongestCell != slotCell2) {
-            float strongestWeight = giGuideWeight(strongestCode) * 0.25;
-
-            if (weakest == 0) {
-                slotCell0 = strongestCell;
-                slotWeight0 = strongestWeight;
-            } else if (weakest == 1) {
-                slotCell1 = strongestCell;
-                slotWeight1 = strongestWeight;
-            } else {
-                slotCell2 = strongestCell;
-                slotWeight2 = strongestWeight;
-            }
+            if (slotWeights[i] < slotWeights[weakest]) weakest = i;
+            if (giGuideWeight(neighbour[i]) > giGuideWeight(neighbour[strongest])) strongest = i;
         }
 
-        vec3 boxLow0 = vec3(0.0), boxLow1 = vec3(0.0), boxLow2 = vec3(0.0);
-        vec3 boxHigh0 = vec3(0.0), boxHigh1 = vec3(0.0), boxHigh2 = vec3(0.0);
-        float boxTotal0 = 0.0, boxTotal1 = 0.0, boxTotal2 = 0.0;
-        float boxWeight0 = 0.0, boxWeight1 = 0.0, boxWeight2 = 0.0;
-        float lampTarget0 = 0.0, lampTarget1 = 0.0, lampTarget2 = 0.0;
+        ivec3 strongestCell = giGuideCell(neighbour[strongest]) + cellShift;
+
+        if (temporalChange < 0.15 && giGuideWeight(neighbour[strongest]) > slotWeights[weakest] * 2.0 && strongestCell != slotCells[0] && strongestCell != slotCells[1] && strongestCell != slotCells[2]) {
+            slotCells[weakest] = strongestCell;
+            slotWeights[weakest] = giGuideWeight(neighbour[strongest]) * 0.25;
+        }
+
+        vec3 boxLow[3];
+        vec3 boxHigh[3];
+        float boxTotals[3];
+        float boxWeights[3];
         float boxTotal = 0.0;
         float guideProbability = 0.0;
 
+        float lampTargets[3];
         float lampSum = 0.0;
         float lampTarget = 0.0;
         float lampBoxTotal = 0.0;
@@ -1175,6 +1241,12 @@ void main() {
         ivec3 lampCell = ivec3(-1);
         vec3 lampLow = vec3(0.0);
         vec3 lampHigh = vec3(0.0);
+        bool exactSparse = false;
+        ivec3 exactCells[8];
+        float exactWeights[8];
+        int exactCount = 0;
+        int exactGuides = 0;
+        float exactSum = 0.0;
 
         #ifdef GI_REUSE
         bool lampSearch = inVolume && !reuseTurn;
@@ -1183,63 +1255,63 @@ void main() {
         #endif
 
         for (int i = 0; i < 3; i++) {
-            ivec3 slotCell = i == 0 ? slotCell0 : (i == 1 ? slotCell1 : slotCell2);
-            float slotWeight = i == 0 ? slotWeight0 : (i == 1 ? slotWeight1 : slotWeight2);
+            boxTotals[i] = 0.0;
+            boxWeights[i] = 0.0;
+            lampTargets[i] = 0.0;
+            if (slotWeights[i] <= 0.0) continue;
 
-            if (slotWeight <= 0.0) continue;
+            uint boxWord;
+            boxTotals[i] = giGuideBox(slotCells[i], origin, worldNormal, boxLow[i], boxHigh[i], boxWord);
+            lampTargets[i] = lampSearch && slotWeights[i] > 0.0 ? giLampTarget(slotCells[i], origin, boxTotals[i], boxWord) * mix(4.0, 1.0, localFactor) : 0.0;
+            boxWeights[i] = slotWeights[i] > 0.0 && boxTotals[i] > 0.0 && lampTargets[i] <= 0.0 ? slotWeights[i] : 0.0;
+            boxTotal += boxWeights[i];
+            lampSum += lampTargets[i];
 
-            vec3 slotLow, slotHigh;
-            float slotTotal = giGuideBox(slotCell, origin, worldNormal, slotLow, slotHigh);
-            float slotTarget = lampSearch && slotWeight > 0.0 ? giLampTarget(slotCell, origin, slotTotal) * 4.0 : 0.0;
-            float slotBoxWeight = slotWeight > 0.0 && slotTotal > 0.0 && slotTarget <= 0.0 ? slotWeight : 0.0;
-
-            boxTotal += slotBoxWeight;
-            lampSum += slotTarget;
-
-            if (i == 0) {
-                boxLow0 = slotLow;
-                boxHigh0 = slotHigh;
-                boxTotal0 = slotTotal;
-                boxWeight0 = slotBoxWeight;
-                lampTarget0 = slotTarget;
-            } else if (i == 1) {
-                boxLow1 = slotLow;
-                boxHigh1 = slotHigh;
-                boxTotal1 = slotTotal;
-                boxWeight1 = slotBoxWeight;
-                lampTarget1 = slotTarget;
-            } else {
-                boxLow2 = slotLow;
-                boxHigh2 = slotHigh;
-                boxTotal2 = slotTotal;
-                boxWeight2 = slotBoxWeight;
-                lampTarget2 = slotTarget;
-            }
-
-            if (slotTarget > 0.0 && giRandom() * lampSum <= slotTarget) {
-                lampCell = slotCell;
-                lampLow = slotLow;
-                lampHigh = slotHigh;
-                lampBoxTotal = slotTotal;
-                lampTarget = slotTarget;
+            if (lampTargets[i] > 0.0 && giRandom() * lampSum <= lampTargets[i]) {
+                lampCell = slotCells[i];
+                lampLow = boxLow[i];
+                lampHigh = boxHigh[i];
+                lampBoxTotal = boxTotals[i];
+                lampTarget = lampTargets[i];
             }
         }
 
         if (lampSearch && giLampsNear(origin)) {
             ivec3 gridCell = ivec3(origin) >> 4;
             ivec3 gridSize = ivec3(voxelVolumeSize) >> 4;
-            ivec3 drawnCell0 = ivec3(0), drawnCell1 = ivec3(0);
-            vec2 drawnShare0 = vec2(0.0), drawnShare1 = vec2(0.0);
+            ivec3 drawnCells[giLampDraws];
+            vec2 drawnShares[giLampDraws];
             float cellTotal = 0.0;
+            int exactBudget = 8;
             int outerTurn = (frameCounter + int(gl_FragCoord.x) + int(gl_FragCoord.y) * 3) % 7;
-            uvec4 lampMask = giLampMask(gridCell);
 
+            #ifdef GI_LAMP_MASK
+            bool masked = giLampMaskAvailable(gridCell);
+            uint inner = masked ? giLampInnerMask(gridCell) & 0x07ffffffu : 0x07ffffffu;
+            #ifdef GI_PHASE_LAMP_MASK
+            uint outerBits = masked ? giLampPhaseMask(gridCell, outerTurn) : 0x3ffffu;
+            while (inner != 0u || outerBits != 0u) {
+                int i;
+                if (inner != 0u) { i = findLSB(inner); inner &= inner - 1u; }
+                else { i = 27 + findLSB(outerBits); outerBits &= outerBits - 1u; }
+            #else
+            uvec4 outerMask = masked ? giLampOuterMask(gridCell) : uvec4(0xffffffffu);
+            int nextOuter = 27;
+            while (inner != 0u || nextOuter < 45) {
+                int i;
+                if (inner != 0u) { i = findLSB(inner); inner &= inner - 1u; }
+                else { i = nextOuter++; }
+            #endif
+            #else
             for (int i = 0; i < 45; i++) {
+            #endif
                 int outer = outerTurn + (i - 27) * 7;
+                #if defined GI_LAMP_MASK && !defined GI_PHASE_LAMP_MASK
+                if (i >= 27 && (outer > 124 || !giLampMaskContains(outerMask,outer))) continue;
+                #endif
                 ivec3 offset = i < 27 ? ivec3(i % 3, (i / 3) % 3, i / 9) - 1 : ivec3(outer % 5, (outer / 5) % 5, outer / 25) - 2;
 
                 if (i >= 27 && (outer > 124 || all(lessThanEqual(abs(offset), ivec3(1))))) continue;
-                if (!giLampMaskHas(lampMask, offset)) continue;
 
                 ivec3 cell = gridCell + offset;
                 vec3 nearest = clamp(origin, vec3(cell) * 16.0, vec3(cell) * 16.0 + 16.0) - origin;
@@ -1252,31 +1324,83 @@ void main() {
 
                 if (cellWeight <= 0.0) continue;
 
+                // Enumerate small inner lists instead of two noisy proposals.
+                // Guided lamps are already represented; remaining/outer lists
+                // retain the original weighted stochastic proposal.
+                if (localFactor > 0.0 && i < 27 && cellCount <= float(exactBudget)) {
+                    exactBudget -= int(cellCount);
+                    for (int j = 0; j < int(cellCount); ++j) {
+                        uint data = texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 1 + j, cell.yz), 0).r;
+                        ivec3 drawnCell = ivec3(giLampPosition(data));
+                        int guided = -1;
+                        for (int k=0;k<3;++k) if (lampTargets[k] > 0.0 && drawnCell == slotCells[k]) { guided=k; exactGuides |= 1<<k; }
+                        vec3 drawnLow, drawnHigh;
+                        uint drawnWord;
+                        float drawnTotal = giGuideBox(drawnCell, origin, worldNormal, drawnLow, drawnHigh, drawnWord);
+                        float drawnTarget = giLampTarget(drawnCell, origin, drawnTotal, drawnWord);
+                        // Stable order, weighted by receiver cosine. A positive floor
+                        // keeps support for partially visible/grazing emitter faces.
+                        if (drawnTarget > 0.0) {
+                            float targetWeight=drawnTarget*max(dot(worldNormal,normalize(vec3(drawnCell)+0.5-origin)),0.10);
+                            exactCells[exactCount]=drawnCell; exactWeights[exactCount]=targetWeight;
+                            exactCount++; exactSum+=targetWeight;
+                        }
+                        if (guided >= 0) continue;
+                        lampSum += drawnTarget;
+                        if (drawnTarget > 0.0 && giRandom() * lampSum <= drawnTarget) {
+                            lampCell = drawnCell; lampLow = drawnLow; lampHigh = drawnHigh;
+                            lampBoxTotal = drawnTotal; lampTarget = drawnTarget;
+                        }
+                    }
+                    continue;
+                }
                 cellTotal += pickWeight;
 
-                if (giRandom() * cellTotal <= pickWeight) {
-                    drawnCell0 = cell;
-                    drawnShare0 = vec2(cellWeight, cellCount);
-                }
-                if (giRandom() * cellTotal <= pickWeight) {
-                    drawnCell1 = cell;
-                    drawnShare1 = vec2(cellWeight, cellCount);
+                for (int j = 0; j < giLampDraws; j++) {
+                    if (giRandom() * cellTotal <= pickWeight) {
+                        drawnCells[j] = cell;
+                        drawnShares[j] = vec2(cellWeight, cellCount);
+                    }
                 }
             }
 
+            #if defined GI_LAMP_MASK && defined GI_PHASE_LAMP_MASK && defined GI_REUSE
+            // Use the complete, phase-independent distribution only when every
+            // considered lamp was enumerated and no outer-phase lamp exists.
+            if (masked && exactCount > 0 && cellTotal == 0.0 && exactSum > 0.0) {
+                int required=0;
+                for(int k=0;k<3;++k) if(lampTargets[k]>0.0) required |= 1<<k;
+                uint outerAll=0u;
+                for(int k=1;k<=4;++k) outerAll |= texelFetch(lightGridSampler,giLampMaskAddress(gridCell,k),0).r;
+                exactSparse = (exactGuides & required)==required && outerAll==0u;
+                if (exactSparse) {
+                    uint savedSeed = giSeed;
+                    giSeed = sparseSeed + uint(frameCounter >> 5) * 2246822519u;
+                    float sx=giRandom(), sy=giRandom(), sz=giRandom(), sw=giRandom();
+                    vec4 sparsePoint=fract(vec4(sx,sy,sz,sw)+vec4(uvec4(frameCounter & 31)*uvec4(3679390609u,3152041523u,2700274805u,2313257605u))/4294967296.0);
+                    giSeed = savedSeed;
+                    float pick=sparsePoint.w*exactSum;
+                    int selected=exactCount-1;
+                    for(int j=0;j<exactCount;++j) { if(pick<exactWeights[j]) {selected=j;break;} pick-=exactWeights[j]; }
+                    lampCell=exactCells[selected]; lampTarget=exactWeights[selected]; lampSum=exactSum;
+                    uint word; lampBoxTotal=giGuideBox(lampCell,origin,worldNormal,lampLow,lampHigh,word);
+                    point=sparsePoint.xy;
+                }
+            }
+            #endif
             for (int j = 0; j < giLampDraws && cellTotal > 0.0; j++) {
-                ivec3 cell = j == 0 ? drawnCell0 : drawnCell1;
-                vec2 drawnShare = j == 0 ? drawnShare0 : drawnShare1;
-                int stored = int(min(drawnShare.y, 15.0));
+                ivec3 cell = drawnCells[j];
+                int stored = int(min(drawnShares[j].y, 15.0));
                 uint data = texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 1 + min(int(giRandom() * float(stored)), stored - 1), cell.yz), 0).r;
                 ivec3 drawnCell = ivec3(data & 1023u, (data >> 10u) & 1023u, (data >> 20u) & 1023u);
 
-                if ((lampTarget0 > 0.0 && drawnCell == slotCell0) || (lampTarget1 > 0.0 && drawnCell == slotCell1) || (lampTarget2 > 0.0 && drawnCell == slotCell2)) continue;
+                if ((lampTargets[0] > 0.0 && drawnCell == slotCells[0]) || (lampTargets[1] > 0.0 && drawnCell == slotCells[1]) || (lampTargets[2] > 0.0 && drawnCell == slotCells[2])) continue;
 
                 vec3 drawnLow, drawnHigh;
-                float drawnTotal = giGuideBox(drawnCell, origin, worldNormal, drawnLow, drawnHigh);
-                float drawnTarget = giLampTarget(drawnCell, origin, drawnTotal);
-                float drawnWeight = drawnTarget * cellTotal * drawnShare.y / (drawnShare.x * float(giLampDraws));
+                uint drawnWord;
+                float drawnTotal = giGuideBox(drawnCell, origin, worldNormal, drawnLow, drawnHigh, drawnWord);
+                float drawnTarget = giLampTarget(drawnCell, origin, drawnTotal, drawnWord);
+                float drawnWeight = drawnTarget * cellTotal * drawnShares[j].y / (drawnShares[j].x * float(giLampDraws));
 
                 lampSum += drawnWeight;
 
@@ -1293,43 +1417,76 @@ void main() {
         float historyRadiance = dot(historyGi.rgb, luminance) * GI_STRENGTH + historyGi.a * dot(ambientCol, luminance);
 
         if (inVolume && boxTotal > 0.0) guideProbability = clamp(guideLuminance / max(historyRadiance, 0.000001), reprojected && history.g > 32.0 ? 0.015625 : 0.5, 0.5);
-        if (lampSum > 0.0) lampChance = reprojected && history.g > 32.0 && historyTrack.a >= 0.0 ? clamp(historyTrack.g / max(historyRadiance, 0.000001), 0.2, 0.5) : 0.5;
+        if (lampSum > 0.0) {
+            float lampMax = mix(0.5, 0.85, localFactor);
+            lampChance = reprojected && history.g > 32.0 && historyTrack.a >= 0.0 ? clamp(historyTrack.g / max(historyRadiance, 0.000001), 0.2, lampMax) : mix(0.5, 0.75, localFactor);
+            if(exactSparse) {
+                // The MIS lamp technique's contribution is not the direct-light
+                // fraction. Use the existing block radiance estimate instead.
+                float blockShare=clamp(history.b*GI_STRENGTH/max(historyRadiance,1e-6),0.0,1.0);
+                lampChance=reprojected && history.g>16.0 ? mix(0.30,0.875,blockShare) : 0.75;
+                lampChance=clamp(round(lampChance*8.0)/8.0,0.25,0.875);
+            }
+        }
 
-        vec3 direction = giCosineDirection(worldNormal, point);
+        vec3 direction;
         float sampleWeight = 1.0;
         bool insideBox = false;
-        bool lampTurn = lampSum > 0.0 && giRandom() < lampChance;
+        bool lampTurn = false;
+        #ifdef GI_REUSE
+        if (reuseTurn) {
+            // The old proposal was overwritten below. Preserve the random stream:
+            // the guide test consumes one draw and a successful pick consumes two
+            // (box choice and face choice). No discarded cosine/PDF calculation.
+            if (guideProbability > 0.0 && giRandom() < guideProbability) {
+                giRandom(); giRandom();
+            }
+            direction = reuseDirection;
+            sampleWeight = reuseSum / reuseRadiance;
+            giLeafAimed = true;
+            giLeafCell = giPointCell(reusePoint);
+        } else
+        #endif
+        {
+        direction = giCosineDirection(worldNormal, point);
+        float lampPickRandom=lampSum>0.0 ? giRandom() : 0.0;
+        if (exactSparse) {
+            // Randomized cyclic permutation of the 8-frame technique sequence.
+            uint phase=uint(gl_FragCoord.x)*1973u+uint(gl_FragCoord.y)*9277u+uint(frameCounter>>3)*26699u;
+            phase^=phase>>16u; phase*=0x7feb352du; phase^=phase>>15u;
+            lampPickRandom=(float((uint(frameCounter)+(phase&7u))&7u)+0.5)/8.0;
+        }
+        lampTurn = lampSum > 0.0 && lampPickRandom < lampChance;
 
         if (lampTurn) {
             float lampDensity = giGuideAim(origin, lampLow, lampHigh, lampBoxTotal, point, direction);
 
-            sampleWeight = giCosinePdf(worldNormal, direction) * lampSum / (lampDensity * lampTarget * lampChance);
+            float cosinePdf=giCosinePdf(worldNormal,direction);
+            sampleWeight = cosinePdf * lampSum / (lampDensity * lampTarget * lampChance);
+            if (exactSparse && cosinePdf > 0.0) {
+                float boxDensity=0.0;
+                if (guideProbability>0.0) for(int j=0;j<3;++j) if(boxWeights[j]>0.0) boxDensity+=boxWeights[j]*giGuideDensity(origin,direction,boxLow[j],boxHigh[j],boxTotals[j]);
+                float otherPdf=guideProbability>0.0 ? mix(cosinePdf,boxDensity/boxTotal,guideProbability) : cosinePdf;
+                sampleWeight=cosinePdf/max(lampChance*(lampTarget/lampSum)*lampDensity+(1.0-lampChance)*otherPdf,1e-12);
+            }
         } else if (guideProbability > 0.0) {
             int chosen = -1;
             float chosenDensity = 0.0;
 
             if (giRandom() < guideProbability) {
                 float pick = giRandom() * boxTotal;
-                vec3 chosenLow = vec3(0.0);
-                vec3 chosenHigh = vec3(0.0);
-                float chosenTotal = 0.0;
 
                 for (int i = 0; i < 3; i++) {
-                    float slotBoxWeight = i == 0 ? boxWeight0 : (i == 1 ? boxWeight1 : boxWeight2);
-
-                    if (slotBoxWeight <= 0.0) continue;
+                    if (boxWeights[i] <= 0.0) continue;
 
                     chosen = i;
-                    chosenLow = i == 0 ? boxLow0 : (i == 1 ? boxLow1 : boxLow2);
-                    chosenHigh = i == 0 ? boxHigh0 : (i == 1 ? boxHigh1 : boxHigh2);
-                    chosenTotal = i == 0 ? boxTotal0 : (i == 1 ? boxTotal1 : boxTotal2);
 
-                    if (pick < slotBoxWeight) break;
+                    if (pick < boxWeights[i]) break;
 
-                    pick -= slotBoxWeight;
+                    pick -= boxWeights[i];
                 }
 
-                chosenDensity = giGuideAim(origin, chosenLow, chosenHigh, chosenTotal, point, direction);
+                chosenDensity = giGuideAim(origin, boxLow[chosen], boxHigh[chosen], boxTotals[chosen], point, direction);
             }
 
             float facing = max(dot(worldNormal, direction), 0.0);
@@ -1337,9 +1494,7 @@ void main() {
             float boxDensity = 0.0;
 
             for (int i = 0; i < 3; i++) {
-                float slotBoxWeight = i == 0 ? boxWeight0 : (i == 1 ? boxWeight1 : boxWeight2);
-
-                if (slotBoxWeight > 0.0) boxDensity += slotBoxWeight * (i == chosen ? chosenDensity : giGuideDensity(origin, direction, i == 0 ? boxLow0 : (i == 1 ? boxLow1 : boxLow2), i == 0 ? boxHigh0 : (i == 1 ? boxHigh1 : boxHigh2), i == 0 ? boxTotal0 : (i == 1 ? boxTotal1 : boxTotal2)));
+                if (boxWeights[i] > 0.0) boxDensity += boxWeights[i] * (i == chosen ? chosenDensity : giGuideDensity(origin, direction, boxLow[i], boxHigh[i], boxTotals[i]));
             }
 
             insideBox = boxDensity > 0.0;
@@ -1347,16 +1502,7 @@ void main() {
         }
 
         if (!lampTurn) sampleWeight /= 1.0 - lampChance;
-
-        #ifdef GI_REUSE
-        if (reuseTurn) {
-            direction = reuseDirection;
-            sampleWeight = reuseSum / reuseRadiance;
-            insideBox = false;
-            giLeafAimed = true;
-            giLeafCell = giPointCell(reusePoint);
         }
-        #endif
 
         if (isnan(sampleWeight) || isinf(sampleWeight) || sampleWeight < 0.0) sampleWeight = 0.0;
         ivec3 hitCell, hitFace = ivec3(0);
@@ -1382,7 +1528,9 @@ void main() {
             } else if (lampSearch && giHitLamp) {
                 vec3 ownerLow, ownerHigh;
 
-                ownerLamp = giLampTarget(giHitOwner, origin, giGuideBox(giHitOwner, origin, worldNormal, ownerLow, ownerHigh)) > 0.0;
+                uint ownerWord;
+                float ownerTotal = giGuideBox(giHitOwner, origin, worldNormal, ownerLow, ownerHigh, ownerWord);
+                ownerLamp = giLampTarget(giHitOwner, origin, ownerTotal, ownerWord) > 0.0;
             }
         }
 
@@ -1396,7 +1544,24 @@ void main() {
         #endif
         float contactSample = hit && !giHitLamp ? 1.0 / (max(hitDistance, 0.0) + 0.25) : 1.0 / 32.25;
         #endif
-        if (lampSearch && lampTurn != ownerLamp) {
+        // The exact sparse distribution has a known conditional PDF. Combine
+        // the two techniques for a path whose first hit belongs to an enumerated
+        // emitter; cosine hits on other geometry remain valid. Lamp paths to the
+        // wrong owner still contribute zero. This avoids dropping useful cosine
+        // hits and preserves the previous estimator for stochastic/outer lists.
+        if (exactSparse && !lampTurn && hit && sampleWeight > 0.0) {
+            for(int j=0;j<exactCount;++j) if(exactCells[j]==giHitOwner) {
+                vec3 lo,hi; uint word;
+                float total=giGuideBox(giHitOwner,origin,worldNormal,lo,hi,word);
+                float cosPdf=giCosinePdf(worldNormal,direction);
+                if(total>0.0 && cosPdf>0.0) {
+                    float pdf=giGuideDensity(origin,direction,lo,hi,total);
+                    sampleWeight=1.0/max(1.0/sampleWeight+lampChance*(exactWeights[j]/exactSum)*pdf/cosPdf,1e-12);
+                }
+                break;
+            }
+        }
+        if (lampSearch && (exactSparse ? (lampTurn && !ownerLamp) : lampTurn != ownerLamp)) {
             gi = vec4(0.0);
             blockLuminance = 0.0;
             inverseHitDistance = 0.0;
@@ -1519,32 +1684,19 @@ void main() {
         const float traceStep = 1.0;
         #endif
 
-        weakest = slotWeight1 < slotWeight0 ? 1 : 0;
-        weakestWeight = weakest == 1 ? slotWeight1 : slotWeight0;
-
-        if (slotWeight2 < weakestWeight) {
-            weakest = 2;
-            weakestWeight = slotWeight2;
-        }
+        weakest = slotWeights[1] < slotWeights[0] ? 1 : 0;
+        weakest = slotWeights[2] < slotWeights[weakest] ? 2 : weakest;
 
         if (candidateWeight > 0.0) {
-            if (slotWeight0 > 0.0 && candidateCell == slotCell0) {
-                slotWeight0 += candidateWeight;
-            } else if (slotWeight1 > 0.0 && candidateCell == slotCell1) {
-                slotWeight1 += candidateWeight;
-            } else if (slotWeight2 > 0.0 && candidateCell == slotCell2) {
-                slotWeight2 += candidateWeight;
-            } else if (giRandom() * (weakestWeight + candidateWeight) < candidateWeight) {
-                if (weakest == 0) {
-                    slotCell0 = candidateCell;
-                    slotWeight0 = candidateWeight;
-                } else if (weakest == 1) {
-                    slotCell1 = candidateCell;
-                    slotWeight1 = candidateWeight;
-                } else {
-                    slotCell2 = candidateCell;
-                    slotWeight2 = candidateWeight;
-                }
+            if (slotWeights[0] > 0.0 && candidateCell == slotCells[0]) {
+                slotWeights[0] += candidateWeight;
+            } else if (slotWeights[1] > 0.0 && candidateCell == slotCells[1]) {
+                slotWeights[1] += candidateWeight;
+            } else if (slotWeights[2] > 0.0 && candidateCell == slotCells[2]) {
+                slotWeights[2] += candidateWeight;
+            } else if (giRandom() * (slotWeights[weakest] + candidateWeight) < candidateWeight) {
+                slotCells[weakest] = candidateCell;
+                slotWeights[weakest] = candidateWeight;
             }
         }
 
@@ -1582,6 +1734,10 @@ void main() {
         if (localFactor > 0.0 && reactiveHistory < 0.05 && reprojected)
             historyLength = max(historyLength, min(history.g, min(accumulationLength * (1.0 + 3.0 * localFactor), 250.0)));
         float currentAlpha = rawFrame ? 1.0 : min(blendStep / (historyLength + 1.0), 1.0);
+        #ifdef GI_REUSE
+        vec2 moment = reprojected && !wideHistory && historyCut<0.1 && reactiveHistory<0.1 ? giVarianceRead(acceptedTap,frameCounter-1) : vec2(0.0);
+        giVarianceWrite(variancePixel,frameCounter,giVarianceUpdate(moment,max(dot(historyGi.rgb,luminance),0.0),max(dot(gi.rgb,luminance),0.0),currentAlpha,historyLength));
+        #endif
         gi = mix(historyGi, gi, currentAlpha);
         blockLuminance = mix(max(history.b, 0.0), blockLuminance, currentAlpha);
         inverseHitDistance = mix(clamp(history.a, 1.0 / 32.25, 4.0), inverseHitDistance, min(traceStep / (historyLength + 1.0), 1.0));
@@ -1598,41 +1754,52 @@ void main() {
         uvec4 guideState = uvec4(0u, 0u, 0u, floatBitsToUint(guideSample) & ~7u);
 
         for (int i = 0; i < 3; i++) {
-            uint slotCode = giGuidePack(i == 0 ? slotCell0 : (i == 1 ? slotCell1 : slotCell2), i == 0 ? slotWeight0 : (i == 1 ? slotWeight1 : slotWeight2), giRandom());
+            guideState[i] = giGuidePack(slotCells[i], slotWeights[i], giRandom());
 
-            if (i == 0) guideState.x = slotCode;
-            else if (i == 1) guideState.y = slotCode;
-            else guideState.z = slotCode;
-
-            if (inVolume && slotCode != 0u && giCellEmits(giGuideCell(slotCode))) guideState.a |= 1u << uint(i);
+            if (inVolume && guideState[i] != 0u && giCellEmits(giGuideCell(guideState[i]))) guideState.a |= 1u << uint(i);
         }
 
         imageStore(gi_guide_img, guidePixel + guideWrite, inVolume ? guideState : uvec4(0u));
         imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite + trackColumn, trackState);
 
-        #ifdef GI_REUSE
-        if (!foliage && reactiveHistory < 0.05 && history.g > 32.0 && warm == 0 && ((int(gl_FragCoord.x) + int(gl_FragCoord.y) + frameCounter) & 7) == 0) {
-            imageStore(gi_far_img, storeTexel, historyGi);
-            imageStore(gi_far_img, storeTexel + ivec2(1, 0), vec4(storeCheck, max(history.b, 0.0), inverseHitDistance, trackState.a < 0.0 ? 0.0 : trackState.r + 0.000001));
-            imageStore(gi_far_img, storeTexel + ivec2(2, 0), keptState.r > 0.0 && (keptPoint.a < 5.5 || keptPoint.a > 6.5) ? vec4(keptPoint.a < 5.5 ? keptPoint.xyz - storeAnchor : keptPoint.xyz, floor(keptPoint.a + 0.5) + clamp(log2(keptState.r / 0.00001) / 32.0, 0.0, 0.999)) : vec4(0.0, 0.0, 0.0, -1.0));
-        }
-        #endif
-
         historyLength = clamp(history.g, 0.0, historyCap) + 1.0;
     } else {
-        imageStore(gi_guide_img, min(ivec2(gl_FragCoord.xy), imageSize(gi_guide_img) / ivec2(1, 2) - 1) + ivec2(0, (frameCounter & 1) * (imageSize(gi_guide_img).y / 2)), uvec4(0u));
-        imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite, vec4(0.0));
-        imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite + trackColumn, vec4(0.0, 0.0, 0.0, -1.0));
-
         #ifdef GI_REUSE
-        imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite + ivec2(farSize.x, 0), vec4(0.0));
-        imageStore(gi_far_img, min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite + ivec2(farSize.x * 2, 0), vec4(0.0));
+        giVarianceWrite(variancePixel,frameCounter,vec2(0.0));
+        #endif
+        bool clearHistory = true;
+        #ifdef GI_SKY_HISTORY_SKIP
+        if (z0 >= 1.0) {
+            vec4 previous = texelFetch(colortex15, ivec2(gl_FragCoord.xy), 0);
+            ivec2 historySize = textureSize(colortex15,0);
+            ivec2 guideSize = imageSize(gi_guide_img) / ivec2(1,2);
+            // Relative image dimensions can round differently at odd render sizes.
+            // Never omit writes when any two logical pixels may alias a history slot.
+            bool oneToOne = all(greaterThanEqual(farSize,historySize)) && all(greaterThanEqual(guideSize,historySize));
+            bool previousSky = oneToOne && frameCounter > 0 && giSkyHistoryMarker(previous);
+            clearHistory = !(frameCounter > 1 && previousSky && previous.b == -2.0);
+            // -1: cleared this frame; -2: cleared both banks over two frames.
+            blockLuminance = previousSky ? -2.0 : -1.0;
+        }
+        #endif
+        ivec2 invalidPixel = min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite;
+        if (clearHistory) {
+            imageStore(gi_guide_img, min(ivec2(gl_FragCoord.xy), imageSize(gi_guide_img) / ivec2(1, 2) - 1) + ivec2(0, (frameCounter & 1) * (imageSize(gi_guide_img).y / 2)), uvec4(0u));
+            imageStore(gi_far_img, invalidPixel, vec4(0.0));
+            imageStore(gi_far_img, invalidPixel + trackColumn, vec4(0.0, 0.0, 0.0, -1.0));
+            #ifdef GI_REUSE
+            imageStore(gi_far_img, invalidPixel + ivec2(farSize.x * 2, 0), vec4(0.0));
+            #endif
+        }
+        #ifdef GI_REUSE
+        // The previous point bank is also display scratch, so always clear it.
+        imageStore(gi_far_img, invalidPixel + ivec2(farSize.x, 0), vec4(0.0));
         #endif
     }
 
     /* RENDERTARGETS: 14,15 */
     gl_FragData[0] = gi;
-    gl_FragData[1] = vec4(-viewPos.z, historyLength, blockLuminance, max(inverseHitDistance, 0.001)) * (1.0 - 2.0 * vec4(face & 1, (face >> 1) & 1, 0, face >> 2));
+    gl_FragData[1] = vec4(-viewPos.z, historyLength, (traced ? giPackSurfaceLuminance(blockLuminance, cachedNormal) : blockLuminance), max(inverseHitDistance, 0.001)) * (1.0 - 2.0 * vec4(face & 1, (face >> 1) & 1, 0, face >> 2));
 }
 
 #endif

@@ -186,7 +186,7 @@ void main() {
     packedEmission = giPackEmission(emitted);
     marker = min(max(max(foliage,0.25*float(saplings > 0.5 || mat == 10013)),0.0625*leaves),0.99);
     #ifdef GI_FAR_COLOR_BLUR
-    marker = giFarSourceMarker(marker,giVanillaEmission > 0.0 && giVoxelBorder(worldToVoxel(worldPos)) < 32.0);
+    marker = giFarSourceMarker(marker,giFarTerrainSource(sourceId,giVanillaEmission) && giVoxelBorder(worldToVoxel(worldPos)) < 32.0);
     #endif
     #endif
     float vanillaAo = pow2(color.a);
@@ -284,7 +284,7 @@ void main() {
     #ifdef IRIS_FEATURE_BLOCK_EMISSION_ATTRIBUTE
     giVanillaEmission = at_midBlock.w;
     #else
-    // No reliable block-emission attribute: keep vanilla lightmap uncolored.
+    // Fragment shader falls back to known emitting material states.
     giVanillaEmission = 0.0;
     #endif
     #endif

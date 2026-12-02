@@ -2,6 +2,6 @@
 
 #define FSH
 #define OVERWORLD
-#define BLOOM_TILE_INDEX 1
+#define BLOOM_TILE_INDEX 0
 
 #include "/programs/bloomDownsample.glsl"

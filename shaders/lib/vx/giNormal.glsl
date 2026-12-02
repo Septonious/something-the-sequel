@@ -113,6 +113,38 @@ vec3 giViewNormal(vec2 coord, vec3 viewPos, out bool thin) {
     return normal;
 }
 
+#if defined GI_MATERIAL_NORMALS && defined GI_VOXEL_NORMALS
+#include "/lib/util/octNormal.glsl"
+bool giStagedTerrainNormal(vec4 encoded, vec4 meta, vec3 viewPos, out vec3 n) {
+    if (encoded.a > -1.0 || encoded.a < -2.0 || meta.r > 0.03) return false;
+    int flags = int(uint(meta.b * 65535.0 + 0.5) & 31u);
+    if ((flags & 3) != 1 || (flags & 12) != 0) return false;
+    vec3 decoded = pbrOctDecode(vec2(encoded.b, -1.0-encoded.a));
+    vec3 worldN = mat3(gbufferModelViewInverse) * decoded;
+    vec3 axis = sign(worldN) * vec3(greaterThan(abs(worldN),vec3(0.999)));
+    if (dot(axis,axis) != 1.0) return false;
+    vec3 blockPos = worldToVoxel(mat3(gbufferModelViewInverse)*viewPos + gbufferModelViewInverse[3].xyz);
+    vec3 owner = blockPos - axis*0.04;
+    if (!isInsideVoxelVolume(owner)) return false;
+    uint word = texelFetch(voxelGiSampler,ivec3(owner),0).r;
+    if (word==0u || giVoxelLeaves(word) || giVoxelPlant(word) || giVoxelSeeThrough(word)) return false;
+    bool partial = giVoxelNonFull(word);
+    // Axis-aligned terrain geometry already provides its actual geometric normal.
+    // A grate/slab/fence face need not coincide with an integer voxel boundary.
+    if (!partial && ((word >> 28u) < 4u || (word >> 28u) > 7u || abs(dot(blockPos-round(blockPos),axis)) > 0.01)) return false;
+    vec3 viewN = vec3(dot(gbufferModelViewInverse[0].xyz,axis),dot(gbufferModelViewInverse[1].xyz,axis),dot(gbufferModelViewInverse[2].xyz,axis));
+    n = faceforward(viewN,viewPos,viewN);
+    return true;
+}
+#endif
+vec3 giSurfaceNormal(vec2 coord, vec3 viewPos, vec4 encoded, vec4 meta, out bool thin) {
+    #if defined GI_MATERIAL_NORMALS && defined GI_VOXEL_NORMALS
+    vec3 n;
+    if (giStagedTerrainNormal(encoded,meta,viewPos,n)) { thin=false; return n; }
+    #endif
+    return giViewNormal(coord,viewPos,thin);
+}
+
 vec3 giViewNormal(vec2 coord, vec3 viewPos) { bool thin; return giViewNormal(coord,viewPos,thin); }
 
 int giFace(vec3 normal) {
@@ -143,3 +175,34 @@ bool giIsTransientSurface(float marker) {
 int giStoredFace(vec4 surface) {
     return int(surface.r < 0.0) + int(surface.g < 0.0) * 2 + int(surface.a < 0.0) * 4;
 }
+
+// colortex15.b remains full precision nonnegative luminance in magnitude.
+// Only positive finite luminance can carry the verified-axis flag, avoiding -0.
+float giSurfaceLuminance(vec4 surface) { return abs(surface.b); }
+float giPackSurfaceLuminance(float value, bool cached) {
+    #if defined GI_REUSE_FILTER_NORMAL && defined GI_MATERIAL_NORMALS
+    return cached ? -abs(value) : abs(value);
+    #else
+    return value;
+    #endif
+}
+#if defined GI_REUSE_FILTER_NORMAL && defined GI_MATERIAL_NORMALS && defined GI_VOXEL_NORMALS
+vec3 giFilterNormal(sampler2D normals, vec2 coord, vec3 viewPos, vec4 meta, vec4 surface, out bool thin) {
+    if (surface.b < 0.0 && abs(surface.g) >= 0.5) {
+        int face = giStoredFace(surface);
+        if (face < 6) {
+            int axis = face >> 1;
+            vec3 n = vec3(gbufferModelViewInverse[0][axis],gbufferModelViewInverse[1][axis],gbufferModelViewInverse[2][axis]);
+            thin = false;
+            return n * (1.0 - 2.0 * float(face & 1));
+        }
+    }
+    return giSurfaceNormal(coord,viewPos,texture2D(normals,coord),meta,thin);
+}
+#endif
+
+#ifdef GI_SKY_HISTORY_SKIP
+bool giSkyHistoryMarker(vec4 surface) {
+    return abs(surface.g) < 0.5 && (surface.b == -1.0 || surface.b == -2.0);
+}
+#endif

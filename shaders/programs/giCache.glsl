@@ -93,7 +93,13 @@ vec4 giCacheFetch(ivec3 cell) {
 
 	if (any(lessThan(previousCell, ivec3(0))) || any(greaterThanEqual(previousCell, ivec3(voxelVolumeSize)))) return vec4(0.0, 0.0, 0.0, -1.0);
 
-	return texelFetch(giCacheSampler, previousCell + ivec3(0, (frameCounter & 1) * (VOXEL_VOLUME_SIZE / 2), 0), 0);
+	#ifdef GI_CACHE_RING_ACTIVE
+    if (frameCounter <= 1) return vec4(0.0, 0.0, 0.0, -1.0);
+    // Read the completed phase bank, never a bank being traced in this dispatch.
+    return texelFetch(giCacheSampler, giCacheAddressAt(cell, frameCounter - 1), 0);
+    #else
+    return texelFetch(giCacheSampler, giCacheAddressAt(previousCell, frameCounter - 1), 0);
+    #endif
 }
 
 #if defined VC_SHADOWS && defined VOLUMETRIC_CLOUDS && defined OVERWORLD
@@ -189,7 +195,7 @@ vec4 giCacheRead(ivec3 pos) {
 }
 
 void giCacheStore(ivec3 pos, vec4 cache) {
-    imageStore(gi_cache_img, pos + ivec3(0, (1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), cache);
+    imageStore(gi_cache_img, giCacheAddressAt(pos, frameCounter), cache);
 }
 
 void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
@@ -207,8 +213,10 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
 	uint solidFaces = giSolidFaces(pos);
 
 	if (solidFaces != 0u) {
+        #ifndef GI_CACHE_RING_ACTIVE
         giCacheStore(pos, giCacheRead(pos));
-		bool slow = !dense && !giWanted(pos) && !all(lessThan(abs(vec3(pos) + 0.5 - voxelVolumeSize * 0.5), vec3(48.0)));
+        #endif
+        bool slow = !dense && !giWanted(pos) && !all(lessThan(abs(vec3(pos) + 0.5 - voxelVolumeSize * 0.5), vec3(48.0)));
         #ifdef GI_EDIT_RECOVERY
         // Temporarily promote edited distant surface cells to the normal 4-frame
         // schedule instead of letting stale energy survive the 16-frame schedule.
@@ -220,20 +228,33 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
         }
         #endif
 
-		if (!slow || (((frameCounter >> 2) + pos.x + pos.y * 3 + pos.z * 7) & 3) == 0) {
-			uint pick = ((dense ? uint(frameCounter) : uint(frameCounter) >> (slow ? 4u : 2u)) + uint(pos.x + pos.y * 3 + pos.z * 7)) % uint(bitCount(solidFaces));
+        #ifdef GI_CACHE_RING_ACTIVE
+        ivec3 worldSlot = giCacheSlot(pos);
+        int scheduleKey = worldSlot.x + worldSlot.y * 3 + worldSlot.z * 7;
+        #else
+        int scheduleKey = pos.x + pos.y * 3 + pos.z * 7;
+        #endif
+        if (!slow || (((frameCounter >> 2) + scheduleKey) & 3) == 0) {
+			#ifdef GI_CACHE_RING_ACTIVE
+            uint pick = (uint(frameCounter >> (slow ? 4 : 2)) + uint(scheduleKey)) % uint(bitCount(solidFaces));
+            #else
+            uint pick = ((dense ? uint(frameCounter) : uint(frameCounter) >> (slow ? 4u : 2u)) + uint(pos.x + pos.y * 3 + pos.z * 7)) % uint(bitCount(solidFaces));
+            #endif
 			uint item = atomicAdd(surfaceDispatch.w, 1u);
 
 			if ((item & 63u) == 0u) atomicAdd(surfaceDispatch.x, 1u);
 
 			surfaceCells[item] = uvec2(uint(pos.x) | (uint(pos.y) << 9u) | (uint(pos.z) << 18u) | (uint(giNthFace(solidFaces, int(pick))) << 27u) | (uint(fogTurn) << 30u) | (uint(dense) << 31u), giSeed);
 
-			return;
-		}
-	}
-	#endif
+            return;
+        }
+        #ifdef GI_CACHE_RING_ACTIVE
+        giCacheStore(pos, giCacheRead(pos));
+        #endif
+    }
+    #endif
 
-	#ifdef GI_CACHE_SURFACE
+    #ifdef GI_CACHE_SURFACE
 	uint solidFaces = dense ? giSolidFaces(pos) | (1u << uint(jobFace)) : 1u << uint(jobFace);
 	int firstFace = bitCount(solidFaces & ((1u << uint(jobFace)) - 1u));
 	int pairs = dense ? 4 : 1;
@@ -262,10 +283,17 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
     // Use fewer independent samples only for established, non-reactive dense cells.
     // Match old exponential forgetting per traced pair; edits and initialization
     // keep the original four-pair budget and fast response.
+    #ifdef GI_CACHE_RING_ACTIVE
+    if (dense && cache.a >= 0.0 && cacheAlpha <= 0.065) {
+        pairs = GI_CACHE_SAMPLES * 2;
+        cacheAlpha = 1.0 - pow(1.0 - cacheAlpha, float(pairs) * 0.25);
+    }
+    #else
     if (dense && cache.a >= 0.0 && cacheAlpha <= 0.065 && GI_CACHE_SAMPLES < 4) {
         pairs = GI_CACHE_SAMPLES;
         cacheAlpha = 1.0 - pow(1.0 - cacheAlpha, float(pairs) * 0.25);
     }
+    #endif
 
 	for (int i = 0; i < pairs; i++) {
 		int face = giNthFace(solidFaces, (firstFace + i) % bitCount(solidFaces));
@@ -330,9 +358,34 @@ void main() {
     giLoadCacheBricks();
     #endif
 	ivec3 base = ivec3(gl_GlobalInvocationID);
-	int phase = (-(base.y * 3 + base.z * 5 + frameCounter)) & 3;
-
-	for (int i = 0; i < 4; i++) {
+    #ifdef GI_CACHE_RING_ACTIVE
+    ivec3 shift = ivec3(floor(cameraPosition) - floor(previousCameraPosition));
+    ivec3 first = ivec3(base.x * 4, base.yz);
+    int phase = (-(giCachePhase(giCacheSlot(first)) + frameCounter)) & 3;
+    // Invalidate both banks on newly exposed world cells. Only the scheduler
+    // owns these slots; no tracing runs until this dispatch has completed.
+    if (frameCounter <= 1 || shift != ivec3(0)) {
+        for (int i = 0; i < 4; ++i) {
+            ivec3 p = first + ivec3(i, 0, 0);
+            ivec3 old = p + shift;
+            if (frameCounter <= 1 || !isInsideVoxelVolume(vec3(old))) {
+                ivec3 slot = giCacheSlot(p);
+                // Active cells write their current bank later in this dispatch
+                // or in the ray dispatch. Avoid two stores to that address.
+                if (i != phase) {
+                    imageStore(gi_cache_img, slot, vec4(0.0,0.0,0.0,-1.0));
+                    imageStore(gi_cache_img, slot + ivec3(0, VOXEL_VOLUME_SIZE / 2, 0), vec4(0.0,0.0,0.0,-1.0));
+                } else {
+                    imageStore(gi_cache_img, giCacheAddressAt(p, frameCounter - 1), vec4(0.0,0.0,0.0,-1.0));
+                }
+            }
+        }
+    }
+    for (int i = phase; i == phase; ++i) {
+    #else
+    int phase = (-(base.y * 3 + base.z * 5 + frameCounter)) & 3;
+    for (int i = 0; i < 4; i++) {
+    #endif
 		ivec3 pos = ivec3(base.x * 4 + i, base.yz);
 
         #ifdef GI_CACHE_OCCUPANCY_TILE
@@ -345,11 +398,13 @@ void main() {
             continue;
         }
         bool dense = giCacheDense(pos) && giWanted(pos);
+        #ifndef GI_CACHE_RING_ACTIVE
         bool scheduled = i == phase || dense;
         if (!scheduled) {
             giCacheStore(pos, giCacheRead(pos));
             continue;
         }
+        #endif
         #ifdef GI_CACHE_OCCUPANCY_TILE
         if (!giCacheHasNeighbour(pos)) {
             giCacheStore(pos, vec4(0.0, 0.0, 0.0, -1.0));

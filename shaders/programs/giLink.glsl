@@ -14,6 +14,10 @@ uniform usampler3D quadHashSampler;
 
 layout(r32ui) uniform uimage3D voxel_gi_img;
 layout(r32ui) uniform uimage3D light_grid_img;
+#ifdef GI_LAMP_MASK
+#define GI_LAMP_MASK_BUILD
+#include "/lib/vx/giLampMask.glsl"
+#endif
 #ifdef GI_EDIT_RECOVERY
 layout(r16f) uniform image3D gi_reactive_img;
 uniform vec3 cameraPosition, previousCameraPosition;
@@ -35,6 +39,7 @@ const int giWantedWords = VOXEL_VOLUME_SIZE * VOXEL_VOLUME_SIZE * (VOXEL_VOLUME_
 
 shared uint linkReactive[4];
 shared uint linkLampMask[16];
+shared uint linkInnerMask[4];
 
 void main() {
 	ivec3 slot = ivec3(gl_GlobalInvocationID);
@@ -51,7 +56,7 @@ void main() {
 	int linkProbe = linkLocal & 127;
 
 	if (linkGroup * 4 < gridCells) {
-		if (linkProbe == 0) linkReactive[linkLocal >> 7] = 0u;
+		if (linkProbe == 0) { linkReactive[linkLocal >> 7] = 0u; linkInnerMask[linkLocal >> 7] = 0u; }
 		if (linkProbe < 4) linkLampMask[(linkLocal >> 7) * 4 + linkProbe] = 0u;
 
 		barrier();
@@ -74,13 +79,37 @@ void main() {
 			}
 			#endif
 
-			if (probeInside && (imageLoad(light_grid_img, ivec3(grid.x * GI_LIGHT_STRIDE, grid.yz)).r & 0x7FFFFFFFu) != 0u) imageAtomicOr(light_grid_img, ivec3(probe.x * GI_LIGHT_STRIDE, probe.yz), 0x80000000u);
-			if (probeInside && (imageLoad(light_grid_img, ivec3(probe.x * GI_LIGHT_STRIDE, probe.yz)).r & 0x7FFFFFFFu) != 0u) atomicOr(linkLampMask[(linkLocal >> 7) * 4 + (linkProbe >> 5)], 1u << uint(linkProbe & 31));
+            if (probeInside) {
+                ivec3 gridHeader = ivec3(grid.x * GI_LIGHT_STRIDE, grid.yz);
+                ivec3 probeHeader = ivec3(probe.x * GI_LIGHT_STRIDE, probe.yz);
+                if ((imageAtomicOr(light_grid_img, gridHeader, 0u) & 0x7fffffffu) != 0u)
+                    imageAtomicOr(light_grid_img, probeHeader, 0x80000000u);
+                #ifdef GI_LAMP_MASK
+                if ((imageAtomicOr(light_grid_img, probeHeader, 0u) & 0x7fffffffu) != 0u) {
+                    bool central = all(lessThanEqual(abs(offset), ivec3(1)));
+                    uint inner = 0x80000000u;
+                    if (central) { ivec3 a = offset + 1; inner |= 1u << uint(a.x+3*a.y+9*a.z); }
+                    atomicOr(linkInnerMask[linkLocal >> 7], inner);
+                    #ifdef GI_PHASE_LAMP_MASK
+                    if (!central) {
+                        int bit = (linkProbe % 7) * 18 + linkProbe / 7;
+                    #else
+                    {
+                        int bit = linkProbe;
+                    #endif
+                        atomicOr(linkLampMask[(linkLocal >> 7)*4+(bit >> 5)], 1u << uint(bit & 31));
+                    }
+                }
+                #endif
+            }
 		}
 
 		barrier();
 
-		if (linkCell < gridCells && linkProbe < 4) imageStore(light_grid_img, ivec3(grid.x * GI_LIGHT_STRIDE + 17 + linkProbe, grid.yz), uvec4(linkLampMask[(linkLocal >> 7) * 4 + linkProbe]));
+		#ifdef GI_LAMP_MASK
+        if (linkCell < gridCells && linkProbe < 4) imageStore(light_grid_img, giLampMaskAddress(grid, linkProbe + 1), uvec4(linkLampMask[(linkLocal >> 7) * 4 + linkProbe]));
+        if (linkCell < gridCells && linkProbe == 0) imageStore(light_grid_img, giLampMaskAddress(grid,0),uvec4(linkInnerMask[linkLocal >> 7]));
+        #endif
 
 		if (linkCell < gridCells && linkProbe == 0) {
 		#ifdef GI_EDIT_RECOVERY

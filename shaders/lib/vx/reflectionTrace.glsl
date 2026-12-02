@@ -144,8 +144,10 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
                 } else if (passFloodfill.a > 199.5) {
                     if (giVoxelNonFull(hitWord)) giPassTint *= reflectionGlassTint(hitWord);
                     else {
-                        uint behindWord = texelFetch(voxelGiSampler, cell + hitFace, 0).r;
-                        float behindId = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, cell + hitFace, 0).a : texelFetch(floodfillSampler, cell + hitFace, 0).a;
+                        ivec3 behindCell = cell + hitFace;
+                        bool behindInside = isInsideVoxelVolume(vec3(behindCell));
+                        uint behindWord = behindInside ? texelFetch(voxelGiSampler, behindCell, 0).r : 0u;
+                        float behindId = behindInside ? ((frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, behindCell, 0).a : texelFetch(floodfillSampler, behindCell, 0).a) : 0.0;
 
                         if (!giVoxelSeeThrough(behindWord) || giVoxelNonFull(behindWord) || abs(behindId - passFloodfill.a) > 0.5) {
                             hitCell = cell;

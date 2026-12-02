@@ -5,6 +5,7 @@ const int giTileHeight = int(gl_WorkGroupSize.y);
 const int giTileCount = giTileWidth * giTileHeight;
 shared vec4 giTileSurface[giTileCount];
 shared vec4 giTileLight[giTileCount];
+shared vec2 giTileVariance[giTileCount];
 
 int giTileIndex(ivec2 localPixel) {
     return localPixel.x + localPixel.y * giTileWidth;
@@ -20,5 +21,6 @@ void giLoadShowTile(ivec2 validSize, ivec2 scratch) {
     bool valid = all(lessThan(p, validSize));
     giTileSurface[i] = valid ? texelFetch(colortex15, p, 0) : vec4(0.0);
     giTileLight[i] = valid ? imageLoad(gi_far_img, p + scratch) : vec4(0.0);
+    giTileVariance[i] = valid && abs(giTileSurface[i].g)>=0.5 ? giVarianceRead(p,frameCounter) : vec2(0.0);
     barrier();
 }
