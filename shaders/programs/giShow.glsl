@@ -333,7 +333,8 @@ void main() {
                 vec3 v=giToView(vec3(coord,depth));
                 vec3 world=mat3(gbufferModelViewInverse)*v+gbufferModelViewInverse[3].xyz;
                 float key;
-                ivec2 address=giWorldHistoryAddress(world,cacheFace,texelBlocks,shownSize,key);
+                uint jitterBits=giWorldHistoryMix(uint(pixel.x)*1973u+uint(pixel.y)*9277u+uint(frameCounter)*26699u);
+                ivec2 address=giWorldHistoryAddress(world,cacheFace,texelBlocks,shownSize,vec3(uvec3(jitterBits,jitterBits>>10u,jitterBits>>20u)&1023u)/1024.0,key);
                 vec4 data=vec4(key,giSurfaceLuminance(surface),abs(surface.a),tracking.a<0.0?-1.0:tracking.r);
                 float stamp=float(frameCounter);
                 // Protect a mature, recently visible bin against a short excursion.

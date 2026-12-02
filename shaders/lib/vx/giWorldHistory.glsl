@@ -7,11 +7,11 @@ uint giWorldHistoryMix(uint x) {
     x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u;
     x *= 0x846ca68bu; return x ^ (x >> 16u);
 }
-ivec2 giWorldHistoryAddress(vec3 world, int face, float pitch, ivec2 size, out float key) {
+ivec2 giWorldHistoryAddress(vec3 world, int face, float pitch, ivec2 size, vec3 jitter, out float key) {
     // Stable world bins, independent of pixel RNG and camera translation.
     int scale = pitch <= 0.125 ? 8 : (pitch <= 0.25 ? 4 : (pitch <= 0.5 ? 2 : 1));
     vec3 n = vec3(0.0); n[face >> 1] = 1.0 - 2.0 * float(face & 1);
-    ivec3 cell = ivec3(floor(cameraPosition))*scale + ivec3(floor((world+fract(cameraPosition)-n*0.015)*float(scale)));
+    ivec3 cell = ivec3(floor(cameraPosition))*scale + ivec3(floor((world+fract(cameraPosition)-n*0.015)*float(scale)+(jitter-0.5)*(1.0-abs(n))));
     uint h = giWorldHistoryMix(uint(cell.x)*73856093u ^ uint(cell.y)*19349663u ^ uint(cell.z)*83492791u ^ uint(face)*2654435761u ^ uint(scale)*668265263u);
     key = float(1u + (giWorldHistoryMix(h ^ 0x9e3779b9u) & 0x7fffffu));
     int slot = int(h % uint(size.x*size.y));

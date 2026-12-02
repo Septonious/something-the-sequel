@@ -808,7 +808,7 @@ void main() {
             if (localFactor <= 0.0 && !rawFrame && !foliage && !canopy && temporalChange < 0.08 && frameCounter > 0) {
                 float storeCheck;
                 float pitch = -viewPos.z * gbufferProjectionInverse[1].y * 2.0 / float(textureSize(colortex14,0).y);
-                ivec2 storeTexel = giWorldHistoryAddress(worldPos,face,pitch,farSize,storeCheck);
+                ivec2 storeTexel = giWorldHistoryAddress(worldPos,face,pitch,farSize,vec3(giRandom(),giRandom(),giRandom()),storeCheck);
                 storedTag = imageLoad(gi_far_img,storeTexel+ivec2(2,0));
                 // No restoration across a frame reset or after a long absence.
                 if (storedTag.x == storeCheck && storedTag.z > 0.0 && float(frameCounter) > storedTag.z && float(frameCounter)-storedTag.z <= 600.0 && storedTag.w >= 32.0) {
