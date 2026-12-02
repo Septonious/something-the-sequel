@@ -523,9 +523,7 @@ void main() {
         #endif
         gl_FragData[0] = texelFetch(colortex14, carried, 0);
         vec4 carriedOutput = texelFetch(colortex15, carried, 0);
-        #ifdef GI_SKY_HISTORY_SKIP
         if (giSkyHistoryMarker(carriedOutput)) carriedOutput.b = 0.0;
-        #endif
         gl_FragData[1] = carriedOutput;
 
         return;
@@ -1038,9 +1036,9 @@ void main() {
         #endif
         // Balance parity over reuse phases; group coherent work when enabled.
         #ifdef GI_COHERENT_RAYS
-        bool rayTurn = !stableRate || ((rayTile.x + rayTile.y + (frameCounter >> 1)) & (GI_SETTLED_RAY_PERIOD - 1)) == 0;
+        bool rayTurn = !stableRate || ((rayTile.x + rayTile.y + (frameCounter >> 1)) & 1) == 0;
         #else
-        bool rayTurn = !stableRate || ((int(gl_FragCoord.x) + int(gl_FragCoord.y) + (frameCounter >> 1)) & (GI_SETTLED_RAY_PERIOD - 1)) == 0;
+        bool rayTurn = !stableRate || ((int(gl_FragCoord.x) + int(gl_FragCoord.y) + (frameCounter >> 1)) & 1) == 0;
         #endif
         #else
 
@@ -1767,7 +1765,6 @@ void main() {
         giVarianceWrite(variancePixel,frameCounter,vec2(0.0));
         #endif
         bool clearHistory = true;
-        #ifdef GI_SKY_HISTORY_SKIP
         if (z0 >= 1.0) {
             vec4 previous = texelFetch(colortex15, ivec2(gl_FragCoord.xy), 0);
             ivec2 historySize = textureSize(colortex15,0);
@@ -1780,7 +1777,6 @@ void main() {
             // -1: cleared this frame; -2: cleared both banks over two frames.
             blockLuminance = previousSky ? -2.0 : -1.0;
         }
-        #endif
         ivec2 invalidPixel = min(ivec2(gl_FragCoord.xy), farSize - 1) + farWrite;
         if (clearHistory) {
             imageStore(gi_guide_img, min(ivec2(gl_FragCoord.xy), imageSize(gi_guide_img) / ivec2(1, 2) - 1) + ivec2(0, (frameCounter & 1) * (imageSize(gi_guide_img).y / 2)), uvec4(0u));

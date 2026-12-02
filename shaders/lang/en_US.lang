@@ -207,8 +207,6 @@ value.GI_RAY_RATE.2=Half
 value.GI_RAY_RATE.4=Quarter
 option.GI_BRICK_TRAVERSAL=Hierarchical Voxel Traversal
 option.GI_BRICK_TRAVERSAL.comment=Cache 32-cell occupancy masks to skip empty voxel reads while preserving the original traversal and material tests.
-option.GI_TILED_FILTER=Tiled GI Denoiser
-option.GI_TILED_FILTER.comment=Share the existing 5x5 display filter neighborhood within each compute workgroup. Does not change filter weights or history.
 option.GI_REUSE=Sample Reuse
 option.GI_REUSE.comment=Pixels share the light they found with their neighbours and keep aiming at it, which removes most of the grain without extra blur. §c[-]§r Slightly decreases performance.
 option.GI_CACHE_RANGE=Irradiance Cache Range
@@ -569,20 +567,7 @@ option.GI_COHERENT_RAYS.comment=Schedule mature stationary ray work in coherent 
 profile.PT_BALANCED=PT Balanced (Third Resolution)
 profile.PT_GI_LEGACY=PT Test: Legacy Screen GI
 
-option.GI_COMPACT_FILTER=Adaptive Compact GI Filter
-option.GI_COMPACT_FILTER.comment=Use a compact display neighborhood when the mature local signal is smooth. The original temporal filter and full display filter remain for difficult surfaces.
-
-option.GI_FIXED_SPIRAL=Precomputed GI Kernel
-option.GI_FIXED_SPIRAL.comment=Use precomputed fixed-angle directions in temporal and display filters.
-
 option.GI_PHASE_LAMP_MASK=Phase-Indexed Lamp Search
 option.GI_PHASE_LAMP_MASK.comment=Visit only occupied scheduled outer cells without extra storage.
 option.GI_REUSE_FILTER_NORMAL=Reuse Verified Filter Normals
 option.GI_REUSE_FILTER_NORMAL.comment=Reuse validated full-block face normals from the GI gather instead of repeating voxel checks.
-option.GI_SETTLED_RAY_PERIOD=Settled Ray Period
-option.GI_SETTLED_RAY_PERIOD.comment=2 is the reference rate; 4 traces fewer paths on mature stable surfaces. Recovery and periodic checks remain full rate.
-
-option.GI_SKY_HISTORY_SKIP=Skip Cleared Sky History
-option.GI_SKY_HISTORY_SKIP.comment=Do not rewrite already cleared history banks on persistent sky pixels. Geometry and transient surfaces still initialize their history normally.
-
-profile.PT_SETTLED_FAST=PT Test: Lower Settled Ray Rate

@@ -195,7 +195,6 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define GI_RAY_RATE 1 //[1 2 4]
 #define GI_REUSE
 #define GI_BRICK_TRAVERSAL
-#define GI_TILED_FILTER
 #define GI_VOLUME_TILING
 #define GI_CACHE_RING
 #define GI_ADAPTIVE_RAYS
@@ -203,12 +202,8 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define GI_MATERIAL_NORMALS
 //#define GI_FAST_UPSAMPLE
 #define GI_COHERENT_RAYS
-#define GI_COMPACT_FILTER
-#define GI_FIXED_SPIRAL
 #define GI_PHASE_LAMP_MASK
 #define GI_REUSE_FILTER_NORMAL
-#define GI_SKY_HISTORY_SKIP
-#define GI_SETTLED_RAY_PERIOD 2 //[2 4]
 #define GI_SHARED_REFLECTIONS
 #define GI_CACHE_SAMPLES 2 //[1 2 4]
 #define REFLECTION_CAPTURE_RESOLUTION 256 //[256 512]

@@ -36,6 +36,3 @@ float giVarianceNoise(vec2 v,float age,float luma) {
     if(v.y<=0.0) return pow(max(luma*0.25,0.003),2.0);
     return max(v.x*v.x*max(v.y,1.0/max(age,1.0)),pow(0.002+0.025*luma,2.0));
 }
-float giVarianceNoise(ivec2 p,int frame,float age,float luma) {
-    return giVarianceNoise(giVarianceRead(p,frame),age,luma);
-}

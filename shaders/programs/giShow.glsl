@@ -47,7 +47,7 @@ uniform vec3 cameraPosition;
 #endif
 
 const int giShowTaps = 32;
-#if GI_SHOW_PASS == 1 && defined GI_TILED_FILTER
+#if GI_SHOW_PASS == 1
 #include "/lib/vx/giShowTile.glsl"
 #endif
 #endif
@@ -61,33 +61,27 @@ void main() {
     ivec2 shownOffset = shownSize * ivec2(3, 2);
 
     ivec2 validSize = min(giPixels, shownSize);
-    #if GI_SHOW_PASS == 1 && defined GI_TILED_FILTER
+    #if GI_SHOW_PASS == 1
     // GI_FILTER is a compile-time uniform condition. Never return before barrier.
     if (GI_FILTER > 0.0) giLoadShowTile(validSize, scratch);
     #endif
     if (any(greaterThanEqual(pixel, validSize))) return;
 
-    #if GI_SHOW_PASS == 1 && defined GI_TILED_FILTER
+    #if GI_SHOW_PASS == 1
     int centerIndex = giTileIndex(ivec2(gl_LocalInvocationID.xy));
     vec4 surface = GI_FILTER > 0.0 ? giTileSurface[centerIndex] : texelFetch(colortex15, pixel, 0);
     #else
     vec4 surface = texelFetch(colortex15, pixel, 0);
     #endif
-    #ifdef GI_SKY_HISTORY_SKIP
     if (giSkyHistoryMarker(surface)) {
         #if GI_SHOW_PASS == 0
         imageStore(gi_far_img, pixel + scratch, texelFetch(colortex14, pixel, 0));
         #else
-        #ifdef GI_TILED_FILTER
         vec4 sky = GI_FILTER > 0.0 ? giTileLight[centerIndex] : imageLoad(gi_far_img, pixel + scratch);
-        #else
-        vec4 sky = imageLoad(gi_far_img, pixel + scratch);
-        #endif
         imageStore(gi_far_img, pixel + shownOffset, sky);
         #endif
         return;
     }
-    #endif
     ivec2 stateRow = ivec2(shownSize.x * 2, (frameCounter & 1) * shownSize.y);
     float warm = imageLoad(gi_far_img, pixel + stateRow).a;
     #if GI_SHOW_PASS == 0
@@ -122,11 +116,7 @@ void main() {
     #if GI_SHOW_PASS == 0
     vec4 shown = texelFetch(colortex14, pixel, 0);
     #else
-    #ifdef GI_TILED_FILTER
     vec4 shown = GI_FILTER > 0.0 ? giTileLight[centerIndex] : imageLoad(gi_far_img, pixel + scratch);
-    #else
-    vec4 shown = imageLoad(gi_far_img, pixel + scratch);
-    #endif
     #endif
 
     if (!giIsTransientSurface(marker) && (widePixels > 0.0 || (GI_SHOW_PASS == 1 && settledLocal))) {
@@ -183,18 +173,12 @@ void main() {
                 ivec2 tap = ivec2(floor((tapView.xy / (-tapView.z * viewScale) * 0.5 + 0.5 + giJitterUV(frameCounter) + texCoord - coord) * giSize));
                 float tapShare = 1.0;
             #else
-            #ifdef GI_COMPACT_FILTER
             const int filterOrder[25] = int[25](6,7,8,11,12,13,16,17,18,0,1,2,3,4,5,9,10,14,15,19,20,21,22,23,24);
             bool compactAllowed=settledLocal && !foliage && age>=64.0;
             vec4 compactLo=shown,compactHi=shown; int compactCount=0;
-            #endif
             for (int step = 0; step < 25; step++) {
-                #ifdef GI_COMPACT_FILTER
                 if (step==9 && compactAllowed && compactCount==8 && all(lessThanEqual(compactHi.rgb-compactLo.rgb,max(vec3(0.001),0.04*max(compactHi.rgb,vec3(0.025))))) && compactHi.a-compactLo.a<=0.025) break;
                 int i=filterOrder[step];
-                #else
-                int i=step;
-                #endif
                 ivec2 tapOffset = ivec2(i % 5, i / 5) - 2;
                 ivec2 tap = pixel + tapOffset;
                 float tapShare = (3.0 - float(abs(tapOffset.x))) * (3.0 - float(abs(tapOffset.y)));
@@ -205,7 +189,7 @@ void main() {
 
                 if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, validSize))) continue;
 
-                #if GI_SHOW_PASS == 1 && defined GI_TILED_FILTER
+                #if GI_SHOW_PASS == 1
                 ivec2 localTap = ivec2(gl_LocalInvocationID.xy) + tapOffset;
                 bool sharedTap = giTileContains(localTap);
                 int tapIndex = giTileIndex(localTap);
@@ -228,15 +212,11 @@ void main() {
                 #if GI_SHOW_PASS == 0
                 vec4 tapGi = texelFetch(colortex14, tap, 0);
                 #else
-                #ifdef GI_TILED_FILTER
                 vec4 tapGi = sharedTap ? giTileLight[tapIndex] : imageLoad(gi_far_img, tap + scratch);
-                #else
-                vec4 tapGi = imageLoad(gi_far_img, tap + scratch);
-                #endif
                 #endif
                 if (any(isnan(tapGi)) || any(isinf(tapGi))) continue;
 
-                #if GI_SHOW_PASS == 1 && defined GI_COMPACT_FILTER
+                #if GI_SHOW_PASS == 1
                 if (step<9 && sameFace && abs(tapSurface.g)>=32.0 && offset<=0.15 && weight>0.0) {
                     compactCount++; compactLo=min(compactLo,tapGi); compactHi=max(compactHi,tapGi);
                 }
@@ -248,12 +228,8 @@ void main() {
                     float l = dot(tapGi.rgb, vec3(0.2126, 0.7152, 0.0722));
                     localMoment += l*l*weight;
                     #if GI_SHOW_PASS == 1
-                    #ifdef GI_TILED_FILTER
                     vec2 tapVariance=sharedTap ? giTileVariance[tapIndex] : giVarianceRead(tap,frameCounter);
                     float noise=giVarianceNoise(tapVariance,abs(tapSurface.g),max(l,0.0));
-                    #else
-                    float noise=giVarianceNoise(tap,frameCounter,abs(tapSurface.g),max(l,0.0));
-                    #endif
                     localNoise += noise*weight;
                     meanNoise += noise*weight*weight;
                     #endif
@@ -283,11 +259,7 @@ void main() {
                 #if GI_SHOW_PASS == 1
                 // Compare spatial variation with the measured Monte Carlo uncertainty.
                 // A statistically significant gradient/edge is not a noise outlier.
-                #ifdef GI_TILED_FILTER
                 float centerNoise=giVarianceNoise(giTileVariance[centerIndex],age,max(center,0.0));
-                #else
-                float centerNoise=giVarianceNoise(pixel,frameCounter,age,max(center,0.0));
-                #endif
                 float neighborNoise=localNoise/localWeight;
                 float meanVariance=meanNoise/(localWeight*localWeight);
                 float signal=max(sigma*sigma-neighborNoise+meanVariance,0.0);

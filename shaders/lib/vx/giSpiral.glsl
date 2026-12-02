@@ -3,7 +3,6 @@
 // The temporal and display kernels use an unrotated golden-angle spiral.
 // Preserve the original float angle rounding before evaluating its direction.
 vec2 giSpiralDirection(int i) {
-    #ifdef GI_FIXED_SPIRAL
     const vec2 directions[32] = vec2[32](
         vec2(1.0000000000, 0.0000000000), vec2(-0.7373688221, 0.6754903793), vec2(0.0874255523, -0.9961710572), vec2(0.6084392667, 0.7936004400),
         vec2(-0.9847135544, -0.1741816103), vec2(0.8437551856, -0.5367282033), vec2(-0.2596033216, 0.9657153487), vec2(-0.4609077871, -0.8874480128),
@@ -15,9 +14,5 @@ vec2 giSpiralDirection(int i) {
         vec2(-0.3384555280, -0.9409824014), vec2(0.8851909637, 0.4652278423), vec2(-0.9669691920, 0.2548932433), vec2(0.5408352017, -0.8411285877)
     );
     return directions[i];
-    #else
-    float angle = float(i) * 2.39996323;
-    return vec2(cos(angle), sin(angle));
-    #endif
 }
 #endif

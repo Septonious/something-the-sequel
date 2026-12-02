@@ -201,8 +201,6 @@ vec3 giFilterNormal(sampler2D normals, vec2 coord, vec3 viewPos, vec4 meta, vec4
 }
 #endif
 
-#ifdef GI_SKY_HISTORY_SKIP
 bool giSkyHistoryMarker(vec4 surface) {
     return abs(surface.g) < 0.5 && (surface.b == -1.0 || surface.b == -2.0);
 }
-#endif
