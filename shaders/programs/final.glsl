@@ -51,7 +51,7 @@ const int colortex0Format = RGB16F; // Keep opaque material precision without GI
 #endif
 
 /*
-const int colortex1Format = R11F_G11F_B10F; //Resolved HDR / tonemapped final scene
+const int colortex1Format = RGBA16F; //Resolved HDR / tonemapped final scene
 const int colortex2Format = RGBA16F; //HDR TAA history
 const int colortex4Format = R11F_G11F_B10F; //Reflections / auxiliary HDR
 const int colortex5Format = RGBA16F;
