@@ -74,8 +74,7 @@ void main() {
         float blur = clamp(4.0 / max(abs(surface.g), 1.0), 0.05, 1.0) * mix(1.0, 0.25, smoothstep(16.0, 64.0, abs(surface.g))) * GI_FILTER;
         #ifdef GI_REUSE
         if (!foliage && !giIsCanopy(marker)) {
-            radius = min(radius, min(2.0 * pixelSize, 0.20));
-            blur *= mix(0.50, 0.12, smoothstep(4.0, 24.0, abs(surface.g)));
+            blur *= mix(1.0, 0.5, smoothstep(16.0, 64.0, abs(surface.g)));
         }
         #endif
         if (foliage) {

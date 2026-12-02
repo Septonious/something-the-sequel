@@ -114,7 +114,6 @@ void main() {
     // pass can remove local noise without discarding history or tiny shadows.
     if (!canopy && !giIsFoliage(marker)) {
         if (warm >= -0.5) widePixels = 0.0;
-        else widePixels = min(widePixels, mix(6.0, 2.0, smoothstep(4.0, 24.0, age)));
     }
     // The existing second display pass also resolves local settled noise.
     // This never modifies the temporal history or reservoir banks.

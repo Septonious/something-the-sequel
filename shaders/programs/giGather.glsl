@@ -806,7 +806,7 @@ void main() {
             #ifdef GI_REUSE
             vec4 storedGi = vec4(0.0), storedSurface = vec4(0.0), storedTag = vec4(0.0);
             bool stored = false;
-            if (!rawFrame && !foliage && !canopy && temporalChange < 0.08 && frameCounter > 0) {
+            if (localFactor <= 0.0 && !rawFrame && !foliage && !canopy && temporalChange < 0.08 && frameCounter > 0) {
                 float storeCheck;
                 float pitch = -viewPos.z * gbufferProjectionInverse[1].y * 2.0 / float(textureSize(colortex14,0).y);
                 ivec2 storeTexel = giWorldHistoryAddress(worldPos,face,pitch,farSize,storeCheck);
@@ -857,9 +857,8 @@ void main() {
                 // A cache bin is a spatial prior, not an exact pixel or reservoir.
                 // Never freeze it while validating a reused endpoint. Fresh paths
                 // immediately correct stale shadows and sub-bin illumination changes.
-                float priorAge = mix(24.0,12.0,localFactor);
-                history = vec4(0.0, min(storedTag.w,priorAge), storedSurface.g, storedSurface.b);
-                warm = 0;
+                history = vec4(0.0, min(storedTag.w,64.0), storedSurface.g, storedSurface.b);
+                warm = 2;
                 if (storedSurface.a >= 0.0 && floodNow >= 0.0) historyTrack.r = storedSurface.a;
             } else {
                 history.g = 0.0;
@@ -975,14 +974,14 @@ void main() {
             if (warm != 0 && ownState.b >= reuseCap) {
                 vec4 shownTap = imageLoad(gi_far_img, min(reuseTap, farSize - 1) + farSize * ivec2(3, 2));
 
-                if (warm == 1 && localFactor < 1.0 && GI_FILTER > 0.0 && !any(isnan(shownTap)) && !any(isinf(shownTap))) {
+                if (warm == 1 && GI_FILTER > 0.0 && !any(isnan(shownTap)) && !any(isinf(shownTap))) {
                     float warmLight = dot(historyGi.rgb, luminance);
 
-                    historyGi = mix(shownTap, historyGi, max(localFactor, 0.80));
+                    historyGi = shownTap;
                     history.b = warmLight > 0.000001 ? clamp(max(history.b, 0.0) / warmLight, 0.0, 1.0) * dot(historyGi.rgb, luminance) : 0.0;
                 }
 
-                if (warm == 1 && GI_FILTER > 0.0) history.g = mix(accumulationLength, history.g, max(localFactor, 0.80));
+                if (warm == 1 && GI_FILTER > 0.0) history.g = accumulationLength;
 
                 warm = 0;
             }
