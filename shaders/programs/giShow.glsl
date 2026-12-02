@@ -18,6 +18,8 @@ uniform int frameCounter;
 uniform float frameTime;
 
 uniform sampler2D depthtex0;
+uniform sampler2D depthtex2;
+#define GI_SCENE_DEPTH depthtex2
 uniform sampler2D colortex11;
 #ifdef GI_MATERIAL_NORMALS
 uniform sampler2D colortex9;
@@ -98,7 +100,7 @@ void main() {
     vec2 texCoord = (vec2(pixel) + 0.5) / giSize;
     vec2 viewSize = vec2(textureSize(depthtex0, 0));
     vec2 coord = (floor(texCoord * viewSize - 0.5) + 0.5) / viewSize;
-    vec4 meta = texture2D(colortex11,coord);
+    vec4 meta = texture2D(depthtex0, coord).r < texture2D(depthtex2, coord).r ? vec4(0.0) : texture2D(colortex11,coord);
     float marker = meta.r;
     bool canopy = giIsCanopy(marker);
     float texelBlocks = abs(surface.r) * gbufferProjectionInverse[1].y * 2.0 / float(giPixels.y);
@@ -121,7 +123,7 @@ void main() {
     #endif
 
     if (!giIsTransientSurface(marker) && (widePixels > 0.0 || (GI_SHOW_PASS == 1 && settledLocal))) {
-        float z0 = texture2D(depthtex0, coord).r;
+        float z0 = texture2D(depthtex2, coord).r;
 
         if (z0 > 0.56 && z0 < 1.0) {
             age = max(age, 1.0);
@@ -323,7 +325,7 @@ void main() {
     // Stagger writes; repeated pixels in a stable world bin refresh one entry.
     int cacheFace=giStoredFace(surface);
     if (GI_ACCUMULATION > 0.0 && frameCounter > 0 && age >= 32.0 && warm >= -0.5 && cacheFace < 6 && !canopy && !giIsFoliage(marker) && !giIsTransientSurface(marker) && ((pixel.x+pixel.y+frameCounter)&7)==0) {
-        float depth=texelFetch(depthtex0,ivec2(coord*viewSize),0).r;
+        float depth=texelFetch(depthtex2,ivec2(coord*viewSize),0).r;
         if (depth>0.56 && depth<1.0) {
             vec4 tracking=imageLoad(gi_far_img,pixel+ivec2(shownSize.x*3,(frameCounter&1)*shownSize.y));
             vec4 light=texelFetch(colortex14,pixel,0);

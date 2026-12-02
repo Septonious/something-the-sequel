@@ -2,6 +2,10 @@
 #include "/lib/antialiasing/jitterPattern.glsl"
 #endif
 
+#ifndef GI_SCENE_DEPTH
+#define GI_SCENE_DEPTH depthtex0
+#endif
+
 // Jitter is applied in clip space. UV displacement is half the NDC displacement.
 vec2 giJitterUV(int frame) {
     #ifdef TAA
@@ -40,15 +44,15 @@ vec3 giViewNormal(vec2 coord, vec3 viewPos, out bool thin) {
     vec2 pixelSize = 1.0 / vec2(textureSize(depthtex0, 0));
     vec2 stepX = vec2(pixelSize.x, 0.0);
     vec2 stepY = vec2(0.0, pixelSize.y);
-    float depth = texture2D(depthtex0, coord).r;
-    float depthRight = texture2D(depthtex0, coord + stepX).r;
-    float depthLeft = texture2D(depthtex0, coord - stepX).r;
-    float depthUp = texture2D(depthtex0, coord + stepY).r;
-    float depthDown = texture2D(depthtex0, coord - stepY).r;
-    float depthRightFar = texture2D(depthtex0, coord + stepX * 2.0).r;
-    float depthLeftFar = texture2D(depthtex0, coord - stepX * 2.0).r;
-    float depthUpFar = texture2D(depthtex0, coord + stepY * 2.0).r;
-    float depthDownFar = texture2D(depthtex0, coord - stepY * 2.0).r;
+    float depth = texture2D(GI_SCENE_DEPTH, coord).r;
+    float depthRight = texture2D(GI_SCENE_DEPTH, coord + stepX).r;
+    float depthLeft = texture2D(GI_SCENE_DEPTH, coord - stepX).r;
+    float depthUp = texture2D(GI_SCENE_DEPTH, coord + stepY).r;
+    float depthDown = texture2D(GI_SCENE_DEPTH, coord - stepY).r;
+    float depthRightFar = texture2D(GI_SCENE_DEPTH, coord + stepX * 2.0).r;
+    float depthLeftFar = texture2D(GI_SCENE_DEPTH, coord - stepX * 2.0).r;
+    float depthUpFar = texture2D(GI_SCENE_DEPTH, coord + stepY * 2.0).r;
+    float depthDownFar = texture2D(GI_SCENE_DEPTH, coord - stepY * 2.0).r;
     bool useRight = abs(depthRight * 2.0 - depthRightFar - depth) < abs(depthLeft * 2.0 - depthLeftFar - depth);
     bool useUp = abs(depthUp * 2.0 - depthUpFar - depth) < abs(depthDown * 2.0 - depthDownFar - depth);
     float thinLimit = 8.0 * gbufferProjectionInverse[1].y * pixelSize.y;

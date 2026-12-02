@@ -13,6 +13,8 @@ uniform float frameTime;
 uniform vec3 cameraPosition, previousCameraPosition;
 
 uniform sampler2D depthtex0;
+uniform sampler2D depthtex2;
+#define GI_SCENE_DEPTH depthtex2
 uniform sampler2D colortex11;
 #ifdef GI_MATERIAL_NORMALS
 uniform sampler2D colortex9;
@@ -443,7 +445,8 @@ void main() {
     #endif
     vec2 viewSize = vec2(textureSize(depthtex0, 0));
     vec2 coord = (floor(texCoord * viewSize - 0.5) + 0.5) / viewSize;
-    float z0 = texture2D(depthtex0, coord).r;
+    float z0 = texture2D(depthtex2, coord).r;
+    bool handCovered = texture2D(depthtex0, coord).r < z0;
     vec3 viewPos = giToView(vec3(coord, z0));
     vec3 worldPos = ToWorld(viewPos);
     vec3 voxelPos = worldToVoxel(worldPos);
@@ -488,7 +491,7 @@ void main() {
 
     traced = traced && inVolume;
 
-    if (traced && giIsTransientSurface(texture2D(colortex11, coord).r)) {
+    if (traced && !handCovered && giIsTransientSurface(texture2D(colortex11, coord).r)) {
         ivec2 carrySize = textureSize(colortex15, 0);
         ivec2 carried = min(ivec2(gl_FragCoord.xy), carrySize - 1);
         vec4 carriedSurface = texelFetch(colortex15, carried, 0);
@@ -531,7 +534,7 @@ void main() {
 
     if (traced) {
         bool thin;
-        vec4 meta = texture2D(colortex11,coord);
+        vec4 meta = handCovered ? vec4(0.0) : texture2D(colortex11,coord);
         #ifdef GI_MATERIAL_NORMALS
         #ifdef GI_REUSE_FILTER_NORMAL
         vec3 viewNormal;
@@ -1655,7 +1658,7 @@ void main() {
             float nearAngle = giRandom() * 6.28318530718;
             ivec2 nearPixel = clamp(ivec2(gl_FragCoord.xy) + ivec2(round(vec2(cos(nearAngle), sin(nearAngle)) * (sqrt(giRandom()) * nearReach))), ivec2(0), historySize - 1);
             vec2 nearCoord = (floor((vec2(nearPixel) + 0.5) / vec2(historySize) * viewSize - 0.5) + 0.5) / viewSize;
-            float nearDepth = texture2D(depthtex0, nearCoord).r;
+            float nearDepth = texture2D(depthtex2, nearCoord).r;
             vec3 nearView = giToView(vec3(nearCoord, nearDepth));
 
             if (nearPixel != ivec2(gl_FragCoord.xy) && nearDepth > 0.56 && nearDepth < 1.0 && abs(dot(nearView - viewPos, foliage ? vec3(0.0, 0.0, 1.0) : mat3(gbufferModelView) * worldNormal)) < historyTolerance) {

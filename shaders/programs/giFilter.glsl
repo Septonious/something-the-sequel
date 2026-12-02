@@ -7,6 +7,8 @@ in vec2 texCoord;
 uniform int frameCounter;
 
 uniform sampler2D depthtex0;
+uniform sampler2D depthtex2;
+#define GI_SCENE_DEPTH depthtex2
 uniform sampler2D colortex11;
 #ifdef GI_MATERIAL_NORMALS
 uniform sampler2D colortex9;
@@ -32,7 +34,7 @@ uniform vec3 cameraPosition;
 void main() {
     vec2 viewSize = vec2(textureSize(depthtex0, 0));
     vec2 coord = (floor(texCoord * viewSize - 0.5) + 0.5) / viewSize;
-    float z0 = texture2D(depthtex0, coord).r;
+    float z0 = texture2D(depthtex2, coord).r;
     ivec2 center = ivec2(gl_FragCoord.xy);
     vec4 gi = texelFetch(colortex14, center, 0);
     vec4 surface = texelFetch(colortex15, center, 0);
@@ -47,7 +49,7 @@ void main() {
         gl_FragData[1] = surface;
         return;
     }
-    vec4 meta = texture2D(colortex11,coord);
+    vec4 meta = texture2D(depthtex0, coord).r < z0 ? vec4(0.0) : texture2D(colortex11,coord);
     float marker = meta.r;
 
     if (GI_FILTER > 0.0 && z0 > 0.56 && z0 < 1.0 && !giIsTransientSurface(marker)) {
