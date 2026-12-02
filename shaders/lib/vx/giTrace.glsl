@@ -187,10 +187,9 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
 				if (bounds == 0u) continue;
 
-				uvec3 boundBits = uvec3(bounds & 511u, (bounds >> 9u) & 511u, bounds >> 18u);
 				local = (origin - vec3(cell)) * 32.0;
-				vec3 boundA = (vec3(findLSB(boundBits)) * 4.0 - local) * rayInverse;
-				vec3 boundB = (vec3(findMSB(boundBits)) * 4.0 - local) * rayInverse;
+				vec3 boundA = (vec3(giBoundLow32(bounds)) - local) * rayInverse;
+				vec3 boundB = (vec3(giBoundHigh32(bounds)) - local) * rayInverse;
 				vec3 boundEnter = min(boundA, boundB);
 				vec3 boundLeave = max(boundA, boundB);
 				float boundExit = min(boundLeave.x, min(boundLeave.y, boundLeave.z));
@@ -358,9 +357,8 @@ float giCellSphere(ivec3 cell, out vec3 centre) {
     if (!giVoxelNonFull(word) || giVoxelSeeThrough(word) || giVoxelPlant(word)) return 0.765625;
     if (bounds == 0u) return 0.0;
 
-	uvec3 boundBits = uvec3(bounds & 511u, (bounds >> 9u) & 511u, bounds >> 18u);
-	vec3 low = vec3(findLSB(boundBits)) * 0.125;
-	vec3 high = vec3(findMSB(boundBits)) * 0.125;
+	vec3 low = vec3(giBoundLow8(bounds)) * 0.125;
+	vec3 high = vec3(giBoundHigh8(bounds)) * 0.125;
 
 	centre = vec3(cell) + (low + high) * 0.5;
 

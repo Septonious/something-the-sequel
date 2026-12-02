@@ -200,7 +200,12 @@ void main() {
 	ivec2 uvStart = uvCorner + start.x * uvSpanA + start.y * uvSpanB;
 	bool holes = false;
 
-	imageAtomicOr(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), (1u << boundLow.x) | (1u << boundHigh.x) | (512u << boundLow.y) | (512u << boundHigh.y) | (262144u << boundLow.z) | (262144u << boundHigh.z));
+	int low16 = low.y >> 1;
+	int high16 = (high.y + 1) >> 1;
+	uint yLow = uint(low16 <= 8 ? low16 : (low16 <= 14 ? 8 + ((low16 - 8) >> 1) : low16 - 3));
+	uint yHigh = uint(high16 <= 8 ? high16 : (high16 <= 14 ? 8 + ((high16 - 7) >> 1) : high16 - 3));
+
+	imageAtomicOr(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), (1u << boundLow.x) | (1u << boundHigh.x) | (512u << boundLow.z) | (512u << boundHigh.z) | (262144u << yLow) | (262144u << yHigh));
 
 	if (abs(uvSpanA.x) + abs(uvSpanA.y) == 1 && abs(uvSpanB.x) + abs(uvSpanB.y) == 1 && abs(uvSpanA.x) != abs(uvSpanB.x)) {
 		for (int i = 0; i < 8; i++) {

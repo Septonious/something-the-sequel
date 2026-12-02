@@ -254,10 +254,8 @@ float giGuideBox(ivec3 cell, vec3 origin, vec3 normal, out vec3 low, out vec3 hi
         if (giVoxelNonFull(word) && !giVoxelSeeThrough(word) && !giVoxelPlant(word)) {
             uint bounds = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), 0).r;
             if (bounds == 0u) return 0.0;
-            uvec3 boundBits = uvec3(bounds & 511u, (bounds >> 9u) & 511u, bounds >> 18u);
-
-            high = low + vec3(findMSB(boundBits)) * 0.125;
-            low += vec3(findLSB(boundBits)) * 0.125;
+            high = low + vec3(giBoundHigh8(bounds)) * 0.125;
+            low += vec3(giBoundLow8(bounds)) * 0.125;
         }
     }
 

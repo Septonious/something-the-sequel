@@ -167,12 +167,10 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 
 				if (bounds == 0u) continue;
 
-				uvec3 boundBits = uvec3(bounds & 511u, (bounds >> 9u) & 511u, bounds >> 18u);
-
 				local = (origin - vec3(cell)) * 32.0;
 
-				vec3 boundA = (vec3(findLSB(boundBits)) * 4.0 - local) * rayInverse;
-				vec3 boundB = (vec3(findMSB(boundBits)) * 4.0 - local) * rayInverse;
+				vec3 boundA = (vec3(giBoundLow32(bounds)) - local) * rayInverse;
+				vec3 boundB = (vec3(giBoundHigh32(bounds)) - local) * rayInverse;
 				vec3 boundEnter = min(boundA, boundB);
 				vec3 boundLeave = max(boundA, boundB);
 				float boundExit = min(boundLeave.x, min(boundLeave.y, boundLeave.z));

@@ -26,6 +26,40 @@ vec3 giVoxelAlbedo(uint word) {
 	return pow(albedo, vec3(2.2));
 }
 
+int giBoundY16(int index) {
+	return index <= 8 ? index : (index <= 11 ? 2 * index - 8 : index + 3);
+}
+
+uvec3 giBoundBits(uint bounds) {
+	return uvec3(bounds & 511u, bounds >> 18u, (bounds >> 9u) & 511u);
+}
+
+ivec3 giBoundLow8(uint bounds) {
+	ivec3 index = findLSB(giBoundBits(bounds));
+
+	return ivec3(index.x, giBoundY16(index.y) >> 1, index.z);
+}
+
+ivec3 giBoundHigh8(uint bounds) {
+	ivec3 index = findMSB(giBoundBits(bounds));
+
+	return ivec3(index.x, (giBoundY16(index.y) + 1) >> 1, index.z);
+}
+
+vec3 giBoundLow32(uint bounds) {
+	ivec3 index = findLSB(giBoundBits(bounds));
+	int y16 = giBoundY16(index.y);
+
+	return vec3(float(index.x * 4), max(float(y16 * 2) - 0.0625, float((y16 >> 1) * 4)), float(index.z * 4));
+}
+
+vec3 giBoundHigh32(uint bounds) {
+	ivec3 index = findMSB(giBoundBits(bounds));
+	int y16 = giBoundY16(index.y);
+
+	return vec3(float(index.x * 4), min(float(y16 * 2) + 0.0625, float(((y16 + 1) >> 1) * 4)), float(index.z * 4));
+}
+
 int giQuadHalf(int frame) {
 	#if GI_QUAD_REFRESH > 1
 	return ((frame / GI_QUAD_REFRESH) & 1) * (VOXEL_VOLUME_SIZE == 256 ? 256 : (VOXEL_VOLUME_SIZE == 192 ? 128 : 64));
