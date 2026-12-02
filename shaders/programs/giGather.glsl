@@ -313,10 +313,12 @@ uvec3 giLampSeed(vec3 origin, vec3 normal) {
     ivec3 gridSize = ivec3(voxelVolumeSize) >> 4;
     ivec3 cells[3] = ivec3[3](ivec3(0), ivec3(0), ivec3(0));
     vec3 weights = vec3(0.0);
+    uvec4 lampMask = giLampMask(gridCell);
 
     for (int i = 0; i < 27; i++) {
         ivec3 cell = gridCell + ivec3(i % 3, (i / 3) % 3, i / 9) - 1;
 
+        if (!giLampMaskHas(lampMask, cell - gridCell)) continue;
         if (!giLampGridInRange(cell, gridSize, origin, normal)) continue;
 
         uint stored = min(giLampCount(cell), 15u);
@@ -358,9 +360,12 @@ float giIndependentLocal(vec3 origin) {
     ivec3 high = ivec3(floor((origin + radius) / 16.0));
     int total = 0;
     vec2 nearest = vec2(radius*radius);
+    ivec3 gridCell = ivec3(origin) >> 4;
+    uvec4 lampMask = giLampMask(gridCell);
     for (int i = 0; i < 8; ++i) {
         ivec3 cell = low + ivec3(i & 1, (i >> 1) & 1, i >> 2);
         if (any(greaterThan(cell, high)) || any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, gridSize))) continue;
+        if (!giLampMaskHas(lampMask, cell - gridCell)) continue;
         int count = int(giLampCount(cell));
         if (count > 8 - total) return 0.0;
         total += count;
@@ -1174,12 +1179,14 @@ void main() {
             vec2 drawnShares[giLampDraws];
             float cellTotal = 0.0;
             int outerTurn = (frameCounter + int(gl_FragCoord.x) + int(gl_FragCoord.y) * 3) % 7;
+            uvec4 lampMask = giLampMask(gridCell);
 
             for (int i = 0; i < 45; i++) {
                 int outer = outerTurn + (i - 27) * 7;
                 ivec3 offset = i < 27 ? ivec3(i % 3, (i / 3) % 3, i / 9) - 1 : ivec3(outer % 5, (outer / 5) % 5, outer / 25) - 2;
 
                 if (i >= 27 && (outer > 124 || all(lessThanEqual(abs(offset), ivec3(1))))) continue;
+                if (!giLampMaskHas(lampMask, offset)) continue;
 
                 ivec3 cell = gridCell + offset;
                 vec3 nearest = clamp(origin, vec3(cell) * 16.0, vec3(cell) * 16.0 + 16.0) - origin;

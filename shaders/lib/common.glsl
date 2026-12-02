@@ -205,7 +205,7 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define GI_LEAF_PASS 0.50 //[0.00 0.25 0.50 0.75 1.00]
 #define GI_CACHE_RANGE 0.20 //[0.00 0.10 0.20 0.30 0.40 0.50 0.75 1.00]
 // One additional word in each cleared light-grid cell holds the emitter edit bit.
-#define GI_LIGHT_STRIDE 17
+#define GI_LIGHT_STRIDE 21
 #define GI_EDIT_RECOVERY
 #define GI_DEBUG 0 //[0 1 2 3 4 5 6 7 8 9 11 12]
 

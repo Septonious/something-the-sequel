@@ -33,6 +33,9 @@ uniform int frameCounter;
 
 const int giWantedWords = VOXEL_VOLUME_SIZE * VOXEL_VOLUME_SIZE * (VOXEL_VOLUME_SIZE / 2) / 32;
 
+shared uint linkReactive[4];
+shared uint linkLampMask[16];
+
 void main() {
 	ivec3 slot = ivec3(gl_GlobalInvocationID);
 	ivec3 base = ivec3(slot.x * GI_QUAD_STRIDE, slot.yz);
@@ -40,27 +43,48 @@ void main() {
 	if (slot == ivec3(0)) surfaceDispatch = uvec4(0u, 1u, 1u, 0u);
 
 	const ivec3 gridSize = ivec3(VOXEL_VOLUME_SIZE / 16, VOXEL_VOLUME_SIZE / 32, VOXEL_VOLUME_SIZE / 16);
+	const int gridCells = gridSize.x * gridSize.y * gridSize.z;
 	int slotIndex = slot.x + slot.y * 64 + slot.z * 4096;
+	int linkGroup = int(gl_WorkGroupID.x + gl_NumWorkGroups.x * (gl_WorkGroupID.y + gl_NumWorkGroups.y * gl_WorkGroupID.z));
+	int linkLocal = int(gl_LocalInvocationIndex);
+	int linkCell = linkGroup * 4 + (linkLocal >> 7);
+	int linkProbe = linkLocal & 127;
 
-	if (slotIndex < gridSize.x * gridSize.y * gridSize.z) {
-		ivec3 grid = ivec3(slotIndex % gridSize.x, (slotIndex / gridSize.x) % gridSize.y, slotIndex / (gridSize.x * gridSize.y));
+	if (linkGroup * 4 < gridCells) {
+		if (linkProbe == 0) linkReactive[linkLocal >> 7] = 0u;
+		if (linkProbe < 4) linkLampMask[(linkLocal >> 7) * 4 + linkProbe] = 0u;
 
-		#ifdef GI_EDIT_RECOVERY
-		// A small coarse-grid dilation is far cheaper than a light search per pixel.
-		// A nearby edit is only a hint: correlated probes decide strong rejection.
-		float reactive = 0.0;
-		for (int j = 0; j < 125; j++) {
-			ivec3 offset = ivec3(j % 5, (j / 5) % 5, j / 25) - 2;
-			int distanceSquared = offset.x * offset.x + offset.y * offset.y + offset.z * offset.z;
-			if (distanceSquared > 6) continue;
+		barrier();
+
+		ivec3 grid = ivec3(linkCell % gridSize.x, (linkCell / gridSize.x) % gridSize.y, linkCell / (gridSize.x * gridSize.y));
+
+		if (linkCell < gridCells && linkProbe < 125) {
+			ivec3 offset = ivec3(linkProbe % 5, (linkProbe / 5) % 5, linkProbe / 25) - 2;
 			ivec3 probe = grid + offset;
-			if (any(lessThan(probe, ivec3(0))) || any(greaterThanEqual(probe, gridSize))) continue;
-			if (imageLoad(light_grid_img, ivec3(probe.x * GI_LIGHT_STRIDE + 16, probe.yz)).r != 0u) {
+			bool probeInside = all(greaterThanEqual(probe, ivec3(0))) && all(lessThan(probe, gridSize));
+
+			#ifdef GI_EDIT_RECOVERY
+			// A small coarse-grid dilation is far cheaper than a light search per pixel.
+			// A nearby edit is only a hint: correlated probes decide strong rejection.
+			int distanceSquared = offset.x * offset.x + offset.y * offset.y + offset.z * offset.z;
+
+			if (distanceSquared <= 6 && probeInside && imageLoad(light_grid_img, ivec3(probe.x * GI_LIGHT_STRIDE + 16, probe.yz)).r != 0u) {
 				float d = sqrt(float(distanceSquared));
-				reactive = max(reactive, max(1.0 - d * 0.38, 0.0));
-				if (reactive >= 1.0) break;
+				atomicMax(linkReactive[linkLocal >> 7], floatBitsToUint(max(1.0 - d * 0.38, 0.0)));
 			}
+			#endif
+
+			if (probeInside && (imageLoad(light_grid_img, ivec3(grid.x * GI_LIGHT_STRIDE, grid.yz)).r & 0x7FFFFFFFu) != 0u) imageAtomicOr(light_grid_img, ivec3(probe.x * GI_LIGHT_STRIDE, probe.yz), 0x80000000u);
+			if (probeInside && (imageLoad(light_grid_img, ivec3(probe.x * GI_LIGHT_STRIDE, probe.yz)).r & 0x7FFFFFFFu) != 0u) atomicOr(linkLampMask[(linkLocal >> 7) * 4 + (linkProbe >> 5)], 1u << uint(linkProbe & 31));
 		}
+
+		barrier();
+
+		if (linkCell < gridCells && linkProbe < 4) imageStore(light_grid_img, ivec3(grid.x * GI_LIGHT_STRIDE + 17 + linkProbe, grid.yz), uvec4(linkLampMask[(linkLocal >> 7) * 4 + linkProbe]));
+
+		if (linkCell < gridCells && linkProbe == 0) {
+		#ifdef GI_EDIT_RECOVERY
+		float reactive = uintBitsToFloat(linkReactive[linkLocal >> 7]);
 		imageStore(gi_reactive_img, grid, vec4(reactive));
 
 		// Surface-cache work is staggered over four (or sixteen) frames. Keep
@@ -85,12 +109,6 @@ void main() {
 		ivec3 writeOffset = ivec3((1 + (frameCounter & 1)) * gridSize.x, 0, 0);
 		imageStore(gi_reactive_img, grid + writeOffset, vec4(recovery > 0.025 ? recovery : 0.0));
 		#endif
-		if ((imageLoad(light_grid_img, ivec3(grid.x * GI_LIGHT_STRIDE, grid.yz)).r & 0x7FFFFFFFu) != 0u) {
-			for (int i = 0; i < 125; i++) {
-				ivec3 neighbour = grid + ivec3(i % 5, (i / 5) % 5, i / 25) - 2;
-
-				if (all(greaterThanEqual(neighbour, ivec3(0))) && all(lessThan(neighbour, gridSize))) imageAtomicOr(light_grid_img, ivec3(neighbour.x * GI_LIGHT_STRIDE, neighbour.yz), 0x80000000u);
-			}
 		}
 	}
 

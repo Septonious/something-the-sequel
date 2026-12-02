@@ -293,6 +293,21 @@ uint giLampCount(ivec3 cell) {
 	return texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE, cell.yz), 0).r & 0x7FFFFFFFu;
 }
 
+uvec4 giLampMask(ivec3 gridCell) {
+	if (any(lessThan(gridCell, ivec3(0))) || any(greaterThanEqual(gridCell, ivec3(voxelVolumeSize) >> 4))) return uvec4(0xFFFFFFFFu);
+
+	ivec3 base = ivec3(gridCell.x * GI_LIGHT_STRIDE + 17, gridCell.yz);
+
+	return uvec4(texelFetch(lightGridSampler, base, 0).r, texelFetch(lightGridSampler, base + ivec3(1, 0, 0), 0).r, texelFetch(lightGridSampler, base + ivec3(2, 0, 0), 0).r, texelFetch(lightGridSampler, base + ivec3(3, 0, 0), 0).r);
+}
+
+bool giLampMaskHas(uvec4 mask, ivec3 offset) {
+	int bit = (offset.x + 2) + (offset.y + 2) * 5 + (offset.z + 2) * 25;
+	uint word = bit < 32 ? mask.x : (bit < 64 ? mask.y : (bit < 96 ? mask.z : mask.w));
+
+	return ((word >> uint(bit & 31)) & 1u) != 0u;
+}
+
 bool giLampsNear(vec3 origin) {
 	ivec3 cell = ivec3(origin) >> 4;
 
@@ -418,9 +433,12 @@ float giLampPick(vec3 origin, vec3 normal, out ivec3 lampCell, out uint activeCe
 
 	if (!giLampsNear(origin)) return 0.0;
 
+	uvec4 lampMask = giLampMask(gridCell);
+
 	for (int i = 0; i < 27; i++) {
 		ivec3 cell = gridCell + ivec3(i % 3, (i / 3) % 3, i / 9) - 1;
 
+		if (!giLampMaskHas(lampMask, cell - gridCell)) continue;
 		if (!giLampGridInRange(cell, gridSize, origin, normal)) continue;
 
 		uint stored = min(giLampCount(cell), 15u);
