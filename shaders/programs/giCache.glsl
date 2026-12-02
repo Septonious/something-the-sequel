@@ -42,8 +42,16 @@ layout(r16f) uniform image3D fog_visibility_img;
 #if defined GI_CACHE_TRACE || defined GI_CACHE_SURFACE
 layout(std430, binding = 0) buffer giSurfaceList {
 	uvec4 surfaceDispatch;
+	uvec4 surfaceDense;
 	uvec2 surfaceCells[];
 };
+
+#if defined GI_CACHE_RING_ACTIVE && GI_CACHE_SAMPLES == 4
+const int giDenseLanes = 8;
+#else
+const int giDenseLanes = 4;
+#endif
+const uint giDenseCells = 64u / uint(giDenseLanes);
 #endif
 
 uniform mat4 shadowProjection;
@@ -198,13 +206,27 @@ void giCacheStore(ivec3 pos, vec4 cache) {
     imageStore(gi_cache_img, giCacheAddressAt(pos, frameCounter), cache);
 }
 
+void giCacheFog(ivec3 pos, bool fogTurn) {
+	#ifdef LPV_FOG
+	vec3 fogLight = fogTurn ? ((frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, pos, 0).rgb : texelFetch(floodfillSampler, pos, 0).rgb) : vec3(0.0);
+
+	if (fogTurn && maxOf(fogLight) > 0.0001) {
+		float offsetX = giRandom();
+		float offsetY = giRandom();
+		float offsetZ = giRandom();
+		ivec3 fogSlot = ivec3(mod(vec3(pos) + floor(cameraPosition), voxelVolumeSize));
+		float fogVisibility = giBlockVisibility(vec3(pos) + 0.05 + vec3(offsetX, offsetY, offsetZ) * 0.9);
+		float fogHistory = imageLoad(fog_visibility_img, fogSlot).r;
+
+		imageStore(fog_visibility_img, fogSlot, vec4(fogHistory >= 0.0 && fogHistory <= 1.0 ? mix(fogHistory, fogVisibility, 0.0625) : fogVisibility));
+	}
+	#endif
+}
+
+#ifdef GI_CACHE_TRACE
 void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
     vec4 cache = vec4(0.0, 0.0, 0.0, -1.0);
-    #ifdef GI_CACHE_SURFACE
-    cache = giCacheRead(pos);
-    #endif
 
-    #ifdef GI_CACHE_TRACE
     // The scheduler already classified the centre voxel. Copy only if this
     // cell owns a surface; scheduled empty cells are invalidated below.
 	giSeed = uint(pos.x) * 1973u + uint(pos.y) * 9277u + uint(pos.z) * 26699u + uint(frameCounter) * 4099u;
@@ -240,9 +262,16 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
             #else
             uint pick = ((dense ? uint(frameCounter) : uint(frameCounter) >> (slow ? 4u : 2u)) + uint(pos.x + pos.y * 3 + pos.z * 7)) % uint(bitCount(solidFaces));
             #endif
-			uint item = atomicAdd(surfaceDispatch.w, 1u);
+			uint item;
 
-			if ((item & 63u) == 0u) atomicAdd(surfaceDispatch.x, 1u);
+			if (dense) {
+				item = atomicAdd(surfaceDense.x, 1u);
+				if (item % giDenseCells == 0u) atomicAdd(surfaceDispatch.x, 1u);
+				item = uint(surfaceCells.length()) - 1u - item;
+			} else {
+				item = atomicAdd(surfaceDispatch.w, 1u);
+				if ((item & 63u) == 0u) atomicAdd(surfaceDispatch.x, 1u);
+			}
 
 			surfaceCells[item] = uvec2(uint(pos.x) | (uint(pos.y) << 9u) | (uint(pos.z) << 18u) | (uint(giNthFace(solidFaces, int(pick))) << 27u) | (uint(fogTurn) << 30u) | (uint(dense) << 31u), giSeed);
 
@@ -252,9 +281,34 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
         giCacheStore(pos, giCacheRead(pos));
         #endif
     }
-    #endif
 
-    #ifdef GI_CACHE_SURFACE
+	giCacheFog(pos, fogTurn);
+
+	// The scheduler already copied surface cells.
+	if (solidFaces != 0u) return;
+
+	giCacheStore(pos, cache);
+}
+#endif
+
+#ifdef GI_CACHE_SURFACE
+vec4 surfaceCache = vec4(0.0, 0.0, 0.0, -1.0);
+vec4 surfaceCurrent = vec4(0.0);
+int surfacePairs = 1;
+float surfaceAlpha = 0.0;
+
+uint giPairSeed(uint seed, int pair) {
+	uint value = seed ^ (uint(pair) * 0x9E3779B9u);
+	value ^= value >> 16u;
+	value *= 0x7feb352du;
+	value ^= value >> 15u;
+	value *= 0x846ca68bu;
+
+	return value ^ (value >> 16u);
+}
+
+void giCacheSurfacePairs(ivec3 pos, int jobFace, bool dense, int pairLane, int pairStride, uint seed) {
+	vec4 cache = giCacheRead(pos);
 	uint solidFaces = dense ? giSolidFaces(pos) | (1u << uint(jobFace)) : 1u << uint(jobFace);
 	int firstFace = bitCount(solidFaces & ((1u << uint(jobFace)) - 1u));
 	int pairs = dense ? 4 : 1;
@@ -295,7 +349,9 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
     }
     #endif
 
-	for (int i = 0; i < pairs; i++) {
+	for (int i = pairLane; i < pairs; i += pairStride) {
+		if (i > 0 && pairStride > 1) giSeed = giPairSeed(seed, i);
+
 		int face = giNthFace(solidFaces, (firstFace + i) % bitCount(solidFaces));
 		vec3 normal = -vec3(ivec3(face == 0, face == 1, face == 2) - ivec3(face == 3, face == 4, face == 5));
 		vec3 origin = vec3(pos) + 0.5 - normal * 0.45;
@@ -307,7 +363,17 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
 		if (weights.y > 0.0) current += giTraceRadiance(origin, lampDirection, lightDirection) * weights.y;
 	}
 
-	current /= float(pairs);
+	surfaceCache = cache;
+	surfaceCurrent = current;
+	surfacePairs = pairs;
+	surfaceAlpha = cacheAlpha;
+}
+
+void giCacheSurfaceFinish(ivec3 pos, bool fogTurn) {
+	vec4 cache = surfaceCache;
+	vec4 current = surfaceCurrent / float(surfacePairs);
+	float cacheAlpha = surfaceAlpha;
+
     if (any(isnan(current)) || any(isinf(current))) current = vec4(0.0);
     #ifdef GI_EDIT_RECOVERY
     float currentLum = dot(max(current.rgb, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
@@ -318,41 +384,57 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
     #endif
     cache = cache.a < 0.0 ? current : mix(cache, current, cacheAlpha);
     cache = clamp(cache, vec4(0.0), vec4(64.0, 64.0, 64.0, 1.0));
-	#endif
 
-	#if defined GI_CACHE_TRACE || defined GI_CACHE_SURFACE
-	#ifdef LPV_FOG
-	vec3 fogLight = fogTurn ? ((frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, pos, 0).rgb : texelFetch(floodfillSampler, pos, 0).rgb) : vec3(0.0);
-
-	if (fogTurn && maxOf(fogLight) > 0.0001) {
-		float offsetX = giRandom();
-		float offsetY = giRandom();
-		float offsetZ = giRandom();
-		ivec3 fogSlot = ivec3(mod(vec3(pos) + floor(cameraPosition), voxelVolumeSize));
-		float fogVisibility = giBlockVisibility(vec3(pos) + 0.05 + vec3(offsetX, offsetY, offsetZ) * 0.9);
-		float fogHistory = imageLoad(fog_visibility_img, fogSlot).r;
-
-		imageStore(fog_visibility_img, fogSlot, vec4(fogHistory >= 0.0 && fogHistory <= 1.0 ? mix(fogHistory, fogVisibility, 0.0625) : fogVisibility));
-	}
-	#endif
-	#endif
-
-	#ifdef GI_CACHE_TRACE
-	// The scheduler already copied surface cells.
-	if (solidFaces != 0u) return;
-	#endif
+	giCacheFog(pos, fogTurn);
 
 	giCacheStore(pos, cache);
 }
 
+shared vec4 densePartial[64];
+#endif
+
 void main() {
 	#ifdef GI_CACHE_SURFACE
-	if (gl_GlobalInvocationID.x >= surfaceDispatch.w) return;
+	uint denseGroups = (surfaceDense.x + giDenseCells - 1u) / giDenseCells;
 
-	uvec2 job = surfaceCells[gl_GlobalInvocationID.x];
+	if (gl_WorkGroupID.x < denseGroups) {
+		uint lane = gl_LocalInvocationIndex;
+		uint cellSlot = gl_WorkGroupID.x * giDenseCells + lane / uint(giDenseLanes);
+		int pairLane = int(lane % uint(giDenseLanes));
+		bool valid = cellSlot < surfaceDense.x;
+		uvec2 job = valid ? surfaceCells[uint(surfaceCells.length()) - 1u - cellSlot] : uvec2(0u);
+		ivec3 pos = ivec3(job.x & 511u, (job.x >> 9u) & 511u, (job.x >> 18u) & 511u);
+
+		if (valid) {
+			giSeed = job.y;
+			giCacheSurfacePairs(pos, int((job.x >> 27u) & 7u), (job.x >> 31u) != 0u, pairLane, giDenseLanes, job.y);
+		}
+
+		densePartial[lane] = valid ? surfaceCurrent : vec4(0.0);
+		barrier();
+
+		if (valid && pairLane == 0) {
+			vec4 sum = densePartial[lane];
+
+			for (int i = 1; i < min(surfacePairs, giDenseLanes); i++) sum += densePartial[lane + uint(i)];
+
+			surfaceCurrent = sum;
+			giCacheSurfaceFinish(pos, ((job.x >> 30u) & 1u) != 0u);
+		}
+
+		return;
+	}
+
+	uint jobIndex = gl_GlobalInvocationID.x - denseGroups * 64u;
+
+	if (jobIndex >= surfaceDispatch.w) return;
+
+	uvec2 job = surfaceCells[jobIndex];
+	ivec3 pos = ivec3(job.x & 511u, (job.x >> 9u) & 511u, (job.x >> 18u) & 511u);
 
 	giSeed = job.y;
-	giCacheCell(ivec3(job.x & 511u, (job.x >> 9u) & 511u, (job.x >> 18u) & 511u), int((job.x >> 27u) & 7u), ((job.x >> 30u) & 1u) != 0u, (job.x >> 31u) != 0u);
+	giCacheSurfacePairs(pos, int((job.x >> 27u) & 7u), (job.x >> 31u) != 0u, 0, 1, job.y);
+	giCacheSurfaceFinish(pos, ((job.x >> 30u) & 1u) != 0u);
 	#elif defined GI_CACHE_TRACE
 	#ifdef GI_CACHE_OCCUPANCY_TILE
     giLoadCacheBricks();

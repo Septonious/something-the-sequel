@@ -28,6 +28,7 @@ layout(rgba32ui) uniform uimage3D quad_pool_img;
 
 layout(std430, binding = 0) buffer giSurfaceList {
 	uvec4 surfaceDispatch;
+	uvec4 surfaceDense;
 	uvec2 surfaceCells[];
 };
 
@@ -53,7 +54,10 @@ void main() {
 	ivec3 slot = ivec3(gl_GlobalInvocationID);
 	ivec3 base = ivec3(slot.x * GI_QUAD_STRIDE, slot.y, slot.z + giQuadHalf(frameCounter + GI_QUAD_REFRESH));
 
-	if (slot == ivec3(0)) surfaceDispatch = uvec4(0u, 1u, 1u, 0u);
+	if (slot == ivec3(0)) {
+		surfaceDispatch = uvec4(0u, 1u, 1u, 0u);
+		surfaceDense = uvec4(0u);
+	}
 
 	const ivec3 gridSize = ivec3(VOXEL_VOLUME_SIZE / 16, VOXEL_VOLUME_SIZE / 32, VOXEL_VOLUME_SIZE / 16);
 	const int gridCells = gridSize.x * gridSize.y * gridSize.z;
