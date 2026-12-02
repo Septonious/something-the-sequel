@@ -413,9 +413,6 @@ float giLampWeight(vec3 origin, vec3 normal, uint data, out vec3 lampCentre) {
 	float level = float(data >> 30u);
 
 	if (distanceSquared < 0.16 || distanceSquared >= 256.0 || dot(normal, toLamp) + 0.875 <= 0.0) return 0.0;
-    ivec3 cell = ivec3(lampCentre);
-    uint word = texelFetch(voxelGiSampler, cell, 0).r;
-    if (giVoxelNonFull(word) && !giVoxelSeeThrough(word) && !giVoxelPlant(word) && texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), 0).r == 0u) return 0.0;
 
 	return level * level * (1.0 - sqrt(distanceSquared) / 16.0) / (distanceSquared + 0.5);
 }
