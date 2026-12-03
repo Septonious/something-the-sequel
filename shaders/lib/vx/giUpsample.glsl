@@ -9,10 +9,23 @@ vec4 giDisplayFetchRaw(ivec2 pixel) {
     return texelFetch(colortex14,pixel,0);
     #endif
 }
+vec3 giUpsampleTapView(ivec2 pixel,vec4 surface,vec2 giSize,vec2 viewScale) {
+    vec2 tapUV=giDepthCoord((vec2(pixel)+0.5)/giSize)-giJitterUV(frameCounter);
+    return vec3((tapUV*2.0-1.0)*viewScale*abs(surface.r),-abs(surface.r));
+}
+int giUpsampleTapFace(vec4 surface,vec4 light) {
+    if(abs(surface.g)<0.5||any(isnan(surface))||any(isinf(surface))||any(isnan(light))||any(isinf(light))) return -1;
+    #ifdef GI_FAST_UPSAMPLE
+    return giStoredFace(surface)|(abs(surface.g)>=32.0?8:0);
+    #else
+    return giStoredFace(surface);
+    #endif
+}
 #ifdef GI_UPSAMPLE_TILE
-const int giTileSize = (16 + GI_RESOLUTION - 1) / GI_RESOLUTION + 16;
+const int giTileSize = (16 + GI_RESOLUTION - 1) / GI_RESOLUTION + 14;
 shared vec4 giUpsampleLight[giTileSize * giTileSize];
-shared vec4 giUpsampleSurface[giTileSize * giTileSize];
+shared vec4 giUpsampleView[giTileSize * giTileSize];
+shared int giUpsampleFace[giTileSize * giTileSize];
 ivec2 giTileBase;
 int giUpsampleTileIndex(ivec2 p) {
     ivec2 q=p-giTileBase;
@@ -22,36 +35,45 @@ int giUpsampleTileIndex(ivec2 p) {
 void giUpsampleLoadTile(ivec2 screenSize,ivec2 size) {
     vec2 scale=vec2(screenSize)/vec2(size);
     vec2 offset=floor(scale*0.5-0.5)+0.5;
+    vec2 viewScale=vec2(gbufferProjectionInverse[0].x,gbufferProjectionInverse[1].y);
     giTileBase=ivec2(floor((vec2(gl_WorkGroupID.xy*gl_WorkGroupSize.xy)+0.5-offset)/scale))-7;
     for(int i=int(gl_LocalInvocationIndex);i<giTileSize*giTileSize;i+=256) {
         ivec2 p=clamp(giTileBase+ivec2(i%giTileSize,i/giTileSize),ivec2(0),size-1);
-        giUpsampleLight[i]=giDisplayFetchRaw(p);
-        giUpsampleSurface[i]=texelFetch(colortex15,p,0);
+        vec4 light=giDisplayFetchRaw(p);
+        vec4 surface=texelFetch(colortex15,p,0);
+        giUpsampleLight[i]=light;
+        giUpsampleView[i]=vec4(giUpsampleTapView(p,surface,vec2(size),viewScale),abs(surface.a));
+        giUpsampleFace[i]=giUpsampleTapFace(surface,light);
     }
     barrier();
 }
 #endif
-vec4 giDisplayFetch(ivec2 pixel) {
+vec4 giUpsampleTap(ivec2 pixel,vec2 giSize,vec2 viewScale,out vec4 view,out int face) {
     #ifdef GI_UPSAMPLE_TILE
     int i=giUpsampleTileIndex(pixel);
-    if(i>=0) return giUpsampleLight[i];
+    if(i>=0) {
+        view=giUpsampleView[i];
+        face=giUpsampleFace[i];
+        return giUpsampleLight[i];
+    }
     #endif
-    return giDisplayFetchRaw(pixel);
-}
-vec4 giSurfaceFetch(ivec2 pixel) {
-    #ifdef GI_UPSAMPLE_TILE
-    int i=giUpsampleTileIndex(pixel);
-    if(i>=0) return giUpsampleSurface[i];
-    #endif
-    return texelFetch(colortex15,pixel,0);
+    vec4 light=giDisplayFetchRaw(pixel);
+    vec4 surface=texelFetch(colortex15,pixel,0);
+    view=vec4(giUpsampleTapView(pixel,surface,giSize,viewScale),abs(surface.a));
+    face=giUpsampleTapFace(surface,light);
+    return light;
 }
 vec4 giReconstructLighting(vec2 uv,vec3 view,vec3 plane,int face,bool foliage,bool canopy,out float contact) {
     ivec2 size=textureSize(colortex14,0);
     vec2 giSize=vec2(size), fullSize=vec2(textureSize(depthtex0,0));
+    vec2 viewScale=vec2(gbufferProjectionInverse[0].x,gbufferProjectionInverse[1].y);
     if(GI_FILTER<=0.0 && GI_RESOLUTION==1) {
         ivec2 p=clamp(ivec2(uv*fullSize),ivec2(0),size-1);
-        contact=abs(giSurfaceFetch(p).a);
-        return giDisplayFetch(p);
+        vec4 pointView;
+        int pointFace;
+        vec4 pointLight=giUpsampleTap(p,giSize,viewScale,pointView,pointFace);
+        contact=pointView.w;
+        return pointLight;
     }
     // Real attachment sizes also handle odd render dimensions and 1/3 scale.
     vec2 scale=fullSize/giSize;
@@ -60,7 +82,6 @@ vec4 giReconstructLighting(vec2 uv,vec3 view,vec3 plane,int face,bool foliage,bo
     vec2 base=floor(pos)-1.0;
     vec4 result=vec4(0.0), fallback=vec4(0.0);
     float resultWeight=0.0, fallbackWeight=0.0, resultContact=0.0, fallbackContact=0.0, nearest=0.0;
-    vec2 viewScale=vec2(gbufferProjectionInverse[0].x,gbufferProjectionInverse[1].y);
     float pixelSize=-view.z*viewScale.y*2.0/giSize.y;
     float tolerance=foliage?max(0.35,pixelSize*3.0):max(0.012,pixelSize*0.75);
     #ifdef GI_FAST_UPSAMPLE
@@ -88,21 +109,24 @@ vec4 giReconstructLighting(vec2 uv,vec3 view,vec3 plane,int face,bool foliage,bo
         ivec2 pixel=ivec2(clamp(tap,vec2(0.0),giSize-1.0));
         vec2 tent=max(1.0-abs(tap-pos)*(i<16?0.5:0.125),0.0);
         if(tent.x<=0.0||tent.y<=0.0) continue;
-        vec4 surface=giSurfaceFetch(pixel);
-        if(abs(surface.g)<0.5||any(isnan(surface))||any(isinf(surface))) continue;
-        vec2 tapUV=giDepthCoord((vec2(pixel)+0.5)/giSize)-giJitterUV(frameCounter);
-        vec3 tapView=vec3((tapUV*2.0-1.0)*viewScale*abs(surface.r),-abs(surface.r));
+        vec4 tapData;
+        int tapFace;
+        vec4 sampleGi=giUpsampleTap(pixel,giSize,viewScale,tapData,tapFace);
+        if(tapFace<0) continue;
+        vec3 tapView=tapData.xyz;
         float dz=foliage?distance(tapView,view):abs(dot(tapView-view,plane));
         float depthWeight=exp(-dz/(foliage?tolerance:max(0.04,pixelSize*2.0)))/(0.01+dz/-view.z);
         float weight=tent.x*tent.y*depthWeight;
-        vec4 sampleGi=giDisplayFetch(pixel);
-        if(any(isnan(sampleGi))||any(isinf(sampleGi))) continue;
-        float hit=abs(surface.a);
+        float hit=tapData.w;
         fallback+=sampleGi*weight; fallbackContact+=hit*weight; fallbackWeight+=weight;
-        if(giStoredFace(surface)!=face) continue;
+        #ifdef GI_FAST_UPSAMPLE
+        if((tapFace&7)!=face) continue;
+        #else
+        if(tapFace!=face) continue;
+        #endif
         if(!foliage) weight *= 1.0-smoothstep(tolerance*0.75,tolerance*2.0,dz);
         #ifdef GI_FAST_UPSAMPLE
-        if(fastAllowed&&step<4&&abs(surface.g)>=32.0&&dz<=tolerance*0.15&&weight>0.0&&all(equal(vec2(pixel),tap))) {
+        if(fastAllowed&&step<4&&(tapFace&8)!=0&&dz<=tolerance*0.15&&weight>0.0&&all(equal(vec2(pixel),tap))) {
             // Correct bilinear kernel, not the normalized subset of a 4x4 tent.
             // On a planar linear radiance gradient this reconstructs the exact signal.
             vec2 bilinear=max(1.0-abs(tap-pos),0.0);
