@@ -77,6 +77,7 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 
 	for (int rounds = 0; rounds < 768; rounds++) {
 		int pending = 0;
+		uint walkHead = 0u;
 
 		for (; i < 384; i++) {
 			if (advance) {
@@ -164,6 +165,7 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 
 			if (giVoxelNonFull(hitWord)) {
 				uint bounds = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), 0).r;
+				walkHead = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz), 0).r;
 
 				if (bounds == 0u) continue;
 
@@ -233,7 +235,7 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 			continue;
 		}
 
-		uint node = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz), 0).r;
+		uint node = walkHead;
 		vec3 nearestNormal = vec3(0.0);
 		float nearest = 1000000.0;
         uint nearestIndex = 0xffffffffu;

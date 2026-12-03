@@ -52,6 +52,15 @@ bool giQuadOpen(uint index, uint flags, vec2 point) {
 	return ((mask >> uint(bit & 31)) & 1u) != 0u;
 }
 
+uint giTraceAhead(inout vec3 aheadSide, inout ivec3 aheadCell, vec3 delta, ivec3 cellStep) {
+	vec3 axis = aheadSide.x < aheadSide.y && aheadSide.x < aheadSide.z ? vec3(1.0, 0.0, 0.0) : (aheadSide.y < aheadSide.z ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0));
+
+	aheadSide += axis * delta;
+	aheadCell += ivec3(axis) * cellStep;
+
+	return texelFetch(voxelGiSampler, clamp(aheadCell, ivec3(0), ivec3(voxelVolumeSize) - 1), 0).r;
+}
+
 bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, out ivec3 hitFace, out float hitDistance, out uint hitWord) {
 	vec3 directionSign = vec3(greaterThanEqual(direction, vec3(0.0))) * 2.0 - 1.0;
 	vec3 delta = 1.0 / max(abs(direction), vec3(0.00001));
@@ -76,10 +85,17 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
     ivec3 lastBrick = ivec3(-1);
     uint brickMask = 0u;
     int emptyRun = 0;
+    #else
+    vec3 aheadSide = side;
+    ivec3 aheadCell = cell;
+    uint nearWord = texelFetch(voxelGiSampler, clamp(cell, ivec3(0), ivec3(voxelVolumeSize) - 1), 0).r;
+    uint midWord = giTraceAhead(aheadSide, aheadCell, delta, cellStep);
+    uint farWord = giTraceAhead(aheadSide, aheadCell, delta, cellStep);
     #endif
 
 	for (int walks = 0; walks < giTraceSteps; walks++) {
 		bool walk = false;
+		uint walkHead = 0u;
 
 		for (; i < giTraceSteps * 2; i++) {
 			if (i == 0) {
@@ -99,6 +115,13 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 				cell.z += cellStep.z;
 				hitFace = ivec3(0, 0, -cellStep.z);
 			}
+
+            #ifndef GI_BRICK_TRAVERSAL
+            uint cellWord = nearWord;
+            nearWord = midWord;
+            midWord = farWord;
+            farWord = giTraceAhead(aheadSide, aheadCell, delta, cellStep);
+            #endif
 
 			if (cell == targetCell || hitDistance > giTraceLimit || any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) return false;
 
@@ -138,10 +161,10 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
                     continue;
                 }
             }
-            #endif
             hitWord = texelFetch(voxelGiSampler, cell, 0).r;
-            #ifdef GI_BRICK_TRAVERSAL
             emptyRun = hitWord == 0u ? min(emptyRun + 1, 2) : 0;
+            #else
+            hitWord = cellWord;
             #endif
 
 			if (i == 0 && giEntryFace == ivec3(0) && !giVoxelNonFull(hitWord) && !giVoxelSeeThrough(hitWord)) continue;
@@ -173,6 +196,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
 			if (giVoxelNonFull(hitWord)) {
 				uint bounds = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), 0).r;
+				walkHead = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz), 0).r;
 
 				#if GI_DEBUG == 12
 				if (bounds == 0u) {
@@ -210,7 +234,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
 		if (!walk) return false;
 
-		uint node = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz), 0).r;
+		uint node = walkHead;
 		vec3 nearestNormal = vec3(0.0);
 		float nearest = 1000000.0;
 
