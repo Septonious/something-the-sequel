@@ -507,7 +507,7 @@ void main() {
         ivec2 carrySize = textureSize(colortex15, 0);
         ivec2 carried = min(ivec2(gl_FragCoord.xy), carrySize - 1);
         vec4 carriedSurface = texelFetch(colortex15, carried, 0);
-        vec4 carriedClip = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(ToWorld(viewPos * (abs(carriedSurface.r) / -viewPos.z)) + cameraPosition - previousCameraPosition, 1.0));
+        vec4 carriedClip = gbufferPreviousProjection * (gbufferPreviousModelView * vec4(ToWorld(viewPos * (abs(carriedSurface.r) / -viewPos.z)) + (cameraPosition - previousCameraPosition), 1.0));
         vec2 carriedCoord = carriedClip.xy / max(carriedClip.w, 0.00001) * 0.5 + 0.5 + giJitterUV(frameCounter - 1) + texCoord - coord;
 
         if (abs(carriedSurface.g) >= 0.5 && carriedClip.w > 0.0 && clamp(carriedCoord, 0.0, 1.0) == carriedCoord) carried = min(ivec2(carriedCoord * vec2(carrySize)), carrySize - 1);
@@ -589,7 +589,7 @@ void main() {
         #endif
         vec3 luminance = vec3(0.2126, 0.7152, 0.0722);
 
-        vec4 previousView = gbufferPreviousModelView * vec4(worldPos + cameraPosition - previousCameraPosition, 1.0);
+        vec4 previousView = gbufferPreviousModelView * vec4(worldPos + (cameraPosition - previousCameraPosition), 1.0);
         vec4 previousClip = gbufferPreviousProjection * previousView;
         vec2 previousCoord = previousClip.xy / max(previousClip.w, 0.00001) * 0.5 + 0.5 + giJitterUV(frameCounter - 1) + texCoord - coord;
         vec2 previousScale = 1.0 / vec2(gbufferPreviousProjection[0].x, gbufferPreviousProjection[1].y);
@@ -1167,7 +1167,7 @@ void main() {
 
                 tapPoints[i] = tapPoint;
                 tapStates[i] = tapState;
-                tapReceivers[i] = worldToVoxel(transpose(mat3(gbufferPreviousModelView)) * (tapPos - gbufferPreviousModelView[3].xyz) + previousCameraPosition - cameraPosition) + worldNormal * 0.05;
+                tapReceivers[i] = worldToVoxel(transpose(mat3(gbufferPreviousModelView)) * (tapPos - gbufferPreviousModelView[3].xyz) + (previousCameraPosition - cameraPosition)) + worldNormal * 0.05;
                 tapValid[i] = true;
             }
 
