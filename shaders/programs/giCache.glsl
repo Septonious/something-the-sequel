@@ -123,7 +123,7 @@ float giCacheBounceScale = 1.0;
 
 // The trace dispatch owns 64 x 1 x 32 voxels per workgroup. The occupancy
 // halo covers 18 x 2 x 10 bricks, including all six face neighbours.
-#if defined GI_CACHE_TRACE && defined GI_VOLUME_TILING && (defined GI_BRICK_TRAVERSAL || defined WORLD_SPACE_REFLECTIONS) && !defined LPV_FOG
+#if defined GI_CACHE_TRACE && (defined GI_BRICK_TRAVERSAL || defined WORLD_SPACE_REFLECTIONS) && !defined LPV_FOG
 #define GI_CACHE_OCCUPANCY_TILE
 #include "/lib/vx/giBrick.glsl"
 shared uint cacheBrickTile[360];
@@ -478,17 +478,17 @@ void main() {
             giCacheStore(pos, vec4(0.0, 0.0, 0.0, -1.0));
             continue;
         }
+        #ifdef GI_CACHE_OCCUPANCY_TILE
+        if (!giCacheHasNeighbour(pos)) {
+            giCacheStore(pos, vec4(0.0, 0.0, 0.0, -1.0));
+            continue;
+        }
+        #endif
         bool dense = giCacheDense(pos) && giWanted(pos);
         #ifndef GI_CACHE_RING_ACTIVE
         bool scheduled = i == phase || dense;
         if (!scheduled) {
             giCacheStore(pos, giCacheRead(pos));
-            continue;
-        }
-        #endif
-        #ifdef GI_CACHE_OCCUPANCY_TILE
-        if (!giCacheHasNeighbour(pos)) {
-            giCacheStore(pos, vec4(0.0, 0.0, 0.0, -1.0));
             continue;
         }
         #endif

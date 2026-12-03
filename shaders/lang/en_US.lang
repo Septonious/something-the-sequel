@@ -532,7 +532,7 @@ option.DEFERRED_ENTITIES=Deferred Entity Lighting
 option.DEFERRED_ENTITIES.comment=Render opaque entities and block entities into the material buffer. Disable if translucent entities or special models render incorrectly on your Iris version.
 
 option.GI_VOLUME_TILING=Shared Volume Updates
-option.GI_VOLUME_TILING.comment=Reuse workgroup-local floodfill and voxel occupancy data. No change to lighting weights.
+option.GI_VOLUME_TILING.comment=Reuse workgroup-local floodfill data. No change to lighting weights.
 option.GI_CACHE_SAMPLES=Settled Cache Samples
 option.GI_CACHE_SAMPLES.comment=Ray pairs per established near-cache surface. Persistent Cache doubles this count per four-frame update. New and reactive cells retain four pairs. Higher values respond faster to gradual changes.
 option.GI_QUAD_REFRESH=Shape Refresh
