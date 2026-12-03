@@ -210,7 +210,7 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define GI_QUAD_REFRESH 4 //[1 2 4 8]
 #define REFLECTION_CAPTURE_RESOLUTION 256 //[256 512]
 #define GI_FALLBACK_STRENGTH 2.00 //[1.00 1.50 2.00 2.50 3.00]
-#define GI_RAY_STEPS 32 //[16 24 32 48 64]
+#define GI_RAY_STEPS 24 //[16 24 32 48 64]
 #define GI_ACCUMULATION 0.75 //[0.0 0.25 0.50 0.75 1.00 1.50 2.00 3.00]
 #define GI_FILTER 0.50 //[0.00 0.25 0.50 0.75 1.00]
 #define GI_SHADOW_BLUR 0.25 //[0.00 0.0625 0.125 0.25 0.50 0.75 1.00]
