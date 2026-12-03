@@ -22,7 +22,7 @@ int giUpsampleTapFace(vec4 surface,vec4 light) {
     #endif
 }
 #ifdef GI_UPSAMPLE_TILE
-const int giTileSize = (16 + GI_RESOLUTION - 1) / GI_RESOLUTION + 14;
+const int giTileSize = (16 + GI_RESOLUTION - 1) / GI_RESOLUTION + 4;
 shared vec4 giUpsampleLight[giTileSize * giTileSize];
 shared vec4 giUpsampleView[giTileSize * giTileSize];
 shared int giUpsampleFace[giTileSize * giTileSize];
@@ -36,7 +36,7 @@ void giUpsampleLoadTile(ivec2 screenSize,ivec2 size) {
     vec2 scale=vec2(screenSize)/vec2(size);
     vec2 offset=floor(scale*0.5-0.5)+0.5;
     vec2 viewScale=vec2(gbufferProjectionInverse[0].x,gbufferProjectionInverse[1].y);
-    giTileBase=ivec2(floor((vec2(gl_WorkGroupID.xy*gl_WorkGroupSize.xy)+0.5-offset)/scale))-7;
+    giTileBase=ivec2(floor((vec2(gl_WorkGroupID.xy*gl_WorkGroupSize.xy)+0.5-offset)/scale))-1;
     for(int i=int(gl_LocalInvocationIndex);i<giTileSize*giTileSize;i+=256) {
         ivec2 p=clamp(giTileBase+ivec2(i%giTileSize,i/giTileSize),ivec2(0),size-1);
         vec4 light=giDisplayFetchRaw(p);
