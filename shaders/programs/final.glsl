@@ -27,6 +27,8 @@ const float voxelDistance = 256.0;
 #endif
 const float wetnessHalflife = 128.0;
 const bool colortex3Clear = false;
+const bool colortex14Clear = false;
+const bool colortex15Clear = false;
 const vec4 colortex7ClearColor = vec4(0.0, 0.0, 0.0, 0.0);
 
 const vec4 colortex4ClearColor = vec4(0.0, 0.0, 0.0, 0.0);

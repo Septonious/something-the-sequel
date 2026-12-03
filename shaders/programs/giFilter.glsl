@@ -1,8 +1,16 @@
 #include "/lib/common.glsl"
 
-#ifdef FSH
+layout (local_size_x = 8, local_size_y = 8) in;
 
-in vec2 texCoord;
+#if GI_RESOLUTION == 1
+const vec2 workGroupsRender = vec2(1.0, 1.0);
+#elif GI_RESOLUTION == 2
+const vec2 workGroupsRender = vec2(0.5, 0.5);
+#elif GI_RESOLUTION == 3
+const vec2 workGroupsRender = vec2(0.33333334, 0.33333334);
+#else
+const vec2 workGroupsRender = vec2(0.25, 0.25);
+#endif
 
 uniform int frameCounter;
 
@@ -13,8 +21,12 @@ uniform sampler2D colortex11;
 #ifdef GI_MATERIAL_NORMALS
 uniform sampler2D colortex9;
 #endif
-uniform sampler2D colortex14;
-uniform sampler2D colortex15;
+layout(rgba32f) writeonly uniform image2D colorimg14;
+layout(rgba32f) writeonly uniform image2D colorimg15;
+
+layout(std430, binding = 2) buffer giGatherBuffer {
+    vec4 giGatherOut[];
+};
 uniform sampler2D noisetex;
 
 uniform usampler3D voxelGiSampler;
@@ -32,12 +44,18 @@ uniform vec3 cameraPosition;
 #include "/lib/vx/giSpiral.glsl"
 
 void main() {
+    ivec2 center = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 giPixels = imageSize(colorimg14);
+
+    if (any(greaterThanEqual(center, giPixels))) return;
+
+    vec2 texCoord = (vec2(center) + 0.5) / vec2(giPixels);
     vec2 viewSize = vec2(textureSize(depthtex0, 0));
     vec2 coord = (floor(texCoord * viewSize - 0.5) + 0.5) / viewSize;
     float z0 = texture2D(depthtex2, coord).r;
-    ivec2 center = ivec2(gl_FragCoord.xy);
-    vec4 gi = texelFetch(colortex14, center, 0);
-    vec4 surface = texelFetch(colortex15, center, 0);
+    int centerIndex = (center.x + center.y * giPixels.x) * 2;
+    vec4 gi = giGatherOut[centerIndex];
+    vec4 surface = giGatherOut[centerIndex + 1];
 
     #if GI_DEBUG == 12
     z0 = 1.0;
@@ -45,8 +63,8 @@ void main() {
 
     if (GI_FILTER <= 0.0 || z0 <= 0.56 || z0 >= 1.0) {
         /* Same unfiltered outputs as the ordinary path. */
-        gl_FragData[0] = gi;
-        gl_FragData[1] = surface;
+        imageStore(colorimg14, center, gi);
+        imageStore(colorimg15, center, surface);
         return;
     }
     vec4 meta = texture2D(depthtex0, coord).r < z0 ? vec4(0.0) : texture2D(colortex11,coord);
@@ -65,7 +83,7 @@ void main() {
         bool foliage = thin || giIsFoliage(marker);
         if (foliage) normal = vec3(0.0, 0.0, 1.0);
         vec2 viewScale = vec2(gbufferProjectionInverse[0].x, gbufferProjectionInverse[1].y);
-        vec2 giSize = vec2(textureSize(colortex14, 0));
+        vec2 giSize = vec2(giPixels);
         float pixelSize = -viewPos.z * viewScale.y * 2.0 / giSize.y;
         int face = giStoredFace(surface);
         float minRadius = 1.7320508 * mix(3.0, 1.0, clamp(abs(surface.g) / 16.0, 0.0, 1.0)) * pixelSize;
@@ -98,7 +116,8 @@ void main() {
             if (any(lessThan(tapUV, vec2(0.0))) || any(greaterThanEqual(tapUV, vec2(1.0)))) continue;
             ivec2 tapPixel = ivec2(floor(tapUV * giSize));
             vec2 tapCoord = (vec2(tapPixel) + 0.5) / giSize;
-            vec4 tapSurface = texelFetch(colortex15, tapPixel, 0);
+            int tapIndex = (tapPixel.x + tapPixel.y * giPixels.x) * 2;
+            vec4 tapSurface = giGatherOut[tapIndex + 1];
 
             if (abs(tapSurface.g) < 0.5 || giStoredFace(tapSurface) != face || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;
 
@@ -108,7 +127,7 @@ void main() {
 
             if (weight <= 0.0) continue;
 
-            vec4 tapGi = texelFetch(colortex14, tapPixel, 0);
+            vec4 tapGi = giGatherOut[tapIndex];
             if (any(isnan(tapGi)) || any(isinf(tapGi))) continue;
 
             gi += tapGi * weight;
@@ -122,21 +141,6 @@ void main() {
         surface.a = sign(surface.a) * inverseHitDistance / weightSum;
     }
 
-    /* RENDERTARGETS: 14,15 */
-    gl_FragData[0] = gi;
-    gl_FragData[1] = surface;
+    imageStore(colorimg14, center, gi);
+    imageStore(colorimg15, center, surface);
 }
-
-#endif
-
-#ifdef VSH
-
-out vec2 texCoord;
-
-void main() {
-    texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
-
-    gl_Position = ftransform();
-}
-
-#endif
