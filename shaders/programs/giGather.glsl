@@ -191,7 +191,76 @@ ivec3 giPointCell(vec4 point) {
 
 #endif
 
-vec4 giScreenTrace(vec3 viewPos, vec3 viewNormal, vec3 viewDirection, float fade) {
+#ifdef GI_SCREEN_TRACE
+vec4 giScreenHitRadiance(ivec2 scenePixel, vec4 sceneNormals, vec3 scenePoint, float hitDistance, bool emits) {
+    vec3 sceneNormal = materialSafeNormal(mat3(gbufferModelViewInverse) * pbrOctDecode(vec2(sceneNormals.b, -1.0 - sceneNormals.a)));
+    vec3 sceneAlbedo = pow(max(texelFetch(colortex0, scenePixel, 0).rgb, vec3(0.0)), vec3(2.2));
+    vec4 sceneMeta = texelFetch(colortex11, scenePixel, 0);
+
+    giHitNormal = sceneNormal;
+
+    vec3 radiance = giSurfaceRadiance(ivec3(floor(scenePoint + sceneNormal * 0.5)), ivec3(0), scenePoint, 0u, texelFetch(colortex13, scenePixel, 0).g, vec4(0.0), mat3(gbufferModelViewInverse) * lightVec, GI_SUN_BOUNCE, sceneAlbedo);
+
+    if (emits && !giIsMovingEmitter(sceneMeta.r) && giEmissionValid(sceneMeta.a)) {
+        vec3 emission = giUnpackEmission(sceneMeta.a);
+
+        radiance += emission;
+        giHitBlockLuminance += dot(emission, vec3(0.2126, 0.7152, 0.0722));
+    }
+
+    return vec4(radiance, hitDistance);
+}
+#endif
+
+vec4 giFarScreenTrace(vec3 viewPos, vec3 viewNormal, vec3 viewDirection) {
+    #ifdef GI_SCREEN_TRACE
+    vec2 viewScale = vec2(gbufferProjectionInverse[0].x, gbufferProjectionInverse[1].y);
+    ivec2 sceneSize = textureSize(depthtex0, 0);
+    vec3 stepVector = viewDirection * 0.628318530718;
+    vec3 endPos = viewPos + stepVector * 10.0;
+
+    if (endPos.z < -0.05) {
+        vec2 endScreen = abs(endPos.xy / (-endPos.z * viewScale));
+
+        stepVector *= min(1.0 / max(endScreen.x, 1.0), 1.0 / max(endScreen.y, 1.0));
+    }
+
+    float travel = 1.0 / 6.0;
+    float jitter = giRandom();
+
+    for (int i = 0; i < 11; i++) {
+        vec3 rayPos = viewPos + stepVector * travel;
+
+        travel += i == 0 ? jitter : 1.0;
+
+        if (rayPos.z > -0.05) break;
+
+        vec2 rayCoord = rayPos.xy / (-rayPos.z * viewScale) * 0.5 + 0.5 + giJitterUV(frameCounter);
+
+        if (clamp(rayCoord, 0.0, 1.0) != rayCoord) break;
+
+        float sceneDepth = texture2D(GI_SCENE_DEPTH, rayCoord).r;
+
+        if (sceneDepth < 0.56 || sceneDepth >= 1.0) continue;
+
+        vec3 scenePos = giToView(vec3(rayCoord, sceneDepth));
+        float gap = scenePos.z - rayPos.z;
+
+        if (gap <= 0.0 || gap > -rayPos.z * 0.1 || dot(scenePos - viewPos, viewNormal) < 0.005 - viewPos.z * 0.002) continue;
+
+        ivec2 scenePixel = min(ivec2(rayCoord * vec2(sceneSize)), sceneSize - 1);
+        vec4 sceneNormals = texelFetch(colortex9, scenePixel, 0);
+
+        if (texture2D(depthtex0, rayCoord).r < sceneDepth || !materialIsOpaque(sceneNormals)) continue;
+
+        return giScreenHitRadiance(scenePixel, sceneNormals, worldToVoxel(ToWorld(scenePos)), distance(scenePos, viewPos), gap <= 0.5 + abs(stepVector.z));
+    }
+    #endif
+
+    return vec4(0.0, 0.0, 0.0, -1.0);
+}
+
+vec4 giScreenTrace(vec3 viewPos, vec3 viewNormal, vec3 viewDirection) {
     #ifdef GI_SCREEN_TRACE
     vec2 viewScale = vec2(gbufferProjectionInverse[0].x, gbufferProjectionInverse[1].y);
     ivec2 sceneSize = textureSize(depthtex0, 0);
@@ -269,24 +338,7 @@ vec4 giScreenTrace(vec3 viewPos, vec3 viewNormal, vec3 viewDirection, float fade
             if (all(greaterThan(scenePoint, probeLow - sceneReach)) && all(lessThan(scenePoint, probeHigh + sceneReach))) voxelized = true;
         }
 
-        if (!rejected && !(voxelized && giRandom() < fade)) {
-            vec3 sceneNormal = materialSafeNormal(mat3(gbufferModelViewInverse) * pbrOctDecode(vec2(sceneNormals.b, -1.0 - sceneNormals.a)));
-            vec3 sceneAlbedo = pow(max(texelFetch(colortex0, scenePixel, 0).rgb, vec3(0.0)), vec3(2.2));
-            vec4 sceneMeta = texelFetch(colortex11, scenePixel, 0);
-
-            giHitNormal = sceneNormal;
-
-            vec3 radiance = giSurfaceRadiance(ivec3(floor(scenePoint + sceneNormal * 0.5)), ivec3(0), scenePoint, 0u, texelFetch(colortex13, scenePixel, 0).g, vec4(0.0), mat3(gbufferModelViewInverse) * lightVec, GI_SUN_BOUNCE, sceneAlbedo);
-
-            if (!giIsMovingEmitter(sceneMeta.r) && giEmissionValid(sceneMeta.a)) {
-                vec3 emission = giUnpackEmission(sceneMeta.a);
-
-                radiance += emission;
-                giHitBlockLuminance += dot(emission, vec3(0.2126, 0.7152, 0.0722));
-            }
-
-            return vec4(radiance, length(toScene));
-        }
+        if (!rejected && !voxelized) return giScreenHitRadiance(scenePixel, sceneNormals, scenePoint, length(toScene), true);
     }
     #endif
 
@@ -347,14 +399,16 @@ vec3 giVisibleEmission(vec3 hitPos, ivec3 hitFace, vec3 radiance) {
 
 vec4 giSceneRadiance(vec3 viewPos, vec3 worldNormal, vec3 origin, vec3 direction, float fade) {
     giPassLight = vec3(0.0); giPassTint = vec3(1.0); giHitLamp = false; giHitBlockLuminance = 0.0;
-    vec4 screenHit = giScreenTrace(viewPos, mat3(gbufferModelView) * worldNormal, mat3(gbufferModelView) * direction, fade);
+    bool farRay = fade < 1.0 && giRandom() >= fade;
+    vec3 viewNormal = mat3(gbufferModelView) * worldNormal, viewDirection = mat3(gbufferModelView) * direction;
+    vec4 screenHit = farRay ? giFarScreenTrace(viewPos, viewNormal, viewDirection) : giScreenTrace(viewPos, viewNormal, viewDirection);
     if (screenHit.a >= 0.0) return vec4(screenHit.rgb, 0.0);
-    if (fade <= 0.0) return vec4(0.0,0.0,0.0,1.0);
+    if (farRay) return vec4(0.0,0.0,0.0,1.0);
     ivec3 cell, face; uint word; float d;
-    if (!giTrace(origin, direction, ivec3(-1), cell, face, d, word)) return mix(vec4(0.0,0.0,0.0,1.0), vec4(giPassLight,1.0), fade);
+    if (!giTrace(origin, direction, ivec3(-1), cell, face, d, word)) return vec4(giPassLight,1.0);
     vec3 point = origin + direction*d;
     vec3 radiance = giHitRadiance(cell,face,point,word,mat3(gbufferModelViewInverse)*lightVec,GI_SUN_BOUNCE);
-    return mix(vec4(0.0,0.0,0.0,1.0), vec4(giVisibleEmission(point,face,radiance)+giPassLight,0.0), fade);
+    return vec4(giVisibleEmission(point,face,radiance)+giPassLight,0.0);
 }
 
 vec3 giGuideFaces(vec3 origin, vec3 low, vec3 high) {
@@ -698,6 +752,11 @@ void main() {
         #else
         const float localFactor = 0.0;
         const bool localIndependent = false;
+        #endif
+        #ifdef GI_SCREEN_TRACE
+        bool farRay = giFade < 1.0 && giRandom() >= giFade;
+        #else
+        const bool farRay = false;
         #endif
         vec3 luminance = vec3(0.2126, 0.7152, 0.0722);
 
@@ -1243,7 +1302,7 @@ void main() {
         if (checkTurn || restoreTurn) reuseTurn = true;
 
         if (restoreTurn) checkTurn = true;
-        if (localIndependent) { reuseTurn = false; checkTurn = false; restoreTurn = false; }
+        if (localIndependent || farRay) { reuseTurn = false; checkTurn = false; restoreTurn = false; }
 
         if (reuseTurn) {
             vec4 tapPoints[giReuseTaps + 1];
@@ -1400,9 +1459,9 @@ void main() {
         float exactSum = 0.0;
 
         #ifdef GI_REUSE
-        bool lampSearch = inVolume && !reuseTurn;
+        bool lampSearch = inVolume && !reuseTurn && !farRay;
         #else
-        bool lampSearch = inVolume;
+        bool lampSearch = inVolume && !farRay;
         #endif
 
         for (int i = 0; i < 3; i++) {
@@ -1607,7 +1666,7 @@ void main() {
 
         float historyRadiance = dot(historyGi.rgb, luminance) * GI_STRENGTH + historyGi.a * dot(ambientCol, luminance);
 
-        if (inVolume && boxTotal > 0.0) guideProbability = clamp(guideLuminance / max(historyRadiance, 0.000001), reprojected && history.g > 32.0 ? 0.015625 : 0.5, 0.5);
+        if (inVolume && !farRay && boxTotal > 0.0) guideProbability = clamp(guideLuminance / max(historyRadiance, 0.000001), reprojected && history.g > 32.0 ? 0.015625 : 0.5, 0.5);
         if (lampSum > 0.0) {
             float lampMax = mix(0.5, 0.85, localFactor);
             lampChance = reprojected && history.g > 32.0 && historyTrack.a >= 0.0 ? clamp(historyTrack.g / max(historyRadiance, 0.000001), 0.2, lampMax) : mix(0.5, 0.75, localFactor);
@@ -1717,7 +1776,8 @@ void main() {
         giPassTint = vec3(1.0);
         giHitLamp = false;
         giHitBlockLuminance = 0.0;
-        vec4 screenHit = sampleWeight > 0.0 && !(foliage && giFade > 0.99) ? giScreenTrace(viewPos, mat3(gbufferModelView) * worldNormal, mat3(gbufferModelView) * direction, giFade) : vec4(0.0, 0.0, 0.0, -1.0);
+        vec3 rayViewNormal = mat3(gbufferModelView) * worldNormal, rayViewDirection = mat3(gbufferModelView) * direction;
+        vec4 screenHit = sampleWeight <= 0.0 || (foliage && giFade > 0.99) ? vec4(0.0, 0.0, 0.0, -1.0) : farRay ? giFarScreenTrace(viewPos, rayViewNormal, rayViewDirection) : giScreenTrace(viewPos, rayViewNormal, rayViewDirection);
         bool hit = screenHit.a >= 0.0;
         bool ownerLamp = false;
 
@@ -1726,13 +1786,13 @@ void main() {
             blockLuminance = giHitBlockLuminance;
             hitDistance = screenHit.a;
             inverseHitDistance = 1.0 / (hitDistance + 0.25);
-        } else if (sampleWeight > 0.0 && giTrace(origin, direction, ivec3(-1), hitCell, hitFace, hitDistance, hitWord)) {
+        } else if (!farRay && sampleWeight > 0.0 && giTrace(origin, direction, ivec3(-1), hitCell, hitFace, hitDistance, hitWord)) {
             hit = true;
             vec3 hitPoint = origin + direction * hitDistance;
             vec3 hitRadiance = giHitRadiance(hitCell, hitFace, hitPoint, hitWord, mat3(gbufferModelViewInverse) * lightVec, GI_SUN_BOUNCE);
-            gi = vec4(giVisibleEmission(hitPoint, hitFace, hitRadiance) * giFade, 1.0 - giFade);
-            blockLuminance = giHitBlockLuminance * giFade;
-            inverseHitDistance = mix(1.0 / 32.25, 1.0 / (hitDistance + 0.25), giFade);
+            gi = vec4(giVisibleEmission(hitPoint, hitFace, hitRadiance), 0.0);
+            blockLuminance = giHitBlockLuminance;
+            inverseHitDistance = 1.0 / (hitDistance + 0.25);
 
             if (lampTurn) {
                 ownerLamp = giHitOwner == lampCell;
@@ -1781,7 +1841,6 @@ void main() {
             giPassLight = vec3(0.0);
         }
 
-        giPassLight *= giFade;
         gi.rgb += giPassLight;
         blockLuminance += dot(giPassLight, luminance);
 

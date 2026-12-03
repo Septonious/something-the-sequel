@@ -99,10 +99,7 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
     #endif
 
     #ifdef GI
-    result.farIntensity = sqrt(clamp(blockLightMap * vanillaDiffuse
-    #ifdef OVERWORLD
-        * (1.0 - pow4(lightmap.y) * 0.75)
-    #endif
+    result.farIntensity = sqrt(clamp(0.25 * pow2(min(lightmap.x * (15.0 / 14.0), 1.0)) * vanillaDiffuse
     #if AO_TYPE == 3
         * ambientAO
     #endif
