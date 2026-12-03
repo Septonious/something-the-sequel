@@ -82,6 +82,11 @@ vec3 pbrWorldRay(vec3 worldPos, vec3 geometryNormal, vec3 direction, float sky, 
         if(!hit) return accumulated+throughput*(pbrSkyRadiance(direction,1.0)*giPassTint+giPassLight);
         vec3 hitPos = origin + direction * hitDistance;
         traveled += hitDistance;
+#ifdef SOLAS_LATE_REFLECTION
+        vec2 screenUV = vec2(0.0);
+        float screenWeight = !giVoxelReflective(hitWord) && !giVoxelSeeThrough(hitWord) ? voxelHitScreen(depthtex0, hitPos, hitFace, screenUV) * 0.85 : 0.0;
+        vec3 screenVisible = screenWeight > 0.0 ? pow(max(texture2D(colortex0, screenUV).rgb, vec3(0.0)), vec3(2.2)) : vec3(0.0);
+#endif
         vec3 albedo = reflectionHitAlbedo(reflectionAtlas, hitFace, hitPos, hitWord, traveled * 2.0 / max(gbufferProjection[1][1] * viewHeight, 1.0));
         vec3 radiance = giHitRadianceWithAlbedo(hitCell, hitFace, hitPos, hitWord, mat3(gbufferModelViewInverse) * lightVec, 1.0, albedo);
         if (giVoxelSeeThrough(hitWord)) {
@@ -100,12 +105,7 @@ vec3 pbrWorldRay(vec3 worldPos, vec3 geometryNormal, vec3 direction, float sky, 
             // The currently rendered diffuse GI is already accumulated. Use it
             // when the voxel hit is actually visible at the matching surface.
             if(!giVoxelReflective(hitWord)) {
-                vec2 uv;
-                float weight=voxelHitScreen(depthtex0,hitPos,hitFace,uv)*0.85;
-                if(weight>0.0) {
-                    vec3 visible=pow(max(texture2D(colortex0,uv).rgb,vec3(0.0)),vec3(2.2));
-                    radiance=mix(radiance,visible*giPassTint,weight);
-                }
+                if(screenWeight>0.0) radiance=mix(radiance,screenVisible*giPassTint,screenWeight);
             }
 #endif
             return max(accumulated+throughput*(radiance+giPassLight),vec3(0.0));
