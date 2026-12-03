@@ -60,6 +60,31 @@ vec3 giBoundHigh32(uint bounds) {
 	return vec3(float(index.x * 4), min(float(y16 * 2) + 0.0625, float(((y16 + 1) >> 1) * 4)), float(index.z * 4));
 }
 
+#ifdef WORLD_SPACE_REFLECTIONS
+const int giQuadClusterOffset = VOXEL_VOLUME_SIZE * 7 + VOXEL_VOLUME_SIZE / 16;
+#elif defined GI_BRICK_TRAVERSAL
+const int giQuadClusterOffset = VOXEL_VOLUME_SIZE * 3 + VOXEL_VOLUME_SIZE / 16;
+#else
+const int giQuadClusterOffset = VOXEL_VOLUME_SIZE * 3;
+#endif
+
+ivec3 giQuadClusterAddress(ivec3 cell, int word) {
+	return ivec3(giQuadClusterOffset + cell.x * 3 + word, cell.yz);
+}
+
+float giQuadClusterEnter(uint bounds, vec3 local, vec3 rayInverse, float start) {
+	if (bounds == 0u) return 1000000.0;
+
+	vec3 boundA = (giBoundLow32(bounds) - 0.01 - local) * rayInverse;
+	vec3 boundB = (giBoundHigh32(bounds) + 0.01 - local) * rayInverse;
+	vec3 boundEnter = min(boundA, boundB);
+	vec3 boundLeave = max(boundA, boundB);
+	float boundExit = min(boundLeave.x, min(boundLeave.y, boundLeave.z));
+	float boundStart = max(boundEnter.x, max(boundEnter.y, boundEnter.z));
+
+	return boundStart > boundExit || boundExit < start ? 1000000.0 : boundStart;
+}
+
 int giQuadHalf(int frame) {
 	#if GI_QUAD_REFRESH > 1
 	return ((frame / GI_QUAD_REFRESH) & 1) * (VOXEL_VOLUME_SIZE == 256 ? 256 : (VOXEL_VOLUME_SIZE == 192 ? 128 : 64));

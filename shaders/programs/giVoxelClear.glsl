@@ -55,6 +55,9 @@ void main() {
 		imageStore(voxel_gi_img, cell, uvec4(0u));
 		imageStore(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz), uvec4(0u));
 		imageStore(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), uvec4(0u));
+		imageStore(voxel_gi_img, giQuadClusterAddress(cell, 0), uvec4(0u));
+		imageStore(voxel_gi_img, giQuadClusterAddress(cell, 1), uvec4(0u));
+		imageStore(voxel_gi_img, giQuadClusterAddress(cell, 2), uvec4(0u));
 		#ifdef WORLD_SPACE_REFLECTIONS
 		imageStore(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE * 3 + cell.x * 3, cell.yz), uvec4(0u));
 		imageStore(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE * 3 + cell.x * 3 + 1, cell.yz), uvec4(0u));

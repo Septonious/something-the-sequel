@@ -191,7 +191,8 @@ void main() {
 	ivec3 low = min(min(pointA, pointB), min(pointC, pointB + spanB));
 	ivec3 high = max(max(pointA, pointB), max(pointC, pointB + spanB));
 	if (facing == ivec3(0) || any(lessThan(low, ivec3(0))) || any(greaterThan(high, ivec3(32)))) return;
-	uint previous = imageAtomicExchange(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz), index + 1u);
+	int upper = int(low.y + high.y >= 32);
+	uint previous = imageAtomicExchange(voxel_gi_img, upper == 0 ? ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz) : giQuadClusterAddress(cell, 0), index + 1u);
 	#if defined GI_BRICK_TRAVERSAL || defined WORLD_SPACE_REFLECTIONS
 	if (previous == 0u && (texelFetch(voxelGiSampler, giBrickAddress(cell >> giBrickShift), 0).r & giBrickBit(cell)) == 0u) imageAtomicOr(voxel_gi_img, giClearMaskAddress(cell >> giBrickShift), giBrickBit(cell));
 	#endif
@@ -214,7 +215,9 @@ void main() {
 	uint yLow = uint(low16 <= 8 ? low16 : (low16 <= 14 ? 8 + ((low16 - 8) >> 1) : low16 - 3));
 	uint yHigh = uint(high16 <= 8 ? high16 : (high16 <= 14 ? 8 + ((high16 - 7) >> 1) : high16 - 3));
 
-	imageAtomicOr(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), (1u << boundLow.x) | (1u << boundHigh.x) | (512u << boundLow.z) | (512u << boundHigh.z) | (262144u << yLow) | (262144u << yHigh));
+	uint boundBits = (1u << boundLow.x) | (1u << boundHigh.x) | (512u << boundLow.z) | (512u << boundHigh.z) | (262144u << yLow) | (262144u << yHigh);
+	imageAtomicOr(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), boundBits);
+	imageAtomicOr(voxel_gi_img, giQuadClusterAddress(cell, 1 + upper), boundBits);
 
 	if (abs(uvSpanA.x) + abs(uvSpanA.y) == 1 && abs(uvSpanB.x) + abs(uvSpanB.y) == 1 && abs(uvSpanA.x) != abs(uvSpanB.x)) {
 		for (int i = 0; i < 8; i++) {

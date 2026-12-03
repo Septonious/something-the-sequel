@@ -95,7 +95,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
 	for (int walks = 0; walks < giTraceSteps; walks++) {
 		bool walk = false;
-		uint walkHead = 0u;
+		uint walkHead = 0u, walkHeadUp = 0u, walkLow = 0u, walkHigh = 0u;
 
 		for (; i < giTraceSteps * 2; i++) {
 			if (i == 0) {
@@ -197,6 +197,9 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 			if (giVoxelNonFull(hitWord)) {
 				uint bounds = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), 0).r;
 				walkHead = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz), 0).r;
+				walkHeadUp = texelFetch(voxelGiSampler, giQuadClusterAddress(cell, 0), 0).r;
+				walkLow = texelFetch(voxelGiSampler, giQuadClusterAddress(cell, 1), 0).r;
+				walkHigh = texelFetch(voxelGiSampler, giQuadClusterAddress(cell, 2), 0).r;
 
 				#if GI_DEBUG == 12
 				if (bounds == 0u) {
@@ -234,58 +237,68 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
 		if (!walk) return false;
 
-		uint node = walkHead;
 		vec3 nearestNormal = vec3(0.0);
 		float nearest = 1000000.0;
+		float enterLow = giQuadClusterEnter(walkLow, local, rayInverse, hitDistance * 32.0 - 0.01);
+		float enterHigh = giQuadClusterEnter(walkHigh, local, rayInverse, hitDistance * 32.0 - 0.01);
+		bool highFirst = enterHigh < enterLow;
 
-		for (int j = 0; j < 128 && node != 0u; j++) {
-			uint index = node - 1u;
-			uvec4 quad = texelFetch(quadPoolSampler, ivec3(index & 63u, (index >> 6u) & 63u, index >> 12u), 0);
+		for (int cluster = 0; cluster < 2; cluster++) {
+			float enter = (cluster == 0) == highFirst ? enterHigh : enterLow;
 
-			node = quad.a & 2097151u;
+			if (enter >= 1000000.0 || enter >= nearest + 0.01) continue;
 
-			uint flags = quad.a >> 21u;
-			bool holes = (flags & 8u) != 0u;
+			uint node = (cluster == 0) == highFirst ? walkHeadUp : walkHead;
 
-			if ((quad.r >> 31u) != 0u && !holes && ((frontFaces >> ((quad.r >> 18u) & 7u)) & 1u) == 0u) continue;
+			for (int j = 0; j < 128 && node != 0u; j++) {
+				uint index = node - 1u;
+				uvec4 quad = texelFetch(quadPoolSampler, ivec3(index & 63u, (index >> 6u) & 63u, index >> 12u), 0);
 
-			vec3 corner = vec3(quad.r & 63u, (quad.r >> 6u) & 63u, (quad.r >> 12u) & 63u);
-			vec3 edgeA = vec3(quad.g & 63u, (quad.g >> 6u) & 63u, (quad.g >> 12u) & 63u) - corner;
+				node = quad.a & 2097151u;
 
-			if ((quad.r >> 31u) != 0u) {
-				uint face = (quad.r >> 18u) & 7u;
-				int axis = int(face >> 1u);
-                if (abs(direction[axis]) < 0.00001) continue;
-                float boxDistance = (corner[axis] - local[axis]) / direction[axis];
-                float cellExit = min(minOf(side), giTraceLimit) * 32.0;
-                if (boxDistance < max(hitDistance * 32.0 - 0.01, 0.001) || boxDistance > cellExit + 0.01 || boxDistance >= nearest) continue;
-                ivec2 plane = ivec2(axis == 0 ? 1 : 0, axis == 2 ? 1 : 2);
-                vec3 boxPoint = (local + direction * boxDistance - corner) / max(edgeA, vec3(0.001));
-                vec2 quadCoord = vec2(boxPoint[plane.x], boxPoint[plane.y]);
-                if (any(lessThan(quadCoord, vec2(-0.0001))) || any(greaterThan(quadCoord, vec2(1.0001)))) continue;
-                if (holes && giQuadOpen(index, flags, clamp(quadCoord, 0.0, 1.0))) continue;
+				uint flags = quad.a >> 21u;
+				bool holes = (flags & 8u) != 0u;
 
-				nearest = boxDistance;
-				nearestNormal = vec3(equal(ivec3(face >> 1u), ivec3(0, 1, 2))) * (float(face & 1u) * 2.0 - 1.0) * (((frontFaces >> face) & 1u) == 0u ? -1.0 : 1.0);
-			} else {
-				vec3 edgeB = vec3(quad.b & 63u, (quad.b >> 6u) & 63u, (quad.b >> 12u) & 63u) - corner;
-				vec3 normal = cross(edgeA, edgeB);
-				float facing = dot(normal, direction);
+				if ((quad.r >> 31u) != 0u && !holes && ((frontFaces >> ((quad.r >> 18u) & 7u)) & 1u) == 0u) continue;
 
-				if (facing >= 0.0) continue;
+				vec3 corner = vec3(quad.r & 63u, (quad.r >> 6u) & 63u, (quad.r >> 12u) & 63u);
+				vec3 edgeA = vec3(quad.g & 63u, (quad.g >> 6u) & 63u, (quad.g >> 12u) & 63u) - corner;
 
-				float quadDistance = dot(normal, corner - local) / facing;
-				vec3 point = local + direction * quadDistance - corner;
-				vec2 quadCoord = vec2(dot(cross(point, edgeB), normal), dot(cross(edgeA, point), normal)) / dot(normal, normal);
+				if ((quad.r >> 31u) != 0u) {
+					uint face = (quad.r >> 18u) & 7u;
+					int axis = int(face >> 1u);
+	                if (abs(direction[axis]) < 0.00001) continue;
+	                float boxDistance = (corner[axis] - local[axis]) / direction[axis];
+	                float cellExit = min(minOf(side), giTraceLimit) * 32.0;
+	                if (boxDistance < max(hitDistance * 32.0 - 0.01, 0.001) || boxDistance > cellExit + 0.01 || boxDistance >= nearest) continue;
+	                ivec2 plane = ivec2(axis == 0 ? 1 : 0, axis == 2 ? 1 : 2);
+	                vec3 boxPoint = (local + direction * boxDistance - corner) / max(edgeA, vec3(0.001));
+	                vec2 quadCoord = vec2(boxPoint[plane.x], boxPoint[plane.y]);
+	                if (any(lessThan(quadCoord, vec2(-0.0001))) || any(greaterThan(quadCoord, vec2(1.0001)))) continue;
+	                if (holes && giQuadOpen(index, flags, clamp(quadCoord, 0.0, 1.0))) continue;
 
-				if (quadDistance < max(hitDistance * 32.0 - 0.01, 0.001) || quadDistance > min(minOf(side), giTraceLimit) * 32.0 + 0.01 || quadDistance >= nearest || clamp(quadCoord, 0.0, 1.0) != quadCoord) continue;
+					nearest = boxDistance;
+					nearestNormal = vec3(equal(ivec3(face >> 1u), ivec3(0, 1, 2))) * (float(face & 1u) * 2.0 - 1.0) * (((frontFaces >> face) & 1u) == 0u ? -1.0 : 1.0);
+				} else {
+					vec3 edgeB = vec3(quad.b & 63u, (quad.b >> 6u) & 63u, (quad.b >> 12u) & 63u) - corner;
+					vec3 normal = cross(edgeA, edgeB);
+					float facing = dot(normal, direction);
 
-				if (holes && giQuadOpen(index, flags, quadCoord)) continue;
+					if (facing >= 0.0) continue;
 
-				nearest = quadDistance;
-				nearestNormal = normal;
+					float quadDistance = dot(normal, corner - local) / facing;
+					vec3 point = local + direction * quadDistance - corner;
+					vec2 quadCoord = vec2(dot(cross(point, edgeB), normal), dot(cross(edgeA, point), normal)) / dot(normal, normal);
+
+					if (quadDistance < max(hitDistance * 32.0 - 0.01, 0.001) || quadDistance > min(minOf(side), giTraceLimit) * 32.0 + 0.01 || quadDistance >= nearest || clamp(quadCoord, 0.0, 1.0) != quadCoord) continue;
+
+					if (holes && giQuadOpen(index, flags, quadCoord)) continue;
+
+					nearest = quadDistance;
+					nearestNormal = normal;
+				}
+
 			}
-
 		}
 
 		if (nearestNormal != vec3(0.0) && nearest <= giTraceLimit * 32.0) {
