@@ -345,11 +345,13 @@ float giBlockVisibility(vec3 origin) {
 
 		if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, gridSize)) || distance(clamp(origin, vec3(cell) * 16.0, vec3(cell) * 16.0 + 16.0), origin) >= 16.0) continue;
 
+		uint nextData = texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 1, cell.yz), 0).r;
 		uint count = giLampCount(cell);
 		uint stored = min(count, 15u);
 
 		for (uint slot = 0u; slot < stored; slot++) {
-			uint data = texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 1 + int(slot), cell.yz), 0).r;
+			uint data = nextData;
+			nextData = texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 2 + int(slot), cell.yz), 0).r;
 			vec3 candidate = vec3(giLampPosition(data)) + 0.5;
 			vec3 toLight = candidate - origin;
 			float lightDistance = length(toLight);
@@ -460,14 +462,17 @@ float giLampPick(vec3 origin, vec3 normal, out ivec3 lampCell, out uint activeCe
 
 		if (!giLampGridInRange(cell, gridSize, origin, normal)) continue;
 
+		uint nextData = texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 1, cell.yz), 0).r;
 		uint stored = min(giLampCount(cell), 15u);
 
 		if (stored == 0u) continue;
 		activeCells |= 1u << uint(i);
 
 		for (uint slot = 0u; slot < stored; slot++) {
+			uint data = nextData;
+			nextData = texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 2 + int(slot), cell.yz), 0).r;
 			vec3 lampCentre;
-			float weight = giLampWeight(origin, normal, texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 1 + int(slot), cell.yz), 0).r, lampCentre);
+			float weight = giLampWeight(origin, normal, data, lampCentre);
 
 			total += weight;
 
@@ -493,11 +498,14 @@ vec2 giLampDensity(vec3 origin, vec3 normal, vec3 directionA, vec3 directionB, i
 		activeCells &= activeCells - 1u;
 		ivec3 cell = gridCell + ivec3(i % 3, (i / 3) % 3, i / 9) - 1;
 
+		uint nextData = texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 1, cell.yz), 0).r;
 		uint stored = min(giLampCount(cell), 15u);
 
 		for (uint slot = 0u; slot < stored; slot++) {
+			uint data = nextData;
+			nextData = texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 2 + int(slot), cell.yz), 0).r;
 			vec3 lampCentre;
-			float weight = giLampWeight(origin, normal, texelFetch(lightGridSampler, ivec3(cell.x * GI_LIGHT_STRIDE + 1 + int(slot), cell.yz), 0).r, lampCentre);
+			float weight = giLampWeight(origin, normal, data, lampCentre);
 
 			if (weight <= 0.0) continue;
 
@@ -552,6 +560,12 @@ float giReflectionEmission(int id, vec3 albedo) {
 #endif
 
 vec3 giHitRadianceWithAlbedo(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, vec3 lightDirection, float sunBounce, vec3 albedo) {
+	vec4 floodfill = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, giHitOwner, 0) : texelFetch(floodfillSampler, giHitOwner, 0);
+	#ifdef GENERATED_REFLECTION_TRACE
+    vec4 cached = giReflectionCache(hitCell, hitFace, hitPos, hitWord);
+    #else
+    vec4 cached = giCacheFetch(hitCell + hitFace);
+    #endif
 	vec3 faceNormal = dot(giHitNormal, giHitNormal) > 0.5 ? giHitNormal : vec3(hitFace);
 	float skyLight = giVoxelSkyLight(hitWord);
 	#ifdef GENERATED_REFLECTION_TRACE
@@ -584,14 +598,8 @@ vec3 giHitRadianceWithAlbedo(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hit
 	float vanillaDiffuse = (0.25 * faceNormal.y + 0.75) + (0.667 - abs(faceNormal.x)) * (1.0 - abs(faceNormal.y)) * 0.15;
 	      vanillaDiffuse *= vanillaDiffuse;
 
-	vec4 floodfill = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, giHitOwner, 0) : texelFetch(floodfillSampler, giHitOwner, 0);
 	vec3 blockLight = floodfill.a > 1.5 && (floodfill.a < 199.5 || floodfill.a > 216.5) ? pow(floodfill.rgb, vec3(1.0 / FLOODFILL_RADIUS)) * FLOODFILL_BRIGHTNESS * (giVoxelNonFull(hitWord) ? 10.0 : 2.0) : vec3(0.0);
 
-	#ifdef GENERATED_REFLECTION_TRACE
-    vec4 cached = giReflectionCache(hitCell, hitFace, hitPos, hitWord);
-    #else
-    vec4 cached = giCacheFetch(hitCell + hitFace);
-    #endif
     if (any(isnan(cached)) || any(isinf(cached))) cached = vec4(0.0, 0.0, 0.0, -1.0);
     cached = clamp(cached, vec4(0.0, 0.0, 0.0, -1.0), vec4(64.0, 64.0, 64.0, 1.0));
 	#ifdef GENERATED_REFLECTION_TRACE
