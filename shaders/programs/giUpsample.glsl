@@ -53,8 +53,13 @@ void main() {
     vec3 giView = giToView(vec3(texCoord, z0));
     float giFade = giVolumeWeight(worldToVoxel(ToWorld(giView)));
     vec4 gi = vec4(0.0);
+    bool shaded = z0 > 0.56 && z0 < 1.0;
 
-    if (z0 > 0.56 && z0 < 1.0 && giFade > 0.0) {
+    #ifndef GI_SCREEN_TRACE
+    shaded = shaded && giFade > 0.0;
+    #endif
+
+    if (shaded) {
         vec4 meta=texelFetch(colortex11,pixel,0);
         bool thin;
         #ifdef GI_MATERIAL_NORMALS

@@ -522,6 +522,8 @@ option.GI_DYNAMIC_LIGHTS=Dynamic Emissive Items
 option.GI_DYNAMIC_LIGHTS.comment=Current-frame screen-space light paths from actual emissive item pixels. No dynamic voxel grid or accumulated light trails.
 option.GI_FIREWORK_LIGHTS=Firework Particle Lights
 option.GI_FIREWORK_LIGHTS.comment=Colored fullbright particles and selected IPBR sparks emit via current-frame traced light connections. Particle type and rocket explosion NBT colors are not exposed.
+option.GI_SCREEN_TRACE=Screen-Space Tracing
+option.GI_SCREEN_TRACE.comment=Rays check what is on screen for about a block before the voxel trace, so players, mobs and other things the voxel world does not hold block and reflect light.
 
 option.GI_SKY_INTENSITY=Skylight GI Intensity
 option.GI_SKY_INTENSITY.comment=Scales indirect sky illumination independently of colored emitters.

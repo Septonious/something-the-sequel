@@ -16,8 +16,11 @@ uniform sampler2D depthtex0;
 uniform sampler2D depthtex2;
 #define GI_SCENE_DEPTH depthtex2
 uniform sampler2D colortex11;
-#ifdef GI_MATERIAL_NORMALS
+#if defined GI_MATERIAL_NORMALS || defined GI_SCREEN_TRACE
 uniform sampler2D colortex9;
+#endif
+#ifdef GI_SCREEN_TRACE
+uniform sampler2D colortex0, colortex13;
 #endif
 uniform sampler2D colortex14;
 uniform sampler2D colortex15;
@@ -78,6 +81,7 @@ uniform float frameTimeCounter;
 #include "/lib/vx/giTrace.glsl"
 #define GI_VOXEL_NORMALS
 #include "/lib/vx/giNormal.glsl"
+#include "/lib/lighting/opaqueMaterial.glsl"
 #include "/lib/vx/giSpiral.glsl"
 #include "/lib/vx/giHistoryReconstruct.glsl"
 #include "/lib/vx/giWorldHistory.glsl"
@@ -187,6 +191,108 @@ ivec3 giPointCell(vec4 point) {
 
 #endif
 
+vec4 giScreenTrace(vec3 viewPos, vec3 viewNormal, vec3 viewDirection, float fade) {
+    #ifdef GI_SCREEN_TRACE
+    vec2 viewScale = vec2(gbufferProjectionInverse[0].x, gbufferProjectionInverse[1].y);
+    ivec2 sceneSize = textureSize(depthtex0, 0);
+    float reach = min(0.025 - viewPos.z * 0.0005, -viewPos.z * 0.015);
+    float jitter = giRandom();
+    bool found = false;
+    vec2 rayCoord = vec2(0.0);
+    float sceneDepth = 0.0;
+    vec3 scenePos = vec3(0.0);
+    vec3 toScene = vec3(0.0);
+
+    for (int i = 0; i < 6; i++) {
+        float travel = (float(i) + jitter) * (float(i) + jitter) * reach;
+        vec3 rayPos = viewPos + viewDirection * travel;
+
+        if (rayPos.z > -0.05) break;
+
+        rayCoord = rayPos.xy / (-rayPos.z * viewScale) * 0.5 + 0.5 + giJitterUV(frameCounter);
+
+        if (clamp(rayCoord, 0.0, 1.0) != rayCoord) break;
+
+        sceneDepth = texture2D(GI_SCENE_DEPTH, rayCoord).r;
+
+        if (sceneDepth < 0.56 || sceneDepth >= 1.0) continue;
+
+        scenePos = giToView(vec3(rayCoord, sceneDepth));
+        toScene = scenePos - viewPos;
+
+        float behind = scenePos.z - rayPos.z;
+        float alongRay = dot(toScene, viewDirection);
+        vec3 offRay = toScene - viewDirection * alongRay;
+        float thickness = max(0.025, -scenePos.z * viewScale.y * 3.0 / float(sceneSize.y));
+
+        if (alongRay <= 0.0 || dot(toScene, viewNormal) < 0.005 - viewPos.z * 0.002 || dot(offRay, offRay) > thickness * thickness || behind > reach * 13.0) continue;
+
+        found = true;
+
+        break;
+    }
+
+    if (found) {
+        ivec2 scenePixel = min(ivec2(rayCoord * vec2(sceneSize)), sceneSize - 1);
+        vec4 sceneNormals = texelFetch(colortex9, scenePixel, 0);
+        ivec3 sceneCell = ivec3(floor(worldToVoxel(ToWorld(scenePos + viewDirection * 0.02))));
+        vec3 scenePoint = worldToVoxel(ToWorld(scenePos));
+        float sceneReach = 0.03 - scenePos.z * viewScale.y * 3.0 / float(sceneSize.y);
+        vec3 sceneSide = (step(0.5, fract(scenePoint)) * 2.0 - 1.0) * sceneReach;
+        bool rejected = texture2D(depthtex0, rayCoord).r < sceneDepth || !materialIsOpaque(sceneNormals) || giCellEmits(sceneCell, giLampLight(sceneCell));
+        bool voxelized = false;
+        bvec3 varies = notEqual(floor(scenePoint), floor(scenePoint + sceneSide));
+        int probeMask = int(varies.x) | (int(varies.y) << 1) | (int(varies.z) << 2);
+
+        for (int i = 0; i < 8 && !rejected && !voxelized; i++) {
+            if ((i & ~probeMask) != 0) continue;
+
+            ivec3 probe = ivec3(floor(scenePoint + sceneSide * vec3(i & 1, (i >> 1) & 1, i >> 2)));
+
+            if (any(lessThan(probe, ivec3(0))) || any(greaterThanEqual(probe, ivec3(voxelVolumeSize)))) continue;
+
+            uint probeWord = texelFetch(voxelGiSampler, probe, 0).r;
+            vec3 probeLow = vec3(probe);
+            vec3 probeHigh = probeLow + 1.0;
+
+            if (probeWord == 0u || giVoxelSeeThrough(probeWord) || giVoxelPlant(probeWord)) continue;
+
+            if (giVoxelNonFull(probeWord)) {
+                uint bounds = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + probe.x * 2 + 1, probe.yz), 0).r;
+
+                if (bounds == 0u) continue;
+
+                probeHigh = probeLow + vec3(giBoundHigh8(bounds)) * 0.125;
+                probeLow += vec3(giBoundLow8(bounds)) * 0.125;
+            }
+
+            if (all(greaterThan(scenePoint, probeLow - sceneReach)) && all(lessThan(scenePoint, probeHigh + sceneReach))) voxelized = true;
+        }
+
+        if (!rejected && !(voxelized && giRandom() < fade)) {
+            vec3 sceneNormal = materialSafeNormal(mat3(gbufferModelViewInverse) * pbrOctDecode(vec2(sceneNormals.b, -1.0 - sceneNormals.a)));
+            vec3 sceneAlbedo = pow(max(texelFetch(colortex0, scenePixel, 0).rgb, vec3(0.0)), vec3(2.2));
+            vec4 sceneMeta = texelFetch(colortex11, scenePixel, 0);
+
+            giHitNormal = sceneNormal;
+
+            vec3 radiance = giSurfaceRadiance(ivec3(floor(scenePoint + sceneNormal * 0.5)), ivec3(0), scenePoint, 0u, texelFetch(colortex13, scenePixel, 0).g, vec4(0.0), mat3(gbufferModelViewInverse) * lightVec, GI_SUN_BOUNCE, sceneAlbedo);
+
+            if (!giIsMovingEmitter(sceneMeta.r) && giEmissionValid(sceneMeta.a)) {
+                vec3 emission = giUnpackEmission(sceneMeta.a);
+
+                radiance += emission;
+                giHitBlockLuminance += dot(emission, vec3(0.2126, 0.7152, 0.0722));
+            }
+
+            return vec4(radiance, length(toScene));
+        }
+    }
+    #endif
+
+    return vec4(0.0, 0.0, 0.0, -1.0);
+}
+
 // Project a verified world hit; a visible texel may refine radiance, never visibility.
 vec3 giVisibleEmission(vec3 hitPos, ivec3 hitFace, vec3 radiance) {
     #if defined GI_PIXEL_EMISSION && (defined GENERATED_EMISSION || defined GI_LABPBR_EMISSION)
@@ -240,13 +346,15 @@ vec3 giVisibleEmission(vec3 hitPos, ivec3 hitFace, vec3 radiance) {
 }
 
 vec4 giSceneRadiance(vec3 viewPos, vec3 worldNormal, vec3 origin, vec3 direction, float fade) {
-    if (fade <= 0.0) return vec4(0.0,0.0,0.0,1.0);
     giPassLight = vec3(0.0); giPassTint = vec3(1.0); giHitLamp = false; giHitBlockLuminance = 0.0;
+    vec4 screenHit = giScreenTrace(viewPos, mat3(gbufferModelView) * worldNormal, mat3(gbufferModelView) * direction, fade);
+    if (screenHit.a >= 0.0) return vec4(screenHit.rgb, 0.0);
+    if (fade <= 0.0) return vec4(0.0,0.0,0.0,1.0);
     ivec3 cell, face; uint word; float d;
-    if (!giTrace(origin, direction, ivec3(-1), cell, face, d, word)) return vec4(giPassLight,1.0);
+    if (!giTrace(origin, direction, ivec3(-1), cell, face, d, word)) return mix(vec4(0.0,0.0,0.0,1.0), vec4(giPassLight,1.0), fade);
     vec3 point = origin + direction*d;
     vec3 radiance = giHitRadiance(cell,face,point,word,mat3(gbufferModelViewInverse)*lightVec,GI_SUN_BOUNCE);
-    return vec4(giVisibleEmission(point,face,radiance)+giPassLight,0.0);
+    return mix(vec4(0.0,0.0,0.0,1.0), vec4(giVisibleEmission(point,face,radiance)+giPassLight,0.0), fade);
 }
 
 vec3 giGuideFaces(vec3 origin, vec3 low, vec3 high) {
@@ -499,9 +607,13 @@ void main() {
     ivec2 farRead = ivec2(0, farSize.y) - farWrite;
     bool inVolume = isInsideVoxelVolume(voxelPos);
     bool traced = z0 > 0.56 && z0 < 1.0;
+    #ifdef GI_SCREEN_TRACE
+    float giFade = giVolumeWeight(voxelPos);
+    #else
     float giFade = float(isInsideVoxelVolume(worldToVoxel(worldPos)));
 
     traced = traced && inVolume;
+    #endif
 
     if (traced && !handCovered && giIsTransientSurface(texture2D(colortex11, coord).r)) {
         ivec2 carrySize = textureSize(colortex15, 0);
@@ -1605,10 +1717,16 @@ void main() {
         giPassTint = vec3(1.0);
         giHitLamp = false;
         giHitBlockLuminance = 0.0;
-        bool hit = false;
+        vec4 screenHit = sampleWeight > 0.0 && !(foliage && giFade > 0.99) ? giScreenTrace(viewPos, mat3(gbufferModelView) * worldNormal, mat3(gbufferModelView) * direction, giFade) : vec4(0.0, 0.0, 0.0, -1.0);
+        bool hit = screenHit.a >= 0.0;
         bool ownerLamp = false;
 
-        if (sampleWeight > 0.0 && giTrace(origin, direction, ivec3(-1), hitCell, hitFace, hitDistance, hitWord)) {
+        if (hit) {
+            gi = vec4(screenHit.rgb, 0.0);
+            blockLuminance = giHitBlockLuminance;
+            hitDistance = screenHit.a;
+            inverseHitDistance = 1.0 / (hitDistance + 0.25);
+        } else if (sampleWeight > 0.0 && giTrace(origin, direction, ivec3(-1), hitCell, hitFace, hitDistance, hitWord)) {
             hit = true;
             vec3 hitPoint = origin + direction * hitDistance;
             vec3 hitRadiance = giHitRadiance(hitCell, hitFace, hitPoint, hitWord, mat3(gbufferModelViewInverse) * lightVec, GI_SUN_BOUNCE);
@@ -1643,7 +1761,7 @@ void main() {
         // emitter; cosine hits on other geometry remain valid. Lamp paths to the
         // wrong owner still contribute zero. This avoids dropping useful cosine
         // hits and preserves the previous estimator for stochastic/outer lists.
-        if (exactSparse && !lampTurn && hit && sampleWeight > 0.0) {
+        if (exactSparse && !lampTurn && hit && screenHit.a < 0.0 && sampleWeight > 0.0) {
             uint ownerKey=uint(giHitOwner.x)|(uint(giHitOwner.y)<<10u)|(uint(giHitOwner.z)<<20u);
             for(int j=0;j<exactCount;++j) if(exactCells[j]==ownerKey) {
                 vec3 lo,hi; uint word;
@@ -1693,7 +1811,7 @@ void main() {
         float tracedShare = giCosinePdf(worldNormal, direction);
         float checkValue = checkPhase == 1 && checkCount > 0.0 ? 4.0 + checkSum / checkCount : 0.0;
 
-        if (checkTurn && !(hit && giVoxelLeaves(hitWord)) && !(restoreTurn && hit && (ownPoint.a > 6.5 || hitDistance < distance(ownPoint.xyz, origin) - 0.02 - 0.01 * hitDistance))) checkValue = (restoreTurn ? 7.0 : 1.0) + clamp(radiance / ownState.r, 0.0, restoreTurn ? 1.0 : 2.0);
+        if (checkTurn && screenHit.a < 0.0 && !(hit && giVoxelLeaves(hitWord)) && !(restoreTurn && hit && (ownPoint.a > 6.5 || hitDistance < distance(ownPoint.xyz, origin) - 0.02 - 0.01 * hitDistance))) checkValue = (restoreTurn ? 7.0 : 1.0) + clamp(radiance / ownState.r, 0.0, restoreTurn ? 1.0 : 2.0);
 
         if (restoreTurn) {
             candidateWeight = 0.0;

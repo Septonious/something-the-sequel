@@ -559,15 +559,13 @@ float giReflectionEmission(int id, vec3 albedo) {
 #include "/lib/vx/giApply.glsl"
 #endif
 
-vec3 giHitRadianceWithAlbedo(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, vec3 lightDirection, float sunBounce, vec3 albedo) {
-	vec4 floodfill = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, giHitOwner, 0) : texelFetch(floodfillSampler, giHitOwner, 0);
+vec3 giSurfaceRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, float skyLight, vec4 floodfill, vec3 lightDirection, float sunBounce, vec3 albedo) {
 	#ifdef GENERATED_REFLECTION_TRACE
     vec4 cached = giReflectionCache(hitCell, hitFace, hitPos, hitWord);
     #else
     vec4 cached = giCacheFetch(hitCell + hitFace);
     #endif
 	vec3 faceNormal = dot(giHitNormal, giHitNormal) > 0.5 ? giHitNormal : vec3(hitFace);
-	float skyLight = giVoxelSkyLight(hitWord);
 	#ifdef GENERATED_REFLECTION_TRACE
 	if (!giVoxelNonFull(hitWord) && isInsideVoxelVolume(vec3(giHitOwner)) && abs(hitFace.x)+abs(hitFace.y)+abs(hitFace.z)==1) {
         uint shift = giFaceLightShift(hitFace);
@@ -642,6 +640,12 @@ vec3 giHitRadianceWithAlbedo(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hit
     #else
     return (surface * (lighting - blockLight) + source) * giPassTint;
     #endif
+}
+
+vec3 giHitRadianceWithAlbedo(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, vec3 lightDirection, float sunBounce, vec3 albedo) {
+	vec4 floodfill = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, giHitOwner, 0) : texelFetch(floodfillSampler, giHitOwner, 0);
+
+    return giSurfaceRadiance(hitCell, hitFace, hitPos, hitWord, giVoxelSkyLight(hitWord), floodfill, lightDirection, sunBounce, albedo);
 }
 
 vec3 giHitRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, vec3 lightDirection, float sunBounce) {

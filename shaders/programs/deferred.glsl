@@ -388,7 +388,15 @@ void main() {
 		vec3 receptor = resolvedReceptor.rgb;
 		     receptor *= receptor;
 		float giFade = giVolumeWeight(worldToVoxel(surfaceWorld));
+        #ifdef GI_SCREEN_TRACE
+        bool giInside = true;
+        float giWeight = 1.0;
+        float giSkyFade = giFade;
+        #else
         bool giInside = giFade > 0.0;
+        float giWeight = giFade;
+        float giSkyFade = 1.0;
+        #endif
 
 		#if GI_DEBUG == 7
 		if (texCoord.x > 0.5) receptor = vec3(0.0);
@@ -408,14 +416,14 @@ void main() {
 
 			float receptorWeight = max(1.0 - surfaceMeta.b * giScreenShadow - (1.0 - float(surfaceMeta.r > 0.5) * 0.35) * giOcclusion, 0.0);
 			float lightWeight = max(1.0 - (1.0 - float(surfaceMeta.r > 0.5) * 0.35) * giOcclusion, 0.0);
-            vec3 giDelta = giAmbientDelta(gi, surfaceMeta.g, 1.0, viewPos);
+            vec3 giDelta = giAmbientDelta(gi, surfaceMeta.g, giSkyFade, viewPos);
 
 			#if GI_DEBUG == 8
 			linearColor = pow(max(vec3(gi.a),vec3(0.0)),vec3(2.2));
 			#elif GI_DEBUG == 9
 			linearColor = max(gi.rgb,vec3(0.0));
 			#else
-			linearColor = max(linearColor + giFade * (receptor * receptorWeight * giDelta + receptor * (lightWeight - receptorWeight) * gi.rgb * GI_STRENGTH),vec3(0.0));
+			linearColor = max(linearColor + giWeight * (receptor * receptorWeight * giDelta + receptor * (lightWeight - receptorWeight) * gi.rgb * GI_STRENGTH),vec3(0.0));
 			#endif
 		}
 		#endif
