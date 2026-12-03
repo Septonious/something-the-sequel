@@ -5,6 +5,7 @@ const ivec3 workGroups = ivec3(1, 1, 1);
 #include "/lib/vx/giMovingPixels.glsl"
 #define GI_MOVING_ACCESS
 #include "/lib/vx/giMovingBuffer.glsl"
+#include "/lib/vx/giMovingSeen.glsl"
 shared float prefix[64];
 shared float totalFlux;
 // CDF over contiguous groups of tiles, followed by exact selection within a tile.
@@ -45,6 +46,14 @@ void main() {
 #if defined GI && defined GI_DYNAMIC_LIGHTS
     ivec2 base=textureSize(depthtex0,0), tiles=giMovingTileSize(base);
     int lane=int(gl_LocalInvocationIndex), count=tiles.x*tiles.y, chunk=(count+63)/64;
+    bool seen=giMovingSeen!=0u;
+    barrier();
+    if(lane==0) giMovingSeen=0u;
+    if(!seen) {
+        if(lane==0) movingHeader=vec4(0.0);
+        if(lane<giMovingSamples) { movingRecords[lane*2]=vec4(0.0); movingRecords[lane*2+1]=vec4(0.0); }
+        return;
+    }
     float sum=0.0;
     for(int i=lane*chunk; i<min((lane+1)*chunk,count); ++i) sum+=movingWeights[i];
     prefix[lane]=sum;

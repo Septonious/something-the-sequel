@@ -259,6 +259,10 @@ attribute vec4 mc_Entity;
 #ifdef TAA
 #include "/lib/antialiasing/jitter.glsl"
 #endif
+#if defined GI && defined GI_DYNAMIC_LIGHTS
+uniform int entityId;
+#include "/lib/vx/giMovingSeen.glsl"
+#endif
 
 // Main //
 void main() {
@@ -275,6 +279,11 @@ void main() {
 	vec4 position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex;
     #if defined GI && defined GI_DYNAMIC_LIGHTS
     dynamicEntityViewPos = (gl_ModelViewMatrix*gl_Vertex).xyz;
+    if ((entityId == 112
+        #ifdef GI_FIREWORK_LIGHTS
+        || entityId == 113
+        #endif
+        ) && giMovingSeen == 0u) giMovingSeen = 1u;
     #endif
 
 	gl_Position = gl_ProjectionMatrix * gbufferModelView * position;

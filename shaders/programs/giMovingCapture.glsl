@@ -5,6 +5,7 @@ const vec2 workGroupsRender = vec2(1.0, 1.0);
 #include "/lib/vx/giMovingPixels.glsl"
 #define GI_MOVING_ACCESS
 #include "/lib/vx/giMovingBuffer.glsl"
+#include "/lib/vx/giMovingSeen.glsl"
 shared float tileFlux[256];
 #endif
 void main() {
@@ -12,6 +13,10 @@ void main() {
     ivec2 base = textureSize(depthtex0, 0), tiles = giMovingTileSize(base);
     ivec2 tile = ivec2(gl_WorkGroupID.xy), lo, hi;
     if (any(greaterThanEqual(tile, tiles))) return; // uniform within workgroup
+    if (giMovingSeen == 0u) {
+        if (gl_LocalInvocationIndex == 0u) movingWeights[tile.x + tile.y * tiles.x] = 0.0;
+        return;
+    }
     giMovingTileBounds(tile, base, tiles, lo, hi);
     float sum = 0.0;
     // Exact partition, including the final odd-size row or column.

@@ -188,6 +188,10 @@ out vec3 particleViewPos;
 // Attributes //
 attribute vec4 mc_Entity;
 
+#if defined GI && defined GI_DYNAMIC_LIGHTS && defined GI_FIREWORK_LIGHTS && defined GI_PARTICLE_LATE
+#include "/lib/vx/giMovingSeen.glsl"
+#endif
+
 // Main //
 void main() {
 	texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
@@ -201,6 +205,9 @@ void main() {
 
     #ifdef GI_PARTICLE_PASS
     particleViewPos = (gl_ModelViewMatrix * gl_Vertex).xyz;
+    #endif
+    #if defined GI && defined GI_DYNAMIC_LIGHTS && defined GI_FIREWORK_LIGHTS && defined GI_PARTICLE_LATE
+    if (giMovingSeen == 0u) giMovingSeen = 1u;
     #endif
 	gl_Position = ftransform();
 }
