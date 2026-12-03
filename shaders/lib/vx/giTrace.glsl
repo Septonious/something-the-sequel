@@ -125,6 +125,9 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
 			if (cell == targetCell || hitDistance > giTraceLimit || any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) return false;
 
+            #ifndef GI_BRICK_TRAVERSAL
+            if (cellWord == 0u) continue;
+            #endif
 			// Numerical corner ties must not introduce tiny phantom blockers.
             if (minOf(side) <= hitDistance + 0.00001) continue;
 			#ifdef GI_BRICK_TRAVERSAL
