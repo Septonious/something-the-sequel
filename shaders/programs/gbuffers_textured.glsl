@@ -73,6 +73,7 @@ uniform mat4 shadowModelView;
 #endif
 #if defined GI && defined GI_DYNAMIC_LIGHTS && defined GI_FIREWORK_LIGHTS && defined GI_PARTICLE_LATE
 #include "/lib/vx/giMovingEmission.glsl"
+#include "/lib/vx/giMovingSeen.glsl"
 #endif
 #if defined GI && defined GI_FIREWORK_LIGHTS && defined GI_PARTICLE_LATE
 #include "/lib/vx/giParticleEmission.glsl"
@@ -143,7 +144,9 @@ void main() {
     #ifdef GI
     /* RENDERTARGETS: 0,11 */
     #if defined GI_DYNAMIC_LIGHTS && defined GI_FIREWORK_LIGHTS
-    gl_FragData[1] = vec4(1.0, giPackMovingDepth(gl_FragCoord.z), giPackMovingEmission(giEmission * albedo.a));
+    float movingEmission = giPackMovingEmission(giEmission * albedo.a);
+    if (movingEmission > 0.0 && giMovingSeen == 0u) giMovingSeen = 1u;
+    gl_FragData[1] = vec4(1.0, giPackMovingDepth(gl_FragCoord.z), movingEmission);
     #else
     gl_FragData[1] = vec4(1.0,0.0,0.0,0.0);
     #endif
@@ -188,10 +191,6 @@ out vec3 particleViewPos;
 // Attributes //
 attribute vec4 mc_Entity;
 
-#if defined GI && defined GI_DYNAMIC_LIGHTS && defined GI_FIREWORK_LIGHTS && defined GI_PARTICLE_LATE
-#include "/lib/vx/giMovingSeen.glsl"
-#endif
-
 // Main //
 void main() {
 	texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
@@ -205,9 +204,6 @@ void main() {
 
     #ifdef GI_PARTICLE_PASS
     particleViewPos = (gl_ModelViewMatrix * gl_Vertex).xyz;
-    #endif
-    #if defined GI && defined GI_DYNAMIC_LIGHTS && defined GI_FIREWORK_LIGHTS && defined GI_PARTICLE_LATE
-    if (giMovingSeen == 0u) giMovingSeen = 1u;
     #endif
 	gl_Position = ftransform();
 }
