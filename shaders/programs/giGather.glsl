@@ -1281,7 +1281,7 @@ void main() {
         vec3 lampLow = vec3(0.0);
         vec3 lampHigh = vec3(0.0);
         bool exactSparse = false;
-        ivec3 exactCells[8];
+        uint exactCells[8];
         float exactWeights[8];
         int exactCount = 0;
         int exactGuides = 0;
@@ -1350,6 +1350,13 @@ void main() {
             #ifdef GI_LAMP_MASK
             bool masked = giLampMaskAvailable(gridCell);
             uint inner = masked ? giLampInnerMask(gridCell) & 0x07ffffffu : 0x07ffffffu;
+            #if defined GI_PHASE_LAMP_MASK && defined GI_REUSE
+            uint outerAll = 0u;
+            if (masked) for(int k=1;k<=4;++k) outerAll |= texelFetch(lightGridSampler,giLampMaskAddress(gridCell,k),0).r;
+            bool exactKeep = masked && outerAll == 0u;
+            #else
+            const bool exactKeep = false;
+            #endif
             #ifdef GI_PHASE_LAMP_MASK
             uint outerBits = masked ? giLampPhaseMask(gridCell, outerTurn) : 0x3ffffu;
             while (inner != 0u || outerBits != 0u) {
@@ -1365,6 +1372,7 @@ void main() {
                 else { i = nextOuter++; }
             #endif
             #else
+            const bool exactKeep = false;
             for (int i = 0; i < 45; i++) {
             #endif
                 int outer = outerTurn + (i - 27) * 7;
@@ -1407,9 +1415,9 @@ void main() {
                         float drawnTarget = giLampTarget(drawnCell, origin, drawnTotal, drawnWord, drawnLight);
                         // Stable order, weighted by receiver cosine. A positive floor
                         // keeps support for partially visible/grazing emitter faces.
-                        if (drawnTarget > 0.0) {
+                        if (exactKeep && drawnTarget > 0.0) {
                             float targetWeight=drawnTarget*max(dot(worldNormal,normalize(vec3(drawnCell)+0.5-origin)),0.10);
-                            exactCells[exactCount]=drawnCell; exactWeights[exactCount]=targetWeight;
+                            exactCells[exactCount]=data & 0x3fffffffu; exactWeights[exactCount]=targetWeight;
                             exactCount++; exactSum+=targetWeight;
                         }
                         if (guided >= 0) continue;
@@ -1441,8 +1449,6 @@ void main() {
                 if(lampTarget0>0.0) required |= 1;
                 if(lampTarget1>0.0) required |= 2;
                 if(lampTarget2>0.0) required |= 4;
-                uint outerAll=0u;
-                for(int k=1;k<=4;++k) outerAll |= texelFetch(lightGridSampler,giLampMaskAddress(gridCell,k),0).r;
                 exactSparse = (exactGuides & required)==required && outerAll==0u;
                 if (exactSparse) {
                     uint savedSeed = giSeed;
@@ -1453,7 +1459,7 @@ void main() {
                     float pick=sparsePoint.w*exactSum;
                     int selected=exactCount-1;
                     for(int j=0;j<exactCount;++j) { if(pick<exactWeights[j]) {selected=j;break;} pick-=exactWeights[j]; }
-                    lampCell=exactCells[selected]; lampTarget=exactWeights[selected]; lampSum=exactSum;
+                    lampCell=ivec3(giLampPosition(exactCells[selected])); lampTarget=exactWeights[selected]; lampSum=exactSum;
                     uint word; lampBoxTotal=giGuideBox(lampCell,origin,worldNormal,lampLow,lampHigh,word);
                     point=sparsePoint.xy;
                 }
@@ -1638,7 +1644,8 @@ void main() {
         // wrong owner still contribute zero. This avoids dropping useful cosine
         // hits and preserves the previous estimator for stochastic/outer lists.
         if (exactSparse && !lampTurn && hit && sampleWeight > 0.0) {
-            for(int j=0;j<exactCount;++j) if(exactCells[j]==giHitOwner) {
+            uint ownerKey=uint(giHitOwner.x)|(uint(giHitOwner.y)<<10u)|(uint(giHitOwner.z)<<20u);
+            for(int j=0;j<exactCount;++j) if(exactCells[j]==ownerKey) {
                 vec3 lo,hi; uint word;
                 float total=giGuideBox(giHitOwner,origin,worldNormal,lo,hi,word);
                 float cosPdf=giCosinePdf(worldNormal,direction);
