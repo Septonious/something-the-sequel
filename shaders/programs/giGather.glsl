@@ -631,7 +631,8 @@ void giGatherStore(ivec2 pixel, vec4 light, vec4 surface) {
 }
 
 void main() {
-    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    uint lane = gl_LocalInvocationIndex & 31u, warp = gl_LocalInvocationIndex >> 5u;
+    ivec2 pixel = ivec2(gl_WorkGroupID.xy * gl_WorkGroupSize.xy) + ivec2((warp & 1u) * 8u + (lane & 7u), (warp >> 1u) * 4u + (lane >> 3u));
 
     if (any(greaterThanEqual(pixel, textureSize(colortex14, 0)))) return;
 
