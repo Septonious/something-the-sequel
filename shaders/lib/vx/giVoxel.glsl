@@ -255,6 +255,7 @@ void updateVoxelGi(int blockId, float skyLight) {
 
 	#ifdef WORLD_SPACE_REFLECTIONS
 	if (corner && !entityModel) {
+		if (word == 0u) imageAtomicOr(voxel_gi_img, giClearMaskAddress(cell >> giBrickShift), giBrickBit(cell));
 		vec2 atlasSize = vec2(textureSize(tex, 0));
 		uvec2 spriteLow = min(uvec2(min(gl_MultiTexCoord0.xy, mc_midTexCoord.xy * 2.0 - gl_MultiTexCoord0.xy) * atlasSize + 0.5), uvec2(8191u));
 		uint spriteSize = uint(abs(mc_midTexCoord.x - gl_MultiTexCoord0.x) * 2.0 * atlasSize.x + 0.5);

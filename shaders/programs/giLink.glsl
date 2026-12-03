@@ -1,5 +1,8 @@
 #include "/lib/common.glsl"
 #include "/lib/vx/giVoxel.glsl"
+#if defined GI_BRICK_TRAVERSAL || defined WORLD_SPACE_REFLECTIONS
+#include "/lib/vx/giBrick.glsl"
+#endif
 
 layout (local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
 
@@ -12,6 +15,9 @@ const ivec3 workGroups = ivec3(8, 8, 8);
 #endif
 
 uniform usampler3D quadHashSampler;
+#if defined GI_BRICK_TRAVERSAL || defined WORLD_SPACE_REFLECTIONS
+uniform usampler3D voxelGiSampler;
+#endif
 
 layout(r32ui) uniform uimage3D voxel_gi_img;
 layout(r32ui) uniform uimage3D light_grid_img;
@@ -186,6 +192,9 @@ void main() {
 	ivec3 high = max(max(pointA, pointB), max(pointC, pointB + spanB));
 	if (facing == ivec3(0) || any(lessThan(low, ivec3(0))) || any(greaterThan(high, ivec3(32)))) return;
 	uint previous = imageAtomicExchange(voxel_gi_img, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz), index + 1u);
+	#if defined GI_BRICK_TRAVERSAL || defined WORLD_SPACE_REFLECTIONS
+	if (previous == 0u && (texelFetch(voxelGiSampler, giBrickAddress(cell >> giBrickShift), 0).r & giBrickBit(cell)) == 0u) imageAtomicOr(voxel_gi_img, giClearMaskAddress(cell >> giBrickShift), giBrickBit(cell));
+	#endif
 	uvec3 boundLow = uvec3(low >> 2);
 	uvec3 boundHigh = uvec3((high + 3) >> 2);
 	uvec4 quad = uvec4(corner & 262143u, edgeA & 262143u, edgeB & 262143u, previous);
