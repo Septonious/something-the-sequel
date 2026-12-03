@@ -194,8 +194,8 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define GI_RESOLUTION 2 //[1 2 3 4]
 #define GI_RAY_RATE 1 //[1 2 4]
 #define GI_REUSE
-#define GI_BRICK_TRAVERSAL
-#define GI_VOLUME_TILING
+//#define GI_BRICK_TRAVERSAL
+//#define GI_VOLUME_TILING
 #define GI_CACHE_RING
 #define GI_ADAPTIVE_RAYS
 #define GI_LAMP_MASK
