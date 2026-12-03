@@ -12,8 +12,9 @@ ivec3 giCacheSlot(ivec3 cell) {
 int giCachePhase(ivec3 slot) { return (slot.x + 3 * slot.y + 5 * slot.z) & 3; }
 ivec3 giCacheAddressAt(ivec3 cell, int frame) {
     ivec3 slot = giCacheSlot(cell);
-    int bank = ((frame + giCachePhase(slot)) >> 2) & 1;
-    return slot + ivec3(0, bank * (VOXEL_VOLUME_SIZE / 2), 0);
+    int phase = giCachePhase(slot);
+    int bank = ((frame + phase) >> 2) & 1;
+    return ivec3(phase * (VOXEL_VOLUME_SIZE / 4) + (slot.x >> 2), slot.y + bank * (VOXEL_VOLUME_SIZE / 2), slot.z);
 }
 #else
 ivec3 giCacheAddressAt(ivec3 cell, int frame) {

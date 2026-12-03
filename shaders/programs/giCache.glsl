@@ -451,12 +451,11 @@ void main() {
             ivec3 p = first + ivec3(i, 0, 0);
             ivec3 old = p + shift;
             if (frameCounter <= 1 || !isInsideVoxelVolume(vec3(old))) {
-                ivec3 slot = giCacheSlot(p);
                 // Active cells write their current bank later in this dispatch
                 // or in the ray dispatch. Avoid two stores to that address.
                 if (i != phase) {
-                    imageStore(gi_cache_img, slot, vec4(0.0,0.0,0.0,-1.0));
-                    imageStore(gi_cache_img, slot + ivec3(0, VOXEL_VOLUME_SIZE / 2, 0), vec4(0.0,0.0,0.0,-1.0));
+                    imageStore(gi_cache_img, giCacheAddressAt(p, frameCounter), vec4(0.0,0.0,0.0,-1.0));
+                    imageStore(gi_cache_img, giCacheAddressAt(p, frameCounter + 4), vec4(0.0,0.0,0.0,-1.0));
                 } else {
                     imageStore(gi_cache_img, giCacheAddressAt(p, frameCounter - 1), vec4(0.0,0.0,0.0,-1.0));
                 }
