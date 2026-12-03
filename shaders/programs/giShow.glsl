@@ -177,17 +177,14 @@ void main() {
                 float tapShare = 1.0;
             #else
             const int filterOrder[25] = int[25](6,7,8,11,12,13,16,17,18,0,1,2,3,4,5,9,10,14,15,19,20,21,22,23,24);
-            bool compactAllowed=settledLocal && !foliage && age>=64.0;
-            vec4 compactLo=shown,compactHi=shown; int compactCount=0;
-            for (int step = 0; step < 25; step++) {
-                if (step==9 && compactAllowed && compactCount==8 && all(lessThanEqual(compactHi.rgb-compactLo.rgb,max(vec3(0.001),0.04*max(compactHi.rgb,vec3(0.025))))) && compactHi.a-compactLo.a<=0.025) break;
+            int filterSteps = settledLocal && !foliage ? 9 : 25;
+            for (int step = 0; step < filterSteps; step++) {
                 int i=filterOrder[step];
                 ivec2 tapOffset = ivec2(i % 5, i / 5) - 2;
                 ivec2 tap = pixel + tapOffset;
                 float tapShare = (3.0 - float(abs(tapOffset.x))) * (3.0 - float(abs(tapOffset.y)));
 
                 if (tapOffset == ivec2(0)) continue;
-                if (settledLocal && !foliage && max(abs(tapOffset.x),abs(tapOffset.y)) > 1) continue;
             #endif
 
                 if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, validSize))) continue;
@@ -219,11 +216,6 @@ void main() {
                 #endif
                 if (any(isnan(tapGi)) || any(isinf(tapGi))) continue;
 
-                #if GI_SHOW_PASS == 1
-                if (step<9 && sameFace && abs(tapSurface.g)>=32.0 && offset<=0.15 && weight>0.0) {
-                    compactCount++; compactLo=min(compactLo,tapGi); compactHi=max(compactHi,tapGi);
-                }
-                #endif
                 if (GI_SHOW_PASS == 1 && settledLocal) {
                     // Measure local variance without forcing every color to match a noisy center.
                     localSum += tapGi * weight;
