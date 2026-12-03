@@ -11,7 +11,7 @@ in vec2 texCoord;
 uniform sampler2D colortex0;
 uniform sampler2D colortex1;
 
-const bool colortex1Clear = false;
+const bool colortex1Clear = true;
 
 #ifdef OVERWORLD
 uniform int isEyeInWater;
