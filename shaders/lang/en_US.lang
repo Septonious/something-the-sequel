@@ -176,13 +176,13 @@ option.GI_COLOR.comment=How strongly bounced light takes on the color of the sur
 option.GI_MULTI_BOUNCE=Multiple Bounces
 option.GI_MULTI_BOUNCE.comment=How much light keeps bouncing after the first bounce. Higher values brighten enclosed spaces. 0.00 is a single bounce.
 option.AO_TYPE=Ambient Occlusion
-option.AO_TYPE.comment=Darkens corners and creases. Hybrid combines vertex AO with the existing PT hit-distance signal without another trace or AO pass. SSAO and GTAO are used when GI is disabled.
+option.AO_TYPE.comment=Darkens corners and creases. With Global Illumination on, Vanilla AO, SSAO and GTAO only shade terrain beyond the Voxel Range, where path tracing does not reach. Vanilla + PT Contact AO also adds a contact term from path-traced hit distances inside the Voxel Range.
 value.AO_TYPE.0=Vanilla AO
 value.AO_TYPE.1=SSAO
 value.AO_TYPE.2=GTAO
 value.AO_TYPE.3=Vanilla + PT Contact AO
 option.AO_STRENGTH=AO Strength
-option.AO_STRENGTH.comment=How dark Ambient Occlusion makes corners and creases. Only used while Global Illumination is off.
+option.AO_STRENGTH.comment=How dark Ambient Occlusion makes corners and creases.
 
 screen.GI_QUALITY_CONFIG=Quality & Performance
 screen.GI_QUALITY_CONFIG.comment=Resolution, ray length and noise reduction for Global Illumination.

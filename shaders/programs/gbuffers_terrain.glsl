@@ -53,7 +53,7 @@ uniform sampler2D specular;
 uniform sampler3D floodfillSampler, floodfillSamplerCopy;
 uniform usampler3D voxelSampler;
 
-#if AO_TYPE == 0
+#if AO_TYPE == 0 && !defined GI
 in float aoFull;
 
 uniform usampler3D aoLatticeSampler;
@@ -83,7 +83,7 @@ uniform mat4 shadowModelView;
 #endif
 
 
-#if AO_TYPE == 0 && defined VX_SUPPORT
+#if AO_TYPE == 0 && defined VX_SUPPORT && !defined GI
 #include "/lib/lighting/aoLattice.glsl"
 #endif
 
@@ -190,7 +190,7 @@ void main() {
     #endif
     #endif
     float vanillaAo = pow2(color.a);
-    #if AO_TYPE == 0 && defined VX_SUPPORT
+    #if AO_TYPE == 0 && defined VX_SUPPORT && !defined GI
     vanillaAo = pow2(getAoLattice(worldPos));
     #endif
     int flags = MATERIAL_TERRAIN | (leaves > 0.5 ? MATERIAL_LEAF_OR_HEAD : 0)
@@ -221,7 +221,7 @@ flat out vec2 midCoord, absMidCoordPos;
 attribute vec4 at_tangent;
 #endif
 
-#if AO_TYPE == 0 && defined VX_SUPPORT
+#if AO_TYPE == 0 && defined VX_SUPPORT && !defined GI
 out float aoFull;
 #endif
 
@@ -249,7 +249,7 @@ attribute vec4 mc_Entity;
 attribute vec4 mc_midTexCoord;
 #endif
 
-#if (AO_TYPE == 0 && defined VX_SUPPORT) || (defined GI && defined GI_FAR_COLOR_BLUR && defined IRIS_FEATURE_BLOCK_EMISSION_ATTRIBUTE)
+#if (AO_TYPE == 0 && defined VX_SUPPORT && !defined GI) || (defined GI && defined GI_FAR_COLOR_BLUR && defined IRIS_FEATURE_BLOCK_EMISSION_ATTRIBUTE)
 attribute vec4 at_midBlock;
 #endif
 
@@ -289,7 +289,7 @@ void main() {
     #endif
     #endif
 
-    #if AO_TYPE == 0 && defined VX_SUPPORT
+    #if AO_TYPE == 0 && defined VX_SUPPORT && !defined GI
     aoFull = float(all(greaterThanEqual(abs(at_midBlock.xyz), vec3(31.0))));
     #endif
 

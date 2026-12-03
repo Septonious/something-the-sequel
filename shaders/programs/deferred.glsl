@@ -147,6 +147,12 @@ uniform mat4 gbufferProjectionInverse;
 #include "/lib/lighting/screenSpaceShadows.glsl"
 #endif
 
+#if defined GI && defined SOLAS_DEFERRED_LIGHTING && AO_TYPE == 1
+#include "/lib/lighting/ssao.glsl"
+#elif defined GI && defined SOLAS_DEFERRED_LIGHTING && AO_TYPE == 2
+#include "/lib/lighting/gtao.glsl"
+#endif
+
 #if defined GI || (defined VX_SUPPORT && defined SOLAS_DEFERRED_LIGHTING)
 #include "/lib/vx/voxelization.glsl"
 #endif
@@ -360,6 +366,23 @@ void main() {
 
 		#if AO_TYPE == 1 || AO_TYPE == 2
 		vec3 occludableLight = occludableContribution;
+		#ifdef GI
+		float aoOutside = 1.0 - giVolumeWeight(worldToVoxel(surfaceWorld));
+		if (z0 > 0.56 && aoOutside > 0.0) {
+			float sliceDither = Bayer4(gl_FragCoord.xy);
+			float stepDither = texture2D(noisetex, gl_FragCoord.xy / 512.0).b;
+			#ifdef TAA
+			sliceDither = fract(sliceDither + 1.61803398875 * mod(float(frameCounter), 3600.0));
+			stepDither = fract(stepDither + 0.7548776662 * mod(float(frameCounter), 3600.0));
+			#endif
+			#if AO_TYPE == 1
+			giOcclusion = (1.0 - getSSAO(viewPos, texCoord, sliceDither, stepDither)) * aoOutside;
+			#else
+			giOcclusion = (1.0 - getGTAO(viewPos, texCoord, sliceDither, stepDither)) * aoOutside;
+			#endif
+			linearColor = max(linearColor - occludableLight * giOcclusion, vec3(0.0));
+		}
+		#else
 		if (z0 > 0.56 && maxOf(occludableLight) > 0.0) {
 			vec2 aoSize = vec2(textureSize(colortex12, 0));
 			vec2 aoPos = (texCoord * vec2(textureSize(depthtex0, 0)) - 0.5) * 0.5;
@@ -376,12 +399,9 @@ void main() {
 				occlusionWeight += weight;
 			}
 
-			#ifdef GI
-			giOcclusion = occlusion / max(occlusionWeight,1e-8);
-			#endif
-
 			linearColor = max(linearColor - occludableLight * (occlusion / max(occlusionWeight,1e-8)), vec3(0.0));
 		}
+		#endif
 		#endif
 
 		#ifdef GI
@@ -408,7 +428,7 @@ void main() {
             #ifdef GI_FAR_COLOR_BLUR
             farLight = giFarTint(farLight, texCoord, -surfaceView.z);
             #endif
-            linearColor = max(linearColor + receptor * farLight * (1.0 - giFade),vec3(0.0));
+            linearColor = max(linearColor + receptor * farLight * (1.0 - giFade) * (1.0 - giOcclusion),vec3(0.0));
         }
         if (z0 > 0.56 && maxOf(receptor) > 0.0 && giInside) {
 			vec3 surfaceMeta = resolvedSurface.rgb;

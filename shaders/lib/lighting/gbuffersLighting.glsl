@@ -15,7 +15,7 @@ void gbuffersLighting(inout vec4 albedo, vec3 screenPos, vec3 viewPos, vec3 worl
                       float smoothness, float metalness, float f0) {
     #if defined GI_PARTICLE_PASS
     float vanillaAo = 1.0;
-    #elif defined GBUFFERS_TERRAIN && AO_TYPE == 0 && defined VX_SUPPORT
+    #elif defined GBUFFERS_TERRAIN && AO_TYPE == 0 && defined VX_SUPPORT && !defined GI
     float vanillaAo = pow2(getAoLattice(worldPos));
     #else
     float vanillaAo = color.a * color.a;

@@ -90,10 +90,21 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
     }
     #endif
 
+    #if AO_TYPE == 3
+    float ambientAO = mix(1.0, vanillaAo, clamp(AO_STRENGTH * 0.65 * (1.0 - subsurface), 0.0, 0.7)
+    #ifdef GI
+        * (1.0 - giVolumeFade(worldPos, cameraPosition))
+    #endif
+    );
+    #endif
+
     #ifdef GI
     result.farIntensity = sqrt(clamp(blockLightMap * vanillaDiffuse
     #ifdef OVERWORLD
         * (1.0 - pow4(lightmap.y) * 0.75)
+    #endif
+    #if AO_TYPE == 3
+        * ambientAO
     #endif
         / 4.5, 0.0, 1.0));
     #ifdef GBUFFERS_HAND
@@ -221,7 +232,6 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
     vec3 ambientLighting = ambientCol * skyLight * (1.0 - VoL * 0.5);
     #if AO_TYPE == 3
     // Vertex AO corrects ambient only; direct emitters and sun remain governed by visibility.
-    float ambientAO = mix(1.0, vanillaAo, clamp(AO_STRENGTH * 0.65 * (1.0 - subsurface), 0.0, 0.7));
     ambientLighting *= ambientAO;
     #endif
     vec3 sceneLighting = mix(ambientLighting, lightCol * (0.15 + lightmap.y * 0.85), shadow * rainFactor * shadowFade);
@@ -294,6 +304,9 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
     float aoMixer = (1.0 - vanillaAo) * (1.0 - blockLightMap) * (1.0 - emissionMask) * (1.0 - subsurface);
     #if defined OVERWORLD || defined END
           aoMixer *= 1.0 - clamp(maxOf(shadow), 0.0, 1.0) * 0.5;
+    #endif
+    #ifdef GI
+          aoMixer *= 1.0 - giVolumeFade(worldPos, cameraPosition);
     #endif
 
     albedo = fmix(albedo, albedo * pow(vanillaAo, 1.0 + lightmap.y), aoMixer);

@@ -91,7 +91,7 @@ uniform int renderStage;
 
 writeonly uniform uimage3D voxel_img;
 
-#if AO_TYPE == 0
+#if AO_TYPE == 0 && !defined GI
 layout(r32ui) uniform uimage3D ao_lattice_img;
 #endif
 #endif
@@ -149,7 +149,7 @@ attribute vec4 at_tangent;
 #ifdef VX_SUPPORT
 #include "/lib/vx/voxelization.glsl"
 
-#if AO_TYPE == 0
+#if AO_TYPE == 0 && !defined GI
 #include "/lib/lighting/aoLattice.glsl"
 #endif
 #endif
@@ -175,7 +175,7 @@ void main() {
 	#ifdef VX_SUPPORT
     if (gl_VertexID % 4 == 0) updateVoxelMap(int(max(mc_Entity.x - 10000, 0)));
 
-	#if AO_TYPE == 0
+	#if AO_TYPE == 0 && !defined GI
 	updateAoLattice();
 	#endif
 	#endif

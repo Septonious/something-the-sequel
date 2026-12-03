@@ -568,11 +568,6 @@ vec3 pow8(vec3 x) {return x*x*x*x*x*x*x*x;}
 #undef GI
 #endif
 
-#if defined GI && AO_TYPE != 3
-#undef AO_TYPE
-#define AO_TYPE -1
-#endif
-
 #ifndef GI
 #undef WORLD_SPACE_REFLECTIONS
 #endif
