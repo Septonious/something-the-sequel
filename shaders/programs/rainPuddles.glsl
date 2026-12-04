@@ -231,9 +231,9 @@ float pbrPixelNoise() {
 
 #ifdef SOLAS_REFLECTION_PREPASS
 #if defined PBR_SPECULAR || defined RAIN_PUDDLES
-float pbrHistoryLength(float alpha, float hitDistance) {
+float pbrHistoryLength(float alpha, float hitDistance, int shift) {
     float motion = length(cameraPosition - previousCameraPosition);
-    return min(32.0, 1.0 + alpha * min(hitDistance, 64.0) / max(motion, 0.0001));
+    return max(min(32.0, 1.0 + alpha * min(hitDistance, 64.0) / max(motion, 0.0001)) / float(1 << shift), 1.0);
 }
 
 bool pbrHistoryFetch(vec3 worldPos, vec3 worldGeometry, float smoothness, out vec3 radiance, out float frames, out float hitDistance) {
@@ -301,12 +301,14 @@ void main() {
         vec3 worldShading = normalize(mat3(gbufferModelViewInverse) * p.normal);
         vec3 worldGeometry = normalize(mat3(gbufferModelViewInverse) * p.geometryNormal);
         float alpha = p.puddle > 0.0 ? 0.0 : pow2(1.0 - p.smoothness);
-        int shift = alpha >= 0.25 ? 3 : (alpha >= 0.05 ? 2 : 0);
-        int xBits = shift - shift / 2;
-        int phase = (pixel.x & ((1 << xBits) - 1)) | ((pixel.y & ((1 << (shift / 2)) - 1)) << xBits);
         vec3 radiance = vec3(0.0);
         float frames = 1.0;
         bool reuse = alpha > 0.005 && pbrHistoryFetch(p.worldPos, worldGeometry, p.smoothness, radiance, frames, hitDistance);
+        float footprint = alpha * hitDistance / max(-p.viewPos.z, 0.5) * gbufferProjection[1][1] * viewHeight * 0.5;
+        bool wide = reuse && footprint >= 1.0;
+        int shift = alpha >= 0.25 ? 3 : (alpha >= 0.05 ? 2 : (alpha >= 0.01 && wide ? 1 : 0));
+        int xBits = shift - shift / 2;
+        int phase = shift == 1 ? ((pixel.x + pixel.y) & 1) : ((pixel.x & ((1 << xBits) - 1)) | ((pixel.y & ((1 << (shift / 2)) - 1)) << xBits));
         if (!reuse || phase == (frameCounter & ((1 << shift) - 1))) {
             int rays = p.smoothness > 0.88 || p.puddle > 0.0 || maxOf(p.weight) < 0.035 ? 1 : PBR_REFLECTION_SAMPLES;
             vec2 noise = fract(vec2(pbrPixelNoise(), Bayer16(PBR_FRAG_COORD)) + vec2(0.7548776662, 0.5698402910) * float((frameCounter >> shift) & 4095));
@@ -326,7 +328,7 @@ void main() {
             }
             traced /= float(rays);
             traceDistance /= float(rays);
-            float limit = max(pbrHistoryLength(alpha, traceDistance) / float(1 << shift), 1.0);
+            float limit = pbrHistoryLength(alpha, traceDistance, shift);
             frames = reuse ? min(frames + 1.0, limit) : 1.0;
             if (reuse) traced *= min(1.0, (dot(radiance, vec3(0.2126, 0.7152, 0.0722)) + 0.01) * (1.0 + 16.0 * frames) / max(dot(traced, vec3(0.2126, 0.7152, 0.0722)), 0.000001));
             radiance = reuse ? mix(radiance, traced, 1.0 / frames) : traced;
