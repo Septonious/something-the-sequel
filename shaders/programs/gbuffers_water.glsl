@@ -151,6 +151,7 @@ void main() {
 	vec4 albedo = texture2D(texture, texCoord);
 	vec4 albedoTexture = albedo;
 	if (albedo.a <= 0.00001) discard;
+	if (gl_FragCoord.z - 0.00000024 > texelFetch(depthtex1, ivec2(gl_FragCoord.xy), 0).r) discard;
 	albedo *= color;
 
 	if (mat == 10001) {
