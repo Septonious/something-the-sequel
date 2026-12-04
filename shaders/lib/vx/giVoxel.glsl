@@ -115,7 +115,11 @@ void giWriteVoxelWord(ivec3 cell, uint word) {
     #if defined GI_BRICK_TRAVERSAL || defined WORLD_SPACE_REFLECTIONS
     uint previous = imageAtomicMax(voxel_gi_img, cell, word);
     if (previous == 0u && word != 0u) {
+        #ifdef WORLD_SPACE_REFLECTIONS
+        if (imageAtomicOr(voxel_gi_img, giBrickAddress(cell >> giBrickShift), giBrickBit(cell)) == 0u) atomicOr(giSuperBrick[giSuperBrickIndex(cell >> giBrickShift)], 1u);
+        #else
         imageAtomicOr(voxel_gi_img, giBrickAddress(cell >> giBrickShift), giBrickBit(cell));
+        #endif
     }
     #else
     imageAtomicMax(voxel_gi_img, cell, word);

@@ -47,15 +47,6 @@ vec3 reflectionGlassTint(uint word) {
     return glass * glass * mix(peak, 1.0, 1.0 - min(glass.r, min(glass.g, glass.b)));
 }
 
-uint reflectionBrickAhead(inout vec3 aheadSide, inout ivec3 aheadBrick, vec3 brickDelta, ivec3 cellStep, ivec3 brickCount) {
-	vec3 axis = aheadSide.x < aheadSide.y && aheadSide.x < aheadSide.z ? vec3(1.0, 0.0, 0.0) : (aheadSide.y < aheadSide.z ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0));
-
-	aheadSide += axis * brickDelta;
-	aheadBrick += ivec3(axis) * cellStep;
-
-	return texelFetch(voxelGiSampler, giBrickAddress(clamp(aheadBrick, ivec3(0), brickCount - 1)), 0).r;
-}
-
 bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec3 hitFace, out float hitDistance, out uint hitWord) {
 	vec3 directionSign = vec3(greaterThanEqual(direction, vec3(0.0))) * 2.0 - 1.0;
 	vec3 delta = 1.0 / max(abs(direction), vec3(0.00001));
@@ -211,11 +202,8 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 			vec3 brickSide = ((vec3(brick) + max(directionSign, 0.0)) * brickSize - origin) * rayInverse;
 			vec3 brickDelta = delta * brickSize;
 			ivec3 axis = ivec3(0);
-			vec3 aheadSide = brickSide;
-			ivec3 aheadBrick = brick;
-			uint nearMask = reflectionBrickAhead(aheadSide, aheadBrick, brickDelta, cellStep, brickCount);
-			uint midMask = reflectionBrickAhead(aheadSide, aheadBrick, brickDelta, cellStep, brickCount);
-			uint farMask = reflectionBrickAhead(aheadSide, aheadBrick, brickDelta, cellStep, brickCount);
+			ivec3 superBrick = ivec3(-100);
+			bool superEmpty = true;
 
 			for (int j = 0; j < 160; j++) {
 				if (brickSide.x < brickSide.y && brickSide.x < brickSide.z) {
@@ -235,12 +223,16 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 					axis = ivec3(0, 0, 1);
 				}
 
-				if (any(lessThan(brick, ivec3(0))) || any(greaterThanEqual(brick, brickCount))) return false;
+				if ((brick >> 2) != superBrick) {
+					if (any(lessThan(brick, ivec3(0))) || any(greaterThanEqual(brick, brickCount))) return false;
 
-				brickMask = nearMask;
-				nearMask = midMask;
-				midMask = farMask;
-				farMask = reflectionBrickAhead(aheadSide, aheadBrick, brickDelta, cellStep, brickCount);
+					superBrick = brick >> 2;
+					superEmpty = giSuperBrick[giSuperBrickIndex(brick)] == 0u;
+				}
+
+				if (superEmpty) continue;
+
+				brickMask = texelFetch(voxelGiSampler, giBrickAddress(brick), 0).r;
 
 				if (brickMask != 0u) break;
 			}

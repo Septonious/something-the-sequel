@@ -25,6 +25,9 @@ const ivec3 workGroups = ivec3(1, 1, 1);
 
 void main() {
 	#ifdef GI_VOXEL_CLEAR_ACTIVE
+	#ifdef WORLD_SPACE_REFLECTIONS
+	if (gl_GlobalInvocationID.x < uint(giSuperBrickCount)) giSuperBrick[gl_GlobalInvocationID.x] = 0u;
+	#endif
 	#ifdef GI_VOXEL_CLEAR_ALL
 	ivec3 size = imageSize(voxel_gi_img);
 	int texels = size.x * size.y * size.z;

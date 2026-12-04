@@ -22,4 +22,14 @@ const int giClearMaskOffset = VOXEL_VOLUME_SIZE * 3 + VOXEL_VOLUME_SIZE / 32;
 ivec3 giClearMaskAddress(ivec3 brick) {
     return ivec3(giClearMaskOffset + (brick.x >> 3), brick.y * 2 + (brick.x & 1), brick.z * 4 + ((brick.x >> 1) & 3));
 }
+#ifdef WORLD_SPACE_REFLECTIONS
+const int giSuperBrickCount = (VOXEL_VOLUME_SIZE / 16) * (VOXEL_VOLUME_SIZE / 16) * (VOXEL_VOLUME_SIZE / 16);
+layout(std430, binding = 6) buffer giSuperBrickList {
+    uint giSuperBrick[];
+};
+int giSuperBrickIndex(ivec3 brick) {
+    ivec3 superBrick = brick >> 2;
+    return superBrick.x + (superBrick.y + superBrick.z * (VOXEL_VOLUME_SIZE / 16)) * (VOXEL_VOLUME_SIZE / 16);
+}
+#endif
 #endif
