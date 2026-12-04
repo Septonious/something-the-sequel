@@ -328,7 +328,7 @@ void main() {
             OpaqueMaterial surface = materialDecode(stagedNormal,texelFetch(colortex10,pixel,0).rgb,stagedMeta,stagedLight);
             #ifdef GENERATED_MATERIAL_DATA
             if ((surface.flags & 3) == MATERIAL_TERRAIN) {
-                reflectionOut = pbrEncodeTerrain(materialSafeNormal(surface.shadingNormal),materialSafeNormal(mat3(gbufferModelViewInverse)*surface.geometryNormal),surface.smoothness,surface.lightmap.y,pbrF0(color,surface.metalness),surface.puddle);
+                reflectionOut = pbrEncodeTerrain(materialSafeNormal(surface.shadingNormal),materialSafeNormal(mat3(gbufferModelViewInverse)*surface.geometryNormal),surface.smoothness,surface.lightmap.y,pbrF0(color,surface.metalness,surface.f0),surface.puddle,surface.metalness>0.5);
                 #ifndef WORLD_SPACE_REFLECTIONS
                 surface.metalness = 0.0;
                 #endif

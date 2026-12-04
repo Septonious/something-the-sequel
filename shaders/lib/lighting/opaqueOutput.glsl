@@ -7,12 +7,12 @@
 #endif
 // Write all staging attachments. Every opaque depth writer must overwrite the tag.
 void writeOpaqueMaterial(vec4 albedo,vec3 shading,vec3 geometry,vec2 lightmap,
-    float vertexAlpha,float vanillaAo,float emission,float smoothness,float metalness,
+    float vertexAlpha,float vanillaAo,float emission,float smoothness,float metalness,float f0,
     float subsurface,int flags,float marker,float packedEmission,float puddle,vec4 reflectionData) {
     gl_FragData[0]=albedo;
     gl_FragData[1]=materialNormals(shading,geometry);
-    gl_FragData[2]=vec4(emission,length(shading),subsurface,1.0);
-    gl_FragData[3]=vec4(marker,materialSmoothness(smoothness,puddle),materialFlags(flags,metalness),packedEmission);
+    gl_FragData[2]=vec4(emission,1.0-length(shading),subsurface,1.0);
+    gl_FragData[3]=vec4(marker,materialSmoothness(smoothness,puddle),materialFlags(flags,metalness,f0),packedEmission);
     gl_FragData[4]=vec4(lightmap,vertexAlpha,vanillaAo);
     #ifndef OPAQUE_TERRAIN_OUTPUT
     #ifdef GENERATED_MATERIAL_DATA

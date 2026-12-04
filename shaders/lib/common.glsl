@@ -16,6 +16,8 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define GENERATED_EMISSION
 #define GENERATED_SPECULAR
 //#define GENERATED_SPECULAR_ON_ALL_BLOCKS
+//#define LABPBR_SPECULAR
+//#define LABPBR_NORMALS
 #define GENERATED_NORMALS
 #define NORMAL_STRENGTH 3.0 //[1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0]
 #define NORMAL_RESOLUTION 128.0 //[64.0 96.0 128.0 160.0 192.0]
@@ -205,7 +207,6 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define GI_COHERENT_RAYS
 #define GI_PHASE_LAMP_MASK
 #define GI_REUSE_FILTER_NORMAL
-//#define GI_SHARED_REFLECTIONS
 #define GI_CACHE_SAMPLES 2 //[1 2 4]
 #define GI_QUAD_REFRESH 4 //[1 2 4 8]
 #define REFLECTION_CAPTURE_RESOLUTION 256 //[256 512]
@@ -578,7 +579,11 @@ vec3 pow8(vec3 x) {return x*x*x*x*x*x*x*x;}
 #define GI_QUAD_STRIDE 13
 #endif
 
-#if defined GENERATED_SPECULAR || defined GENERATED_NORMALS || defined RAIN_PUDDLES
+#if defined GENERATED_SPECULAR || defined LABPBR_SPECULAR
+#define PBR_SPECULAR
+#endif
+
+#if defined PBR_SPECULAR || defined GENERATED_NORMALS || defined RAIN_PUDDLES
 #define GENERATED_MATERIAL_DATA
 #endif
 
@@ -602,10 +607,5 @@ vec3 pow8(vec3 x) {return x*x*x*x*x*x*x*x;}
 #endif
 #endif
 
-#ifdef GI_SHARED_REFLECTIONS
-#if defined GI && defined WORLD_SPACE_REFLECTIONS && defined GENERATED_SPECULAR && PBR_REFLECTION_SAMPLES == 1
-#define GI_SHARED_REFLECTIONS_ACTIVE
-#endif
-#endif
 #ifdef GI_ADAPTIVE_RAYS
 #endif

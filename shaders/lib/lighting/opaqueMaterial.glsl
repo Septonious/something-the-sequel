@@ -25,6 +25,7 @@ struct OpaqueMaterial {
     float smoothness;
     float puddle;
     float metalness;
+    float f0;
     float subsurface;
     int flags;
 };
@@ -38,8 +39,8 @@ vec4 materialNormals(vec3 shading, vec3 geometry) {
     return vec4(a,b.x,-1.0-b.y);
 }
 bool materialIsOpaque(vec4 normals) { return normals.a <= -1.0; }
-float materialFlags(int flags,float metalness) {
-    uint m=uint(clamp(metalness,0.0,1.0)*2047.0+0.5);
+float materialFlags(int flags,float metalness,float f0) {
+    uint m=metalness>0.0||f0<=0.04?1024u+uint(clamp(metalness,0.0,1.0)*1023.0+0.5):uint(clamp(f0,0.0,0.9)/0.9*1023.0+0.5);
     return float((m << 5u) | uint(flags & 31))/65535.0;
 }
 float materialSmoothness(float smoothness,float puddle) {
@@ -49,7 +50,7 @@ OpaqueMaterial materialDecode(vec4 normals,vec3 parameters,vec4 metadata,vec4 li
     OpaqueMaterial m;
     uint bits=uint(metadata.b*65535.0+0.5);
     uint smoothBits=uint(metadata.g*65535.0+0.5);
-    m.shadingNormal=pbrOctDecode(normals.rg)*parameters.g;
+    m.shadingNormal=pbrOctDecode(normals.rg)*(1.0-parameters.g);
     m.geometryNormal=pbrOctDecode(vec2(normals.b,-1.0-normals.a));
     m.lightmap=lighting.rg;
     m.vertexAlpha=lighting.b;
@@ -57,7 +58,9 @@ OpaqueMaterial materialDecode(vec4 normals,vec3 parameters,vec4 metadata,vec4 li
     m.emission=parameters.r;
     m.smoothness=float(smoothBits & 8191u)/8191.0;
     m.puddle=float(smoothBits >> 13u)/7.0;
-    m.metalness=float(bits >> 5u)/2047.0;
+    uint reflectance=bits >> 5u;
+    m.metalness=reflectance>=1024u?float(reflectance-1024u)/1023.0:0.0;
+    m.f0=reflectance>=1024u?0.04:float(reflectance)/1023.0*0.9;
     m.subsurface=parameters.b;
     m.flags=int(bits & 31u);
     return m;

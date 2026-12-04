@@ -14,8 +14,10 @@ flat in int mat;
 flat in float giVanillaEmission;
 #include "/lib/vx/giFarSource.glsl"
 #endif
-#ifdef GENERATED_NORMALS
+#if defined GENERATED_NORMALS || defined LABPBR_NORMALS
 in vec3 tangent, binormal;
+#endif
+#ifdef GENERATED_NORMALS
 flat in vec2 midCoord, absMidCoordPos;
 #endif
 
@@ -45,8 +47,11 @@ uniform vec3 cameraPosition;
 uniform vec4 lightningBoltPosition;
 
 uniform sampler2D texture, noisetex;
-#if defined GI && defined GI_LABPBR_EMISSION
+#if defined GI_LABPBR_EMISSION || defined LABPBR_SPECULAR || defined LABPBR_NORMALS
 uniform sampler2D specular;
+#endif
+#ifdef LABPBR_NORMALS
+uniform sampler2D normals;
 #endif
 
 #ifdef VX_SUPPORT
@@ -92,6 +97,9 @@ uniform mat4 shadowModelView;
 #if defined GENERATED_EMISSION || defined GENERATED_SPECULAR
 #include "/lib/pbr/generatedPBR.glsl"
 #endif
+#if defined LABPBR_SPECULAR || defined LABPBR_NORMALS
+#include "/lib/pbr/labPBR.glsl"
+#endif
 #ifdef GENERATED_NORMALS
 #include "/lib/pbr/generatedNormals.glsl"
 #endif
@@ -122,6 +130,9 @@ void main() {
 	float foliage = float(mat >= 10304 && mat <= 10319 || mat >= 10035 && mat <= 10040) * (1.0 - leaves) * (1.0 - saplings);
 	float subsurface = leaves + foliage * 0.6 + saplings * 0.4;
     float emission = 0.0, smoothness = 0.0, metalness = 0.0, f0 = 0.0;
+    #if defined LABPBR_SPECULAR || defined LABPBR_NORMALS
+    vec4 specularMap = texture2D(specular, texCoord);
+    #endif
 
 	if (foliage > 0.5) {
 		float foliageNormalDistance = min(1.0, length(viewPos.xz) / shadowDistance);
@@ -130,6 +141,10 @@ void main() {
 
 	#ifdef GENERATED_NORMALS
     if (subsurface < 0.1 && mat != 10013) generateNormals(newNormal, albedoTexture.rgb, viewPos, mat);
+    #endif
+    #ifdef LABPBR_NORMALS
+    vec4 normalMap = texture2D(normals, texCoord);
+    if (subsurface < 0.1 && mat != 10013 && labPBRMaterial(specularMap, normalMap)) newNormal = labPBRNormal(normalMap, normal, tangent, binormal);
     #endif
 	float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
 
@@ -154,6 +169,13 @@ void main() {
 	if (smoothness > 0.01 && f0 <= 0.0) f0 = 0.04;
 	#endif
 
+	#ifdef LABPBR_SPECULAR
+	if (specularMap != vec4(0.0)) {
+		labPBRSpecular(specularMap, smoothness, metalness, f0);
+		if (smoothness <= 0.01) f0 = 0.0;
+	}
+	#endif
+
 	float puddle = 0.0;
 	#if defined RAIN_PUDDLES && defined OVERWORLD
 	float rainWetness = wetness * isRainyBiome * clamp(lightmap.y * 15.0 - 14.0, 0.0, 1.0) * (1.0 - leaves - foliage - saplings) * float(emission < 0.01);
@@ -171,7 +193,7 @@ void main() {
 	}
 	#endif
 
-    #if defined GI && defined GI_LABPBR_EMISSION
+    #ifdef GI_LABPBR_EMISSION
     // LabPBR alpha 255 is reserved; 0..254 is linear emission.
     float labEmission = texture2D(specular, texCoord).a * 255.0;
     emission = max(emission, labEmission < 254.5 ? labEmission / 254.0 : 0.0);
@@ -196,7 +218,7 @@ void main() {
     int flags = MATERIAL_TERRAIN | (leaves > 0.5 ? MATERIAL_LEAF_OR_HEAD : 0)
         | (foliage > 0.5 ? MATERIAL_FOLIAGE : 0) | (f0 > 0.0 ? MATERIAL_F0 : 0);
     /* RENDERTARGETS: 0,9,10,11,13 */
-    writeOpaqueMaterial(albedo,newNormal,normal,lightmap,color.a,vanillaAo,emission,smoothness,metalness,subsurface,flags,marker,packedEmission,puddle,vec4(0.0));
+    writeOpaqueMaterial(albedo,newNormal,normal,lightmap,color.a,vanillaAo,emission,smoothness,metalness,f0,subsurface,flags,marker,packedEmission,puddle,vec4(0.0));
 }
 
 #endif
@@ -215,10 +237,12 @@ flat out int mat;
 #if defined GI && defined GI_FAR_COLOR_BLUR
 flat out float giVanillaEmission;
 #endif
-#ifdef GENERATED_NORMALS
+#if defined GENERATED_NORMALS || defined LABPBR_NORMALS
 out vec3 tangent, binormal;
-flat out vec2 midCoord, absMidCoordPos;
 attribute vec4 at_tangent;
+#endif
+#ifdef GENERATED_NORMALS
+flat out vec2 midCoord, absMidCoordPos;
 #endif
 
 #if AO_TYPE == 0 && defined VX_SUPPORT && !defined GI
@@ -272,9 +296,11 @@ void main() {
     color = gl_Color;
 
     normal = normalize(gl_NormalMatrix * gl_Normal);
-    #ifdef GENERATED_NORMALS
+    #if defined GENERATED_NORMALS || defined LABPBR_NORMALS
     tangent = normalize(gl_NormalMatrix * at_tangent.xyz);
     binormal = normalize(gl_NormalMatrix * cross(at_tangent.xyz, gl_Normal.xyz) * at_tangent.w);
+    #endif
+    #ifdef GENERATED_NORMALS
     midCoord = (gl_TextureMatrix[0] * vec4(mc_midTexCoord.xy, 0.0, 1.0)).xy;
     absMidCoordPos = abs(texCoord - midCoord);
     #endif

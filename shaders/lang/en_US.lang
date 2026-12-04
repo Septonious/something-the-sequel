@@ -96,7 +96,7 @@ screen.WATER=Water
 option.VANILLA_WATER=Vanilla Water Texture
 option.WATER_REFLECTIONS=Water Reflections
 option.WORLD_SPACE_REFLECTIONS=World-Space Reflections
-option.WORLD_SPACE_REFLECTIONS.comment=Water, glass and rain puddles also reflect things that are off screen or hidden behind other objects, by tracing the voxel world. Needs Global Illumination. §c[-]§r Decreases performance near water.
+option.WORLD_SPACE_REFLECTIONS.comment=Water, glass, puddles and reflective blocks also reflect things that are off screen or hidden behind other objects, by tracing the voxel world. Without it, reflective blocks only reflect the sky. Needs Global Illumination. §c[-]§r Decreases performance near water and reflective blocks.
 option.WATER_FOG=Water Fog
 option.WATER_FOG_EXPONENT=Water Fog Exponent
 option.WATER_FOG_DENSITY=Water Fog Density
@@ -117,8 +117,9 @@ option.REFRACTION_STRENGTH=Refraction Strength
 
 screen.PBR=PBR Config
 option.GENERATED_EMISSION=Generated Emission
-option.GENERATED_EMISSION.comment=Automatically determines emissive blocks
+option.GENERATED_EMISSION.comment=Light sources glow based on their block or item type, plus the ores, flowers and armor trims chosen in Generated PBR Settings. Combines with LabPBR Emission.
 option.TEXTURED_FIRE_LAVA=Lava/Fire Realistic Texture
+option.TEXTURED_FIRE_LAVA.comment=Gives fire and lava an animated noise texture. Needs Generated Emission or Generated Specular.
 option.SPECULAR_HIGHLIGHTS=Specular Highlights
 option.SPECULAR_HIGHLIGHT_BRIGHTNESS=Specular Highlight Brightness
 option.RAIN_PUDDLES=Rain Puddles
@@ -137,9 +138,11 @@ value.PUDDLE_AMOUNT.0.509=80%
 value.PUDDLE_AMOUNT.0.551=90%
 value.PUDDLE_AMOUNT.0.860=100% (Fully Wet)
 
-screen.IEMISSION=Emissives Config
+screen.IPBR=Generated PBR Settings
 option.EMISSIVE_FLOWERS=Emissive Flowers
+option.EMISSIVE_ARMOR_TRIMS=Emissive Armor Trims
 option.EMISSION_STRENGTH=Emission Strength
+option.EMISSION_STRENGTH.comment=Brightness of all glowing surfaces, generated or LabPBR, and of the light they add to Global Illumination.
 option.EMISSIVE_ORES=Emissive Ores
 option.EMISSIVE_EMERALD_ORE=Emissive Emerald Ore
 option.EMISSIVE_DIAMOND_ORE=Emissive Diamond Ore
@@ -498,21 +501,27 @@ option.WAVING_LEAVES=Waving Leaves
 
 
 option.GENERATED_SPECULAR=Generated Specular
+option.GENERATED_SPECULAR.comment=Estimates smoothness and metals for known blocks, items and entities. With LabPBR Specular on, it only fills in where the resource pack has no specular map.
 option.GENERATED_SPECULAR_ON_ALL_BLOCKS=Base Reflectance on All Blocks
+option.LABPBR_SPECULAR=LabPBR Specular
+option.LABPBR_SPECULAR.comment=Use smoothness, reflectance and metals from the resource pack's specular maps (LabPBR). Where the pack has no specular map, Generated Specular fills in if it is on.
+option.LABPBR_NORMALS=LabPBR Normals
+option.LABPBR_NORMALS.comment=Use the resource pack's normal maps (LabPBR) on blocks, entities, block entities and held items. Blocks the pack has no maps for use Generated Normals if they are on. Plants and leaves keep their own shading.
 option.GENERATED_NORMALS=Generated Normals
+option.GENERATED_NORMALS.comment=Adds bumps to blocks based on their texture colors. With LabPBR Normals on, it only fills in on blocks the resource pack has no maps for.
 option.NORMAL_STRENGTH=Normal Intensity
 option.NORMAL_RESOLUTION=Normal Resolution
 option.NORMAL_THRESHOLD=Normal Threshold
 option.SPECULAR_STRENGTH=Reflection Strength
+option.SPECULAR_STRENGTH.comment=Strength of reflections on reflective blocks, entities, held items and puddles.
 option.PBR_REFLECTION_SAMPLES=World Reflection Rays
-screen.ISPECULAR=Generated Specular Settings
-screen.INORMALS=Generated Normal Settings
+option.PBR_REFLECTION_SAMPLES.comment=Rays traced for rougher reflective surfaces each time they update. More rays reduce noise. §c[-]§r Decreases performance.
 
 
 option.GI_PIXEL_EMISSION=Visible Voxel Emitter Detail
 option.GI_PIXEL_EMISSION.comment=Refine verified voxel emitter hits using current emissive pixels. Disable to compare GPU cost. Offscreen lighting still uses voxel emission.
 option.GI_LABPBR_EMISSION=LabPBR Emission
-option.GI_LABPBR_EMISSION.comment=Read the resource pack specular alpha channel for emission and use texture color. May add a texture read per material pixel.
+option.GI_LABPBR_EMISSION.comment=Make surfaces glow where the resource pack's specular maps mark them as emissive (LabPBR). Combines with Generated Emission.
 option.VL_SCREEN_OCCLUSION=Screen-Space Godray Occlusion
 option.VL_SCREEN_OCCLUSION.comment=Use visible depth to reject some low-sun light shafts missed by the shadow map. Offscreen blockers cannot be detected.
 
@@ -551,8 +560,6 @@ option.GI_CACHE_RING.comment=World-addressed cache updates one quarter of cells 
 option.GI_ADAPTIVE_RAYS=Adaptive Settled Rays
 option.GI_ADAPTIVE_RAYS.comment=Reduce primary rays on mature stationary surfaces, while preserving full rate during motion, edits, warmup and raw PT. Applies to Full Ray Rate.
 
-option.GI_SHARED_REFLECTIONS=Shared Rough Reflections
-option.GI_SHARED_REFLECTIONS.comment=Trace rough planar opaque reflections at half resolution and reuse geometry-compatible samples. Mirror-like materials, water, puddles and multi-sample specular settings retain full-resolution tracing.
 
 profile.PT_REFERENCE=PT Reference
 profile.PT_VOLUME=PT Test: Smaller Volume

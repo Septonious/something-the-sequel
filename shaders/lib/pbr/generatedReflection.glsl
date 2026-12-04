@@ -59,7 +59,9 @@ vec4 pbrTranslucentHit(vec3 origin,vec3 direction,float limit) {
     return vec4(0.0);
 }
 #endif
+float pbrRayDistance = 1024.0;
 vec3 pbrWorldRay(vec3 worldPos, vec3 geometryNormal, vec3 direction, float sky, float roughness) {
+    pbrRayDistance = 1024.0;
     vec3 origin = worldToVoxel(worldPos + geometryNormal * 0.035);
     if (any(lessThan(origin, vec3(0.0))) || any(greaterThanEqual(origin, voxelVolumeSize))) return pbrSkyRadiance(direction, sky);
     uint startWord = texelFetch(voxelGiSampler, ivec3(floor(origin)), 0).r;
@@ -70,6 +72,7 @@ vec3 pbrWorldRay(vec3 worldPos, vec3 geometryNormal, vec3 direction, float sky, 
     for (int bounce = 0; bounce < 3; ++bounce) {
         ivec3 hitCell, hitFace; float hitDistance; uint hitWord;
         bool hit=voxelReflectionHit(origin,direction,hitCell,hitFace,hitDistance,hitWord);
+        if (bounce == 0 && layers == 0 && hit) pbrRayDistance = hitDistance;
 #ifdef SOLAS_LATE_REFLECTION
         // Only smooth primary specular lobes pay for the bounded screen search.
         if(bounce==0 && roughness<0.30) {
@@ -123,42 +126,4 @@ vec3 pbrWorldRay(vec3 worldPos, vec3 geometryNormal, vec3 direction, float sky, 
         if (!isInsideVoxelVolume(origin)) return accumulated + throughput * pbrSkyRadiance(direction, sky);
     }
     return accumulated;
-}
-
-vec3 pbrReflectionDirection(vec3 incident, vec3 shading, vec3 geometry) {
-    vec3 direction = reflect(incident, shading);
-    if (dot(direction, geometry) <= 0.001) direction = reflect(incident, geometry);
-    return normalize(direction);
-}
-
-// GGX visible-normal sampling in the shading frame. A fixed quadrature
-// avoids adding a second noisy temporal estimator to the diffuse denoiser.
-vec3 pbrRoughDirection(vec3 incident, vec3 normal, vec3 geometry, float smoothness, int ray, int rays, out float visibility) {
-    vec3 mirror = pbrReflectionDirection(incident, normal, geometry);
-    float alpha = max(pow2(1.0 - smoothness), 0.002);
-    visibility = 1.0;
-    if (rays == 1) return mirror; // Low-cost cone-footprint approximation.
-    vec3 tangent = normalize(cross(abs(normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), normal));
-    vec3 bitangent = cross(normal, tangent);
-    vec3 view = -incident;
-    vec3 v = vec3(dot(view, tangent), dot(view, bitangent), max(dot(view, normal), 0.001));
-    vec3 vh = normalize(vec3(alpha * v.xy, v.z));
-    float lensq = dot(vh.xy, vh.xy);
-    vec3 t1 = lensq > 0.000001 ? vec3(-vh.y, vh.x, 0.0) * inversesqrt(lensq) : vec3(1.0, 0.0, 0.0);
-    vec3 t2 = cross(vh, t1);
-    float radius = sqrt((float(ray) + 0.5) / float(rays));
-    float angle = float(ray) * 2.39996323;
-    vec2 disk = radius * vec2(cos(angle), sin(angle));
-    disk.y = mix(sqrt(max(1.0 - disk.x * disk.x, 0.0)), disk.y, 0.5 * (1.0 + vh.z));
-    vec3 nh = disk.x * t1 + disk.y * t2 + sqrt(max(1.0 - dot(disk, disk), 0.0)) * vh;
-    vec3 h = normalize(vec3(alpha * nh.xy, max(nh.z, 0.0)));
-    h = tangent * h.x + bitangent * h.y + normal * h.z;
-    vec3 direction = reflect(incident, h);
-    float noL = dot(normal, direction);
-    if (dot(direction, geometry) <= 0.001 || noL <= 0.001) {
-        visibility = 0.0;
-        return mirror;
-    }
-    visibility = 2.0 * noL / (noL + sqrt(alpha * alpha + (1.0 - alpha * alpha) * noL * noL));
-    return normalize(direction);
 }

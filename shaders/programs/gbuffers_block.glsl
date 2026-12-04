@@ -12,6 +12,9 @@
 in vec4 color;
 in vec3 normal;
 in vec2 texCoord, lmCoord;
+#ifdef LABPBR_NORMALS
+in vec3 tangent, binormal;
+#endif
 
 // Uniforms //
 uniform int isEyeInWater;
@@ -36,8 +39,11 @@ uniform vec3 cameraPosition;
 uniform vec4 lightningBoltPosition;
 
 uniform sampler2D texture, noisetex;
-#if defined GI && defined GI_LABPBR_EMISSION
+#ifdef GI_LABPBR_EMISSION
 uniform sampler2D specular;
+#endif
+#ifdef LABPBR_NORMALS
+uniform sampler2D normals;
 #endif
 
 #ifdef VX_SUPPORT
@@ -92,6 +98,9 @@ uniform mat4 shadowModelView;
 #ifdef GI
 #include "/lib/vx/giApply.glsl"
 #endif
+#ifdef LABPBR_NORMALS
+#include "/lib/pbr/labPBR.glsl"
+#endif
 
 // Main //
 void main() {
@@ -100,6 +109,9 @@ void main() {
 
     vec2 lightmap = clamp(lmCoord, vec2(0.0), vec2(1.0));
     vec3 newNormal = normal;
+    #ifdef LABPBR_NORMALS
+    newNormal = labPBRNormal(texture2D(normals, texCoord), normal, tangent, binormal);
+    #endif
     vec3 screenPos = vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), gl_FragCoord.z);
     vec3 viewPos = ToNDC(screenPos);
     vec3 worldPos = ToWorld(viewPos);
@@ -116,7 +128,7 @@ void main() {
 	float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
 	#endif
 
-    #if defined GI && defined GI_LABPBR_EMISSION
+    #ifdef GI_LABPBR_EMISSION
     // LabPBR alpha 255 is reserved; 0..254 is linear emission.
     float labEmission = texture2D(specular, texCoord).a * 255.0;
     emission = max(emission, labEmission < 254.5 ? labEmission / 254.0 : 0.0);
@@ -193,7 +205,7 @@ void main() {
     #else
     /* RENDERTARGETS: 0,9,10,11,13,4 */
     #endif
-    writeOpaqueMaterial(albedo,newNormal,normal,lightmap,color.a,pow2(color.a),emission,0.0,0.0,subsurface,flags,0.0,packedEmission,0.0,vec4(0.0));
+    writeOpaqueMaterial(albedo,newNormal,normal,lightmap,color.a,pow2(color.a),emission,0.0,0.0,0.0,subsurface,flags,0.0,packedEmission,0.0,vec4(0.0));
     #endif
 }
 
@@ -209,6 +221,10 @@ void main() {
 out vec4 color;
 out vec3 normal;
 out vec2 texCoord, lmCoord;
+#ifdef LABPBR_NORMALS
+out vec3 tangent, binormal;
+attribute vec4 at_tangent;
+#endif
 
 // Uniforms //
 #ifdef TAA
@@ -233,6 +249,10 @@ void main() {
     color = gl_Color;
 
     normal = normalize(gl_NormalMatrix * gl_Normal);
+    #ifdef LABPBR_NORMALS
+    tangent = normalize(gl_NormalMatrix * at_tangent.xyz);
+    binormal = normalize(gl_NormalMatrix * cross(at_tangent.xyz, gl_Normal.xyz) * at_tangent.w);
+    #endif
 
 	//Position
 	vec4 position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex;

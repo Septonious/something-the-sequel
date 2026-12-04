@@ -35,7 +35,7 @@ vec3 resolveOpaqueSurface(vec3 albedo,vec2 uv,float depth,vec3 viewPos,vec3 worl
     int kind=m.flags&3;
     bool special=(m.flags&MATERIAL_LEAF_OR_HEAD)!=0;
     bool foliage=(m.flags&MATERIAL_FOLIAGE)!=0;
-    float f0=(m.flags&MATERIAL_F0)!=0?0.04:0.0;
+    float f0=(m.flags&MATERIAL_F0)!=0?m.f0:0.0;
     SurfaceLightingResult result=evaluateSurfaceLighting(albedo,vec3(uv,depth),viewPos,worldPos,m.shadingNormal,m.geometryNormal,shadow,
         m.lightmap,clamp(dot(m.shadingNormal,upVec),-1.0,1.0),clamp(dot(m.shadingNormal,lightVec),0.0,1.0),
         clamp(dot(m.shadingNormal,eastVec),-1.0,1.0),m.subsurface,m.emission,m.smoothness,m.metalness,f0,m.vertexAlpha,m.vanillaAo,kind);

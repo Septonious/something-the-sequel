@@ -26,6 +26,12 @@ uniform vec3 cameraPosition;
 uniform vec3 skyColor;
 
 uniform sampler2D colortex0, colortex7;
+#ifdef SOLAS_REFLECTION_PREPASS
+uniform vec3 previousCameraPosition;
+uniform mat4 gbufferPreviousModelView, gbufferPreviousProjection;
+#else
+uniform sampler2D colortex9, colortex10;
+#endif
 #ifdef TAA
 #include "/lib/antialiasing/jitterPattern.glsl"
 #ifndef GI
@@ -141,129 +147,251 @@ vec3 pbrSkyRadiance(vec3 direction, float sky) {
     return pow(max(atmosphere, vec3(0.0)), vec3(2.2)) * pow4(sky);
 }
 
-#ifdef GI_SHARED_REFLECTIONS_ACTIVE
-#include "/lib/pbr/sharedReflection.glsl"
+#if defined PBR_SPECULAR || defined RAIN_PUDDLES
+layout(std430, binding = 5) buffer pbrReflectionHistory {
+    uvec4 pbrHistory[];
+};
+
+struct PbrPixel {
+    vec3 viewPos;
+    vec3 worldPos;
+    vec3 normal;
+    vec3 geometryNormal;
+    vec3 weight;
+    float smoothness;
+    float puddle;
+    float traceFade;
+};
+
+bool pbrPixelSetup(vec2 uv, vec4 material, float depth, out PbrPixel p) {
+    p.smoothness = pbrSmoothness(material);
+    p.puddle = pbrPuddle(material);
+    bool metal = pbrMetal(material);
+    #ifndef PBR_SPECULAR
+    p.smoothness = 0.0;
+    metal = false;
+    #endif
+    #ifndef RAIN_PUDDLES
+    p.puddle = 0.0;
+    #endif
+    if (!(p.smoothness > 0.10 || metal || p.puddle > 0.0) || depth <= 0.56 || depth >= 1.0) return false;
+    p.viewPos = ToView(vec3(uv - pbrJitterUV(), depth));
+    p.worldPos = ToWorld(p.viewPos);
+    p.normal = pbrDecodeNormal(material);
+    vec3 incident = normalize(p.viewPos);
+    p.weight = pbrReflectionWeight(pbrDecodeF0(material), p.normal, p.viewPos, p.smoothness, metal);
+    p.traceFade = p.puddle > 0.0 ? 1.0 : smoothstep(0.004, 0.018, maxOf(p.weight));
+    if (p.traceFade <= 0.0) return false;
+    p.geometryNormal = p.normal;
+    #ifdef WORLD_SPACE_REFLECTIONS
+    vec3 faceNormal = pbrGeometryNormal(material);
+    if (faceNormal != vec3(0.0)) p.geometryNormal = normalize(mat3(gbufferModelView) * faceNormal);
+    else {
+    // Fallback for non-axis-aligned geometry and entities.
+    vec2 stepUV = 1.0 / vec2(textureSize(depthtex0, 0));
+    vec2 left = uv - vec2(stepUV.x, 0.0), right = uv + vec2(stepUV.x, 0.0);
+    vec2 down = uv - vec2(0.0, stepUV.y), up = uv + vec2(0.0, stepUV.y);
+    vec3 dx0 = p.viewPos - ToView(vec3(left - pbrJitterUV(), texture2D(depthtex0, left).r));
+    vec3 dx1 = ToView(vec3(right - pbrJitterUV(), texture2D(depthtex0, right).r)) - p.viewPos;
+    vec3 dy0 = p.viewPos - ToView(vec3(down - pbrJitterUV(), texture2D(depthtex0, down).r));
+    vec3 dy1 = ToView(vec3(up - pbrJitterUV(), texture2D(depthtex0, up).r)) - p.viewPos;
+    vec3 geo = cross(dot(dx0, dx0) < dot(dx1, dx1) ? dx0 : dx1, dot(dy0, dy0) < dot(dy1, dy1) ? dy0 : dy1);
+    if (dot(geo, geo) > 0.000000000001) {
+        geo = normalize(geo);
+        if (dot(geo, incident) > 0.0) geo = -geo;
+        if (dot(geo, p.normal) > 0.65) p.geometryNormal = geo;
+    }
+    }
+    #endif
+    if (p.puddle > 0.0) {
+        vec2 ripples = getRainRipples((p.worldPos.xz + cameraPosition.xz) * 4.0) * rainStrength * (1.0 - smoothstep(16.0, 40.0, length(p.worldPos)));
+        p.normal = normalize(mat3(gbufferModelView) * vec3(-ripples.x * 0.15, 1.0, -ripples.y * 0.15));
+        p.geometryNormal = upVec;
+        p.weight = clamp(pbrFresnel(pbrDecodeF0(material), p.normal, p.viewPos) * SPECULAR_STRENGTH, 0.0, 1.0);
+    }
+    return true;
+}
+
+float pbrPixelNoise() {
+    return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+}
 #endif
 
 #ifdef SOLAS_REFLECTION_PREPASS
-void main() {
-    /* RENDERTARGETS: 9 */
-    gl_FragData[0] = vec4(0.0);
-    #ifdef GI_SHARED_REFLECTIONS_ACTIVE
-    ivec2 pixel = ivec2(gl_FragCoord.xy) * 2;
+#if defined PBR_SPECULAR || defined RAIN_PUDDLES
+float pbrHistoryLength(float alpha, float hitDistance) {
+    float motion = length(cameraPosition - previousCameraPosition);
+    return min(1.0 + 31.0 * smoothstep(0.0, 0.15, alpha), 1.0 + alpha * min(hitDistance, 64.0) / max(motion, 0.0001));
+}
+
+bool pbrHistoryFetch(vec3 worldPos, vec3 worldGeometry, float smoothness, out vec3 radiance, out float frames, out float hitDistance) {
+    vec3 previousView = mat3(gbufferPreviousModelView) * (worldPos + (cameraPosition - previousCameraPosition)) + gbufferPreviousModelView[3].xyz;
+    vec4 clip = gbufferPreviousProjection * vec4(previousView, 1.0);
+    if (clip.w <= 0.0) return false;
     ivec2 size = textureSize(depthtex0, 0);
-    if (any(greaterThanEqual(pixel, size))) return;
+    vec2 coord = (clip.xy / clip.w * 0.5 + 0.5) * vec2(size) - 0.5;
+    ivec2 base = ivec2(floor(coord));
+    vec2 blend = coord - vec2(base);
+    vec3 planeNormal = mat3(gbufferPreviousModelView) * worldGeometry;
+    vec2 scale = vec2(gbufferPreviousProjection[0][0], gbufferPreviousProjection[1][1]);
+    vec2 shift = vec2(gbufferPreviousProjection[2][0], gbufferPreviousProjection[2][1]);
+    vec4 sum = vec4(0.0);
+    float distanceSum = 0.0;
+    float total = 0.0;
+    for (int i = 0; i < 4; i++) {
+        ivec2 offset = ivec2(i & 1, i >> 1);
+        ivec2 tap = base + offset;
+        if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, size))) continue;
+        int index = tap.y * size.x + tap.x;
+        if (index >= pbrHistory.length()) continue;
+        uvec4 entry = pbrHistory[index];
+        vec2 blueFrames = unpackHalf2x16(entry.y);
+        if (blueFrames.y <= 0.0) continue;
+        vec4 meta = unpackUnorm4x8(entry.w);
+        if (dot(pbrOctDecode(meta.xy), worldGeometry) < 0.9 || abs(meta.z - smoothness) > 0.1) continue;
+        float depth = uintBitsToFloat(entry.z);
+        vec2 ndc = (vec2(tap) + 0.5) / vec2(size) * 2.0 - 1.0;
+        vec3 tapView = vec3((ndc + shift) * depth / scale, -depth);
+        if (abs(dot(tapView - previousView, planeNormal)) > max(0.02, depth * 0.005)) continue;
+        vec2 w = mix(1.0 - blend, blend, vec2(offset));
+        float weight = w.x * w.y;
+        sum += vec4(unpackHalf2x16(entry.x), blueFrames) * weight;
+        distanceSum += (exp2(meta.w * 11.0) - 1.0) * weight;
+        total += weight;
+    }
+    if (total < 0.01) return false;
+    sum /= total;
+    radiance = sum.rgb;
+    frames = sum.a;
+    hitDistance = distanceSum / total;
+    return true;
+}
+#endif
+
+void main() {
+    vec4 result = vec4(0.0);
+    float hitDistance = 0.0;
+    #if defined PBR_SPECULAR || defined RAIN_PUDDLES
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec4 material = texelFetch(colortex7, pixel, 0);
-    if (!pbrSharedEligible(material)) return;
     float depth = texelFetch(depthtex0, pixel, 0).r;
-    if (depth <= 0.56 || depth >= 1.0 || depth < texelFetch(depthtex1, pixel, 0).r) return;
-    vec3 viewPos = ToView(vec3((vec2(pixel) + 0.5) / vec2(size) - pbrJitterUV(), depth));
-    vec3 normal = pbrDecodeNormal(material);
-    float smoothness = pbrSmoothness(material);
-    if (maxOf(pbrReflectionWeight(pbrDecodeF0(material), normal, viewPos, smoothness)) <= 0.004) return;
-    vec3 geometry = pbrGeometryNormal(material);
-    vec3 worldPos = ToWorld(viewPos);
-    vec3 incident = normalize(mat3(gbufferModelViewInverse) * normalize(viewPos));
-    vec3 shading = normalize(mat3(gbufferModelViewInverse) * normal);
-    vec3 direction = pbrReflectionDirection(incident, shading, geometry);
-    vec3 reflection = pbrWorldRay(worldPos, geometry, direction, pbrSky(material), 1.0 - smoothness);
-    if (!any(isnan(reflection)) && !any(isinf(reflection)))
-        gl_FragData[0] = vec4(clamp(reflection, vec3(0.0), vec3(65504.0)), 1.0);
+    PbrPixel p;
+    if (!(depth > 0.56 && depth < texelFetch(depthtex1, pixel, 0).r) && pbrPixelSetup(texCoord, material, depth, p)) {
+        vec3 worldIncident = normalize(mat3(gbufferModelViewInverse) * normalize(p.viewPos));
+        vec3 worldShading = normalize(mat3(gbufferModelViewInverse) * p.normal);
+        vec3 worldGeometry = normalize(mat3(gbufferModelViewInverse) * p.geometryNormal);
+        float alpha = p.puddle > 0.0 ? 0.0 : pow2(1.0 - p.smoothness);
+        int shift = alpha >= 0.25 ? 3 : (alpha >= 0.05 ? 2 : 0);
+        int xBits = shift - shift / 2;
+        int phase = (pixel.x & ((1 << xBits) - 1)) | ((pixel.y & ((1 << (shift / 2)) - 1)) << xBits);
+        vec3 radiance = vec3(0.0);
+        float frames = 1.0;
+        bool reuse = alpha > 0.005 && pbrHistoryFetch(p.worldPos, worldGeometry, p.smoothness, radiance, frames, hitDistance);
+        if (!reuse || phase == (frameCounter & ((1 << shift) - 1))) {
+            int rays = p.smoothness > 0.88 || p.puddle > 0.0 || maxOf(p.weight) < 0.035 ? 1 : PBR_REFLECTION_SAMPLES;
+            vec2 noise = fract(vec2(pbrPixelNoise(), Bayer16(gl_FragCoord.xy)) + vec2(0.7548776662, 0.5698402910) * float((frameCounter >> shift) & 4095));
+            vec3 traced = vec3(0.0);
+            float traceDistance = 0.0;
+            for (int i = 0; i < rays; i++) {
+                float visibility;
+                vec2 u = fract(noise + vec2(float(i) / float(rays), float(i) * 0.618034));
+                vec3 direction = p.puddle > 0.0 ? pbrReflectionDirection(worldIncident, worldShading, worldGeometry) : pbrRoughDirection(worldIncident, worldShading, worldGeometry, p.smoothness, vec2(u.x * 0.8, u.y), visibility);
+                #ifdef WORLD_SPACE_REFLECTIONS
+                traced += pbrWorldRay(p.worldPos, worldGeometry, direction, pbrSky(material), p.puddle > 0.0 ? 0.0 : 1.0 - p.smoothness);
+                traceDistance += pbrRayDistance;
+                #else
+                traced += pbrSkyRadiance(direction, pbrSky(material));
+                traceDistance += 1024.0;
+                #endif
+            }
+            traced /= float(rays);
+            traceDistance /= float(rays);
+            float limit = max(pbrHistoryLength(alpha, traceDistance) / float(1 << shift), 1.0);
+            frames = reuse ? min(frames + 1.0, limit) : 1.0;
+            radiance = reuse ? mix(radiance, traced, 1.0 / frames) : traced;
+            hitDistance = traceDistance;
+        }
+        if (!any(isnan(radiance)) && !any(isinf(radiance)))
+            result = vec4(clamp(radiance, vec3(0.0), vec3(65504.0)), frames);
+    }
     #endif
+    /* RENDERTARGETS: 9,10 */
+    gl_FragData[0] = result;
+    gl_FragData[1] = vec4(hitDistance, 0.0, 0.0, 1.0);
 }
 #else
+#if defined PBR_SPECULAR || defined RAIN_PUDDLES
+vec3 pbrSpatialFilter(ivec2 pixel, PbrPixel p, vec4 material, vec4 center, float hitDistance) {
+    float alpha = p.puddle > 0.0 ? 0.0 : pow2(1.0 - p.smoothness);
+    float footprint = alpha * hitDistance / max(-p.viewPos.z, 0.5) * gbufferProjection[1][1] * viewHeight * 0.5;
+    float radius = min(footprint * inversesqrt(max(center.a, 1.0)), 24.0);
+    if (radius < 1.0) return center.rgb;
+    ivec2 size = textureSize(depthtex0, 0);
+    vec3 face = pbrGeometryNormal(material);
+    float tolerance = max(0.02, -p.viewPos.z * 0.005);
+    float angle = 6.28318531 * fract(pbrPixelNoise() + 0.618034 * float(frameCounter & 4095));
+    vec3 sum = center.rgb;
+    float total = 1.0;
+    for (int i = 0; i < 8; i++) {
+        float r = radius * sqrt((float(i) + 0.5) / 8.0);
+        float a = angle + float(i) * 2.39996323;
+        ivec2 tap = pixel + ivec2(round(r * vec2(cos(a), sin(a))));
+        if (tap == pixel || any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, size))) continue;
+        vec4 tapColor = texelFetch(colortex9, tap, 0);
+        if (tapColor.a <= 0.0) continue;
+        vec4 tapMaterial = texelFetch(colortex7, tap, 0);
+        if (abs(pbrSmoothness(tapMaterial) - p.smoothness) > 0.1 || pbrPuddle(tapMaterial) > 0.0 ||
+            pbrGeometryNormal(tapMaterial) != face || dot(pbrDecodeNormal(tapMaterial), p.normal) < 0.8) continue;
+        vec3 tapView = ToView(vec3((vec2(tap) + 0.5) / vec2(size) - pbrJitterUV(), texelFetch(depthtex0, tap, 0).r));
+        if (abs(dot(tapView - p.viewPos, p.geometryNormal)) > tolerance) continue;
+        sum += tapColor.rgb;
+        total += 1.0;
+    }
+    return sum / total;
+}
+#endif
+
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec3 color = texelFetch(colortex0, pixel, 0).rgb;
     vec4 material = texelFetch(colortex7, pixel, 0);
+    #if defined PBR_SPECULAR || defined RAIN_PUDDLES
+    ivec2 size = textureSize(depthtex0, 0);
+    int index = pixel.y * size.x + pixel.x;
+    bool stored = index < pbrHistory.length();
+    #endif
     // Water/glass has already been rasterized. Preserve its refraction metadata,
     // never interpret it as packed opaque material properties.
     float frontDepth = texelFetch(depthtex0,pixel,0).r;
     float opaqueDepth = texelFetch(depthtex1,pixel,0).r;
     bool translucent = frontDepth > 0.56 && frontDepth < opaqueDepth;
     if (translucent) {
+        #if defined PBR_SPECULAR || defined RAIN_PUDDLES
+        if (stored) pbrHistory[index].y = 0u;
+        #endif
         gl_FragData[0]=vec4(color,1.0);
         gl_FragData[1]=material;
         return;
     }
-    float smoothness = pbrSmoothness(material);
-    float puddle = pbrPuddle(material);
-    #ifndef GENERATED_SPECULAR
-    smoothness = 0.0;
+    #if defined PBR_SPECULAR || defined RAIN_PUDDLES
+    PbrPixel p;
+    if (pbrPixelSetup(texCoord, material, frontDepth, p)) {
+        vec4 center = texelFetch(colortex9, pixel, 0);
+        float hitDistance = texelFetch(colortex10, pixel, 0).r;
+        vec3 filtered = pbrSpatialFilter(pixel, p, material, center, hitDistance);
+        vec3 reflection = filtered * p.traceFade;
+        vec3 incident = normalize(p.viewPos);
+        vec3 combined = pow(max(pow(max(color, vec3(0.0)), vec3(2.2)) + reflection * p.weight, vec3(0.0)), vec3(1.0 / 2.2));
+        float wetFresnel = 0.15 + 0.85 * pow3(clamp(1.0 + dot(p.normal, incident), 0.0, 1.0));
+        combined = mix(combined, pow(max(reflection, vec3(0.0)), vec3(1.0 / 2.2)), wetFresnel * p.puddle);
+        // Fog is affine in the incoming colour. Its transmission does not depend on sky colour.
+        vec3 dummy = vec3(0.0);
+        float transmission = Fog(dummy, p.viewPos, vec3(0.0), frontDepth);
+        color = mix(color, combined, clamp(transmission, 0.0, 1.0));
+        if (stored) pbrHistory[index] = uvec4(packHalf2x16(filtered.rg), packHalf2x16(vec2(filtered.b, center.a)), floatBitsToUint(-p.viewPos.z),
+            packUnorm4x8(vec4(pbrOctEncode(normalize(mat3(gbufferModelViewInverse) * p.geometryNormal)), p.smoothness, log2(1.0 + min(hitDistance, 2047.0)) / 11.0)));
+    } else if (stored) pbrHistory[index].y = 0u;
     #endif
-    #ifndef RAIN_PUDDLES
-    puddle = 0.0;
-    #endif
-    if (smoothness > 0.10 || puddle > 0.0) {
-        float z0 = frontDepth;
-        if (z0 > 0.56 && z0 < 1.0) {
-            vec3 viewPos = ToView(vec3(texCoord - pbrJitterUV(), z0));
-            vec3 worldPos = ToWorld(viewPos);
-            vec3 normal = pbrDecodeNormal(material);
-            vec3 incident = normalize(viewPos);
-            vec3 weight = pbrReflectionWeight(pbrDecodeF0(material), normal, viewPos, smoothness);
-            float traceFade = puddle > 0.0 ? 1.0 : smoothstep(0.004, 0.018, maxOf(weight));
-            if (traceFade > 0.0) {
-                vec3 geometryNormal = normal;
-                #ifdef WORLD_SPACE_REFLECTIONS
-                vec3 faceNormal = pbrGeometryNormal(material);
-                if (faceNormal != vec3(0.0)) geometryNormal = normalize(mat3(gbufferModelView) * faceNormal);
-                else {
-                // Fallback for non-axis-aligned geometry and entities.
-                vec2 stepUV = 1.0 / vec2(textureSize(depthtex0, 0));
-                vec2 left = texCoord - vec2(stepUV.x, 0.0), right = texCoord + vec2(stepUV.x, 0.0);
-                vec2 down = texCoord - vec2(0.0, stepUV.y), up = texCoord + vec2(0.0, stepUV.y);
-                vec3 dx0 = viewPos - ToView(vec3(left - pbrJitterUV(), texture2D(depthtex0, left).r));
-                vec3 dx1 = ToView(vec3(right - pbrJitterUV(), texture2D(depthtex0, right).r)) - viewPos;
-                vec3 dy0 = viewPos - ToView(vec3(down - pbrJitterUV(), texture2D(depthtex0, down).r));
-                vec3 dy1 = ToView(vec3(up - pbrJitterUV(), texture2D(depthtex0, up).r)) - viewPos;
-                vec3 geo = cross(dot(dx0, dx0) < dot(dx1, dx1) ? dx0 : dx1, dot(dy0, dy0) < dot(dy1, dy1) ? dy0 : dy1);
-                if (dot(geo, geo) > 0.000000000001) {
-                    geo = normalize(geo);
-                    if (dot(geo, incident) > 0.0) geo = -geo;
-                    if (dot(geo, normal) > 0.65) geometryNormal = geo;
-                }
-                }
-                #endif
-                if (puddle > 0.0) {
-                    vec2 ripples = getRainRipples((worldPos.xz + cameraPosition.xz) * 4.0) * rainStrength * (1.0 - smoothstep(16.0, 40.0, length(worldPos)));
-                    normal = normalize(mat3(gbufferModelView) * vec3(-ripples.x * 0.15, 1.0, -ripples.y * 0.15));
-                    geometryNormal = upVec;
-                }
-                vec3 worldGeometry = normalize(mat3(gbufferModelViewInverse) * geometryNormal);
-                vec3 worldDirection = normalize(mat3(gbufferModelViewInverse) * reflect(incident, normal));
-                #ifdef WORLD_SPACE_REFLECTIONS
-                worldDirection = normalize(mat3(gbufferModelViewInverse) * pbrReflectionDirection(incident, normal, geometryNormal));
-                #endif
-                if (puddle > 0.0) weight = clamp(pbrFresnel(pbrDecodeF0(material), normal, viewPos) * SPECULAR_STRENGTH, 0.0, 1.0);
-                vec3 reflection = vec3(0.0);
-                #ifdef WORLD_SPACE_REFLECTIONS
-                int rays = smoothness > 0.88 || puddle > 0.0 || maxOf(weight) < 0.035 ? 1 : PBR_REFLECTION_SAMPLES;
-                vec3 worldIncident = normalize(mat3(gbufferModelViewInverse) * incident);
-                vec3 worldShading = normalize(mat3(gbufferModelViewInverse) * normal);
-                bool sharedHit = false;
-                #ifdef GI_SHARED_REFLECTIONS_ACTIVE
-                sharedHit = pbrSharedEligible(material) && pbrSharedResolve(pixel, material, viewPos, normal, geometryNormal, reflection);
-                #endif
-                if (!sharedHit) for (int i = 0; i < rays; i++) {
-                    float rayVisibility;
-                    vec3 direction = pbrRoughDirection(worldIncident, worldShading, worldGeometry, smoothness, i, rays, rayVisibility);
-                    if (rayVisibility > 0.0) reflection += pbrWorldRay(worldPos, worldGeometry, direction, pbrSky(material), puddle > 0.0 ? 0.0 : 1.0 - smoothness) * rayVisibility;
-                }
-                reflection *= traceFade / float(rays);
-                #else
-                reflection = pbrSkyRadiance(worldDirection, pbrSky(material)) * traceFade;
-                #endif
-                vec3 combined = pow(max(pow(max(color, vec3(0.0)), vec3(2.2)) + reflection * weight, vec3(0.0)), vec3(1.0 / 2.2));
-                float wetFresnel = 0.15 + 0.85 * pow3(clamp(1.0 + dot(normal, incident), 0.0, 1.0));
-                combined = mix(combined, pow(max(reflection, vec3(0.0)), vec3(1.0 / 2.2)), wetFresnel * puddle);
-                // Fog is affine in the incoming colour. Its transmission does not depend on sky colour.
-                vec3 dummy = vec3(0.0);
-                float transmission = Fog(dummy, viewPos, vec3(0.0), z0);
-                color = mix(color, combined, clamp(transmission, 0.0, 1.0));
-            }
-        }
-    }
     /* RENDERTARGETS: 0,7 */
     gl_FragData[0] = vec4(color, 1.0);
     gl_FragData[1] = vec4(0.0);

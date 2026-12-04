@@ -6,7 +6,7 @@
 #endif
 #endif
 
-#if defined GENERATED_SPECULAR && defined GENERATED_MATERIAL_DATA
+#if defined PBR_SPECULAR && defined GENERATED_MATERIAL_DATA
 #include "/lib/pbr/generatedMaterialData.glsl"
 #endif
 
@@ -312,10 +312,9 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
     albedo = pow(albedo, vec3(2.2));
 
     vec3 diffuseMaterial = albedo * (1.0 - metalness);
-    #if defined GENERATED_SPECULAR && defined WORLD_SPACE_REFLECTIONS && (defined GBUFFERS_TERRAIN || defined GBUFFERS_ENTITIES || defined GBUFFERS_HAND || defined SOLAS_DEFERRED_LIGHTING)
+    #if defined PBR_SPECULAR && defined WORLD_SPACE_REFLECTIONS && (defined GBUFFERS_TERRAIN || defined GBUFFERS_ENTITIES || defined GBUFFERS_HAND || defined SOLAS_DEFERRED_LIGHTING)
     if (smoothness > 0.01 && surfaceKind != 3) {
-        vec3 fresnel = mix(mix(vec3(0.04), clamp(albedo * 0.86, vec3(0.0), vec3(0.88)), metalness), vec3(1.0), pow5(clamp(1.0 + dot(newNormal, normalize(viewPos)), 0.0, 1.0)));
-        vec3 reflectionWeight = clamp(fresnel * pbrLobe(smoothness) * SPECULAR_STRENGTH, 0.0, 1.0);
+        vec3 reflectionWeight = pbrReflectionWeight(mix(vec3(max(f0, 0.04)), clamp(albedo * 0.86, vec3(0.0), vec3(0.88)), metalness), newNormal, viewPos, smoothness, metalness > 0.5);
         diffuseMaterial *= 1.0 - reflectionWeight * smoothstep(0.004, 0.018, maxOf(reflectionWeight));
     }
     #endif

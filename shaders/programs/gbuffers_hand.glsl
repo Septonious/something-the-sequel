@@ -9,6 +9,9 @@ in vec4 color;
 in vec3 normal;
 in vec3 handViewPos;
 in vec2 texCoord, lmCoord;
+#ifdef LABPBR_NORMALS
+in vec3 tangent, binormal;
+#endif
 
 // Uniforms //
 uniform int isEyeInWater;
@@ -35,6 +38,12 @@ uniform vec3 cameraPosition;
 uniform vec4 lightningBoltPosition;
 
 uniform sampler2D texture, noisetex;
+#if defined LABPBR_SPECULAR || defined LABPBR_NORMALS
+uniform sampler2D specular;
+#endif
+#ifdef LABPBR_NORMALS
+uniform sampler2D normals;
+#endif
 
 #ifdef VX_SUPPORT
 uniform sampler3D floodfillSampler, floodfillSamplerCopy;
@@ -70,10 +79,13 @@ uniform mat4 shadowModelView;
 #if (defined GENERATED_EMISSION || defined GENERATED_SPECULAR) && defined IS_IRIS
 #include "/lib/pbr/generatedPBR.glsl"
 #endif
+#if defined LABPBR_SPECULAR || defined LABPBR_NORMALS
+#include "/lib/pbr/labPBR.glsl"
+#endif
 #ifdef GENERATED_MATERIAL_DATA
 #include "/lib/pbr/generatedMaterialData.glsl"
 #endif
-#if defined GENERATED_SPECULAR && defined WORLD_SPACE_REFLECTIONS
+#if defined PBR_SPECULAR && defined WORLD_SPACE_REFLECTIONS
 uniform float near;
 uniform sampler2D reflectionAtlas;
 uniform mat4 gbufferProjection;
@@ -112,19 +124,29 @@ void main() {
 
     vec2 lightmap = clamp(lmCoord, vec2(0.0), vec2(1.0));
     vec3 newNormal = normal;
+    #if defined LABPBR_SPECULAR || defined LABPBR_NORMALS
+    vec4 specularMap = texture2D(specular, texCoord);
+    #endif
+    #ifdef LABPBR_NORMALS
+    vec4 normalMap = texture2D(normals, texCoord);
+    if (labPBRMaterial(specularMap, normalMap)) newNormal = labPBRNormal(normalMap, normal, tangent, binormal);
+    #endif
     vec3 screenPos = vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), gl_FragCoord.z + 0.38);
     vec3 viewPos = handViewPos;
     vec3 worldPos = ToWorld(viewPos);
 
 	float subsurface = 0.0;
-    float emission = 0.0, smoothness = 0.0, metalness = 0.0;
+    float emission = 0.0, smoothness = 0.0, metalness = 0.0, f0 = 0.04;
     #if (defined GENERATED_EMISSION || defined GENERATED_SPECULAR) && defined IS_IRIS
     generateIPBR(albedo, worldPos, viewPos, lightmap, emission, smoothness, metalness, subsurface);
     smoothness = clamp(smoothness, 0.0, 0.95) * (1.0 - emission);
     metalness = clamp(metalness, 0.0, 1.0) * (1.0 - emission);
     #endif
+    #ifdef LABPBR_SPECULAR
+    if (specularMap != vec4(0.0)) labPBRSpecular(specularMap, smoothness, metalness, f0);
+    #endif
     #ifdef GENERATED_MATERIAL_DATA
-    vec3 reflectance = pbrF0(albedo.rgb, metalness);
+    vec3 reflectance = pbrF0(albedo.rgb, metalness, f0);
     #endif
     #ifndef WORLD_SPACE_REFLECTIONS
     metalness = 0.0;
@@ -137,20 +159,21 @@ void main() {
     vec3 shadow = vec3(0.0);
     // Reduce only visible hand emission, not the held light cast on the world.
     emission *= 0.5;
-    gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission, smoothness, metalness, smoothness > 0.0 ? 0.04 : 0.0);
+    gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission, smoothness, metalness, smoothness > 0.0 ? f0 : 0.0);
 
-    #if defined GENERATED_SPECULAR && defined WORLD_SPACE_REFLECTIONS
-    vec3 weight = pbrReflectionWeight(reflectance, newNormal, viewPos, smoothness);
+    #if defined PBR_SPECULAR && defined WORLD_SPACE_REFLECTIONS
+    vec3 weight = pbrReflectionWeight(reflectance, newNormal, viewPos, smoothness, metalness > 0.5);
     float traceFade = smoothstep(0.004, 0.018, maxOf(weight));
-    if (smoothness > 0.01 && traceFade > 0.0) {
+    if ((smoothness > 0.01 || metalness > 0.5) && traceFade > 0.0) {
         vec3 geometry = normalize(mat3(gbufferModelViewInverse) * normal);
         vec3 incident = normalize(mat3(gbufferModelViewInverse) * normalize(viewPos));
         vec3 shading = normalize(mat3(gbufferModelViewInverse) * newNormal);
         vec3 reflection = vec3(0.0);
         int rays = smoothness > 0.88 || maxOf(weight) < 0.035 ? 1 : PBR_REFLECTION_SAMPLES;
         for (int i = 0; i < rays; i++) {
-            float rayVisibility;
-            vec3 ray = pbrRoughDirection(incident, shading, geometry, smoothness, i, rays, rayVisibility);
+            float rayVisibility = 1.0;
+            // Low-cost cone-footprint approximation.
+            vec3 ray = rays == 1 ? pbrReflectionDirection(incident, shading, geometry) : pbrRoughDirection(incident, shading, geometry, smoothness, vec2((float(i) + 0.5) / float(rays), float(i) * 0.381966011), rayVisibility);
             if (rayVisibility > 0.0) reflection += pbrWorldRay(worldPos, geometry, ray, lightmap.y, 1.0 - smoothness) * rayVisibility;
         }
         reflection /= float(rays);
@@ -189,6 +212,10 @@ out vec4 color;
 out vec3 normal;
 out vec3 handViewPos;
 out vec2 texCoord, lmCoord;
+#ifdef LABPBR_NORMALS
+out vec3 tangent, binormal;
+attribute vec4 at_tangent;
+#endif
 
 // Main //
 void main() {
@@ -200,6 +227,10 @@ void main() {
     color = gl_Color;
 
     normal = normalize(gl_NormalMatrix * gl_Normal);
+    #ifdef LABPBR_NORMALS
+    tangent = normalize(gl_NormalMatrix * at_tangent.xyz);
+    binormal = normalize(gl_NormalMatrix * cross(at_tangent.xyz, gl_Normal.xyz) * at_tangent.w);
+    #endif
 
 	handViewPos = (gl_ModelViewMatrix * gl_Vertex).xyz;
 	gl_Position = ftransform();
