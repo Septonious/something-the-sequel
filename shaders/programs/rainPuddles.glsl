@@ -233,7 +233,7 @@ float pbrPixelNoise() {
 #if defined PBR_SPECULAR || defined RAIN_PUDDLES
 float pbrHistoryLength(float alpha, float hitDistance) {
     float motion = length(cameraPosition - previousCameraPosition);
-    return min(1.0 + 31.0 * smoothstep(0.0, 0.15, alpha), 1.0 + alpha * min(hitDistance, 64.0) / max(motion, 0.0001));
+    return min(32.0, 1.0 + alpha * min(hitDistance, 64.0) / max(motion, 0.0001));
 }
 
 bool pbrHistoryFetch(vec3 worldPos, vec3 worldGeometry, float smoothness, out vec3 radiance, out float frames, out float hitDistance) {
@@ -328,6 +328,7 @@ void main() {
             traceDistance /= float(rays);
             float limit = max(pbrHistoryLength(alpha, traceDistance) / float(1 << shift), 1.0);
             frames = reuse ? min(frames + 1.0, limit) : 1.0;
+            if (reuse) traced *= min(1.0, (dot(radiance, vec3(0.2126, 0.7152, 0.0722)) + 0.01) * (1.0 + 16.0 * frames) / max(dot(traced, vec3(0.2126, 0.7152, 0.0722)), 0.000001));
             radiance = reuse ? mix(radiance, traced, 1.0 / frames) : traced;
             hitDistance = traceDistance;
         }
@@ -355,8 +356,11 @@ vec3 pbrSpatialFilter(ivec2 pixel, PbrPixel p, vec4 material, vec4 center, float
     for (int i = 0; i < 8; i++) {
         float r = radius * sqrt((float(i) + 0.5) / 8.0);
         float a = angle + float(i) * 2.39996323;
+        for (int attempt = 0; attempt < 3; attempt++) {
         ivec2 tap = pixel + ivec2(round(r * vec2(cos(a), sin(a))));
-        if (tap == pixel || any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, size))) continue;
+        r *= 0.4;
+        if (tap == pixel) break;
+        if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, size))) continue;
         vec4 tapColor = texelFetch(colortex9, tap, 0);
         if (tapColor.a <= 0.0) continue;
         vec4 tapMaterial = texelFetch(colortex7, tap, 0);
@@ -366,6 +370,8 @@ vec3 pbrSpatialFilter(ivec2 pixel, PbrPixel p, vec4 material, vec4 center, float
         if (abs(dot(tapView - p.viewPos, p.geometryNormal)) > tolerance) continue;
         sum += tapColor.rgb;
         total += 1.0;
+        break;
+        }
     }
     return sum / total;
 }
