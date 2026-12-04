@@ -1,8 +1,20 @@
 #include "/lib/common.glsl"
 
-#ifdef FSH
+#if defined FSH || defined SOLAS_REFLECTION_PREPASS
 
+#ifdef SOLAS_REFLECTION_PREPASS
+layout (local_size_x = 16, local_size_y = 16) in;
+const vec2 workGroupsRender = vec2(0.25, 0.5);
+
+layout(rgba16f) writeonly uniform image2D colorimg9;
+layout(r11f_g11f_b10f) writeonly uniform image2D colorimg10;
+
+ivec2 pbrPixel = ivec2(0);
+#define PBR_FRAG_COORD (vec2(pbrPixel) + 0.5)
+#else
 in vec2 texCoord;
+#define PBR_FRAG_COORD gl_FragCoord.xy
+#endif
 
 uniform int isEyeInWater;
 uniform int frameCounter;
@@ -99,7 +111,7 @@ vec4 giCacheFetch(ivec3 cell) {
 
     vec4 cached = texelFetch(giCacheSampler, giCacheAddressAt(cell, frameCounter), 0);
     // Wanted bits persist across 32-frame banks; stagger refreshes of valid hits.
-    if (cached.a < 0.0 || (ivec2(gl_FragCoord.xy) & 1) == ivec2(frameCounter & 1, (frameCounter >> 1) & 1)) giWantedMark(cell);
+    if (cached.a < 0.0 || (ivec2(PBR_FRAG_COORD) & 1) == ivec2(frameCounter & 1, (frameCounter >> 1) & 1)) giWantedMark(cell);
     return cached;
 }
 
@@ -213,7 +225,7 @@ bool pbrPixelSetup(vec2 uv, vec4 material, float depth, out PbrPixel p) {
 }
 
 float pbrPixelNoise() {
-    return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    return fract(52.9829189 * fract(dot(PBR_FRAG_COORD, vec2(0.06711056, 0.00583715))));
 }
 #endif
 
@@ -269,10 +281,18 @@ bool pbrHistoryFetch(vec3 worldPos, vec3 worldGeometry, float smoothness, out ve
 #endif
 
 void main() {
+    uint lane = gl_LocalInvocationIndex & 31u, warp = gl_LocalInvocationIndex >> 5u;
+    ivec2 block = ivec2(gl_WorkGroupID.xy) * 16 + ivec2((warp & 3u) * 4u + (lane & 3u), (warp >> 2u) * 8u + (lane >> 2u));
+    ivec2 screenSize = textureSize(depthtex0, 0);
+
+    for (int slot = 0; slot < 8; slot++) {
+    pbrPixel = block * ivec2(4, 2) + ivec2(slot & 3, slot >> 2);
+    if (any(greaterThanEqual(pbrPixel, screenSize))) continue;
+    vec2 texCoord = (vec2(pbrPixel) + 0.5) / vec2(screenSize);
     vec4 result = vec4(0.0);
     float hitDistance = 0.0;
     #if defined PBR_SPECULAR || defined RAIN_PUDDLES
-    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    ivec2 pixel = pbrPixel;
     vec4 material = texelFetch(colortex7, pixel, 0);
     float depth = texelFetch(depthtex0, pixel, 0).r;
     PbrPixel p;
@@ -289,7 +309,7 @@ void main() {
         bool reuse = alpha > 0.005 && pbrHistoryFetch(p.worldPos, worldGeometry, p.smoothness, radiance, frames, hitDistance);
         if (!reuse || phase == (frameCounter & ((1 << shift) - 1))) {
             int rays = p.smoothness > 0.88 || p.puddle > 0.0 || maxOf(p.weight) < 0.035 ? 1 : PBR_REFLECTION_SAMPLES;
-            vec2 noise = fract(vec2(pbrPixelNoise(), Bayer16(gl_FragCoord.xy)) + vec2(0.7548776662, 0.5698402910) * float((frameCounter >> shift) & 4095));
+            vec2 noise = fract(vec2(pbrPixelNoise(), Bayer16(PBR_FRAG_COORD)) + vec2(0.7548776662, 0.5698402910) * float((frameCounter >> shift) & 4095));
             vec3 traced = vec3(0.0);
             float traceDistance = 0.0;
             for (int i = 0; i < rays; i++) {
@@ -315,9 +335,9 @@ void main() {
             result = vec4(clamp(radiance, vec3(0.0), vec3(65504.0)), frames);
     }
     #endif
-    /* RENDERTARGETS: 9,10 */
-    gl_FragData[0] = result;
-    gl_FragData[1] = vec4(hitDistance, 0.0, 0.0, 1.0);
+    imageStore(colorimg9, pbrPixel, result);
+    imageStore(colorimg10, pbrPixel, vec4(hitDistance, 0.0, 0.0, 1.0));
+    }
 }
 #else
 #if defined PBR_SPECULAR || defined RAIN_PUDDLES
