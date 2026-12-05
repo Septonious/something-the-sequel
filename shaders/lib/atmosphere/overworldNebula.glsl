@@ -186,76 +186,28 @@ void drawOverworldNebula(inout vec3 color, in vec3 worldPos, in float VoU, in fl
 }
 #else
 void drawOverworldNebula(inout vec3 color, in vec3 worldPos, in float VoU, in float VoM, in float caveFactor) {
-    float elevation = clamp(VoU, 0.0, 1.0);
-    float visibility = (1.0 - wetness) * caveFactor * moonVisibility * elevation * pow(1.0 - elevation, 1.5 - clamp(VoM, 0.0, 1.0) * 0.5) * 3.0 * OVERWORLD_NEBULA_BRIGHTNESS;
-    const vec3 warmSqrt = overworldNebulaWarmRGB * (overworldNebulaWarmIntensity / 255.0);
-    const vec3 coolSqrt = overworldNebulaCoolRGB * (overworldNebulaCoolIntensity / 255.0);
+	float VoMClamped = clamp(VoM, 0.0, 1.0);
+	float visibility = (1.0 - wetness) * caveFactor * moonVisibility * VoU * pow(1.0 - VoU, 1.5 - VoMClamped * 0.5) * 3.0;
 
-    if (visibility <= 0.0) return;
+	if (visibility > 0.0) {
+		vec2 nebulaPlaneCoord = worldPos.xz / (length(worldPos.y) + length(worldPos.xyz));
+			 //nebulaPlaneCoord += mix(cos(nebulaPlaneCoord.x * 25), sin(nebulaPlaneCoord.y * 50), nebulaPlaneCoord.y) * 0.0125;
+			 nebulaPlaneCoord += cameraPosition.xz * 0.00001 + frameTimeCounter * 0.001;
 
-    vec3 d = normalize(worldPos);
-    vec3 anchor = d * 0.5;
+		float baseOctave = texture2D(noisetex, nebulaPlaneCoord * 0.125).g;
+			  baseOctave = max(baseOctave - 0.2, 0.0);
+		float midOctave = texture2D(noisetex, nebulaPlaneCoord * 0.25).r;
+			  midOctave = max(midOctave - 0.175, 0.0);
+		float detailOctave = texture2D(noisetex, nebulaPlaneCoord).r;
+			  detailOctave = max(detailOctave - 0.075, 0.0);
+		float nebulaNoise = (0.25 + 0.75 * baseOctave) * midOctave * (0.25 + 0.75 * detailOctave) * 6.0;
+			  nebulaNoise *= visibility;
 
-    // Low amplitude, continuous two-scale warp. The ray is bent gently,
-    // rather than folding a clipped high-contrast lattice back onto itself.
-    vec2 wa = nebulaNoiseRG(nebulaProjectA(anchor) * 0.19 + vec2(0.31, 0.62));
-    vec2 wb = nebulaNoiseRG(nebulaProjectB(anchor) * 0.34 + vec2(0.71, 0.12));
-    vec3 warp = vec3(wa.g - 0.42, wb.g - 0.42,(wa.r - wb.r) * 1.5) * 0.12;
-    vec3 warm = warmSqrt * warmSqrt, cool = coolSqrt * coolSqrt;
-    vec3 radiance = vec3(0.0);
-    float transmittance = 1.0;
-
-    // Fixed midpoint quadrature through a shallow, spherical sky volume.
-    // Preserve angular scale of the reference (radius ~0.5), while depth
-    // changes the projected texture coordinates and produces actual layers.
-    const int steps = 8;
-    const float thickness = 0.18;
-
-    for (int i = 0; i < steps; ++i) {
-        float t = (float(i) + 0.5) / float(steps);
-        vec3 p = d * (0.41 + thickness * t) + warp * (0.75 + 0.5 * t);
-        vec2 uvA = nebulaProjectA(p) + vec2(0.27, 0.61);
-        vec2 uvB = nebulaProjectB(p) + vec2(0.57, 0.14);
-        vec2 uvC = nebulaProjectC(p) + vec2(0.13, 0.83);
-        float baseRaw = nebulaNoise(uvA * 0.125, 1);
-        float midRaw = nebulaNoise(uvB * 0.50 + vec2(0.018, -0.012) * (baseRaw - 0.42), 0);
-        float detailRaw = nebulaNoise(uvC * 2.0 + vec2(0.035, -0.028) * (midRaw - 0.5), 0);
-
-        // Original offsets and multiplicative structure. The R channel has
-        // narrow dynamic range: expand gently around its actual mean.
-        float baseOctave = max(baseRaw - 0.2, 0.0);
-        float midOctave = max(0.5 + (midRaw - 0.5) * 2.8 - 0.175, 0.0);
-        float detailOctave = max(0.5 + (detailRaw - 0.5) * 2.0 - 0.075, 0.0);
-        float field = (0.25 + 0.75 * baseOctave) * midOctave * (0.25 + 0.75 * detailOctave) * 4.0;
-
-        // Fine, decorrelated erosion is deliberately weak; preserve wisps
-        // instead of producing high-contrast checkerboard cells.
-        vec2 fineSample = nebulaNoiseRG(nebulaProjectA(p) * 4.1 + vec2(0.41, 0.19));
-        float fine = fineSample.r;
-        float erosion = (fine - 0.5) * 0.24 + (fineSample.g - 0.42) * 0.075;
-
-        // Sample the coarse field toward a fixed virtual light direction.
-        // This is a continuous local density gradient, not a second march.
-        float litBase = nebulaNoise(uvA * 0.125 + vec2(0.0034, 0.0021), 1);
-        float shade = clamp(0.50 + (baseRaw - litBase) * 5.0, 0.0, 1.0);
-        float cloud = smoothstep(0.17, 0.60, field + erosion);
-        float dust = smoothstep(0.27, 0.60, baseRaw) * (1.0 - smoothstep(0.38, 0.52, midRaw));
-        float edge = smoothstep(0.16, 0.42, field) * (1.0 - smoothstep(0.42, 0.74, field));
-        float envelope = 4.0 * t * (1.0 - t);
-        float density = (0.04 + cloud * 0.72 + dust * 0.58) * envelope;
-        float ion = smoothstep(0.41, 0.72, baseRaw + 0.9 * (detailRaw - 0.5));
-        vec3 gas = mix(warm, cool, ion);
-
-        // Broad emission and narrow bright boundaries, with absorbing dust.
-        float filaments = edge * smoothstep(0.46, 0.58, detailRaw + 0.4 * (fine - 0.5) + 0.06 * (fineSample.g - 0.42));
-        vec3 source = gas * (0.035 + (0.10 + 0.20 * shade) * cloud) * (1.0 - 0.72 * dust);
-        source += mix(gas, vec3(dot(gas, vec3(0.333333))), 0.20) * filaments * (0.07 + 0.30 * shade);
-        float alpha = 1.0 - exp(-density * (2.0 / float(steps)));
-        radiance += transmittance * alpha * source;
-        transmittance *= 1.0 - alpha;
-    }
-
-    color += radiance * visibility;
+		vec3 nebulaColor = lightNight * vec3(0.3 + detailOctave * baseOctave * (0.7 + midOctave), 0.5 + midOctave * midOctave * midOctave * 2.0, 0.75 - midOctave * midOctave * 1.5);
+		vec3 nebula = (0.5 + VoMClamped * 0.5) * nebulaColor * (nebulaNoise + pow3(nebulaNoise) * 9.0) * visibility;
+		
+		color.rgb += nebula;
+	}
 }
 #endif
 #endif

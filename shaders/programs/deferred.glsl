@@ -301,11 +301,11 @@ void main() {
         drawCirrusClouds(cirrus, atmosphereColor, worldPos, nViewPos, caveFactor, occlusion);
 		#endif
 
-
-			#ifdef OVERWORLD_NEBULA
-            drawOverworldNebula(color, worldPos, VoU, VoM, caveFactor);
-			#endif
-
+        #ifdef OVERWORLD
+        #ifdef OVERWORLD_NEBULA
+        drawOverworldNebula(color, worldPos, VoU, VoM, caveFactor);
+        #endif
+        #endif
 
 		#ifdef ROUND_SUN_MOON
         drawSunMoon(color, worldPos, nViewPos, VoU, VoS, VoM, caveFactor, occlusion);
