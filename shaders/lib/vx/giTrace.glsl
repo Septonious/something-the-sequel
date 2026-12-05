@@ -17,6 +17,7 @@ bool giLeafAimed = false;
 ivec3 giLeafCell = ivec3(-1);
 ivec3 giEntryFace = ivec3(0);
 vec3 giHitNormal = vec3(0.0);
+bool giPassHoles = false;
 
 float giRandom() {
     giSeed = giSeed * 747796405u + 2891336453u;
@@ -78,6 +79,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
     giHitOwner = cell;
     giPassLight = vec3(0.0);
     giPassTint = vec3(1.0);
+    giPassHoles = false;
 
     vec3 local = vec3(0.0);
     int i = 0;
@@ -253,6 +255,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
         vec3 nearestNormal = vec3(0.0);
         float nearest = 1000000.0;
+        float openNearest = 1000000.0;
         float enterLow = giQuadClusterEnter(walkLow, local, rayInverse, hitDistance * 32.0 - 0.01);
         float enterHigh = giQuadClusterEnter(walkHigh, local, rayInverse, hitDistance * 32.0 - 0.01);
         bool highFirst = enterHigh < enterLow;
@@ -293,7 +296,11 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
                     if (any(lessThan(quadCoord, vec2(-0.0001))) || any(greaterThan(quadCoord, vec2(1.0001)))) continue;
 
-                    if (holes && giQuadOpen(index, flags, clamp(quadCoord, 0.0, 1.0))) continue;
+                    if (holes && giQuadOpen(index, flags, clamp(quadCoord, 0.0, 1.0))) {
+                        openNearest = min(openNearest, boxDistance);
+
+                        continue;
+                    }
 
                     nearest = boxDistance;
                     nearestNormal = vec3(equal(ivec3(face >> 1u), ivec3(0, 1, 2))) * (float(face & 1u) * 2.0 - 1.0) * (((frontFaces >> face) & 1u) == 0u ? -1.0 : 1.0);
@@ -310,7 +317,11 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
                     if (quadDistance < max(hitDistance * 32.0 - 0.01, 0.001) || quadDistance > min(minOf(side), giTraceLimit) * 32.0 + 0.01 || quadDistance >= nearest || clamp(quadCoord, 0.0, 1.0) != quadCoord) continue;
 
-                    if (holes && giQuadOpen(index, flags, quadCoord)) continue;
+                    if (holes && giQuadOpen(index, flags, quadCoord)) {
+                        openNearest = min(openNearest, quadDistance);
+
+                        continue;
+                    }
 
                     nearest = quadDistance;
                     nearestNormal = normal;
@@ -318,6 +329,8 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
             }
         }
+
+        if (openNearest < nearest && !giVoxelLeaves(hitWord)) giPassHoles = true;
 
         if (nearestNormal != vec3(0.0) && nearest <= giTraceLimit * 32.0) {
             vec3 dominant = abs(nearestNormal);
