@@ -51,6 +51,11 @@ uniform usampler3D quadHashSampler;
 
 layout(rgba32ui) uniform uimage2D gi_guide_img;
 layout(rgba32f) uniform image2D gi_far_img;
+#if GI_RESOLUTION > 1
+layout(rgba32f) readonly uniform image2D gi_seen_img;
+
+#define GI_SEEN_HISTORY
+#endif
 
 layout(std430, binding = 2) buffer giGatherBuffer {
     vec4 giGatherOut[];
@@ -849,6 +854,10 @@ void main() {
         vec4 historyTrack = vec4(0.0);
         ivec2 acceptedTap = ivec2(0);
         float acceptedWeight = 0.0;
+        vec3 anchorPos = vec3(0.0);
+        float anchorWeight = 0.0;
+        float anchorFlood = 0.0;
+        int anchorFace = 0;
         float floodNow = giFloodfillNearby(voxelPos + worldNormal * 0.5);
         float trackWeight = 0.0;
         float historyCut = 0.0;
@@ -963,6 +972,13 @@ void main() {
                 if (tapTrack.a >= 0.0 && !(any(isnan(tapTrack)) || any(isinf(tapTrack)))) {
                     historyTrack += tapTrack * weight;
                     trackWeight += weight;
+
+                    if (weight > anchorWeight) {
+                        anchorWeight = weight;
+                        anchorFlood = tapTrack.r;
+                        anchorPos = tapPos;
+                        anchorFace = giStoredFace(tapSurface);
+                    }
                 }
 
                 #ifdef GI_REUSE
@@ -1072,9 +1088,30 @@ void main() {
                 }
             }
 
+            float floodSeen = floodNow;
+            float floodKept = historyTrack.r;
+            bool floodMoved = false;
+
+            if (anchorWeight > 0.0 && floodNow >= 0.0 && (cameraPosition != previousCameraPosition || gbufferModelView != gbufferPreviousModelView)) {
+                vec3 anchorNormal = worldNormal;
+
+                if (anchorFace != face) {
+                    anchorNormal = vec3(0.0);
+                    anchorNormal[anchorFace < 6 ? anchorFace >> 1 : 1] = anchorFace < 6 && (anchorFace & 1) == 1 ? -1.0 : 1.0;
+                }
+
+                float floodThere = giFloodfillNearby(voxelPos + (anchorPos - previousView.xyz) * mat3(gbufferPreviousModelView) + anchorNormal * 0.5);
+
+                if (floodThere >= 0.0) {
+                    floodSeen = floodThere;
+                    floodKept = anchorFlood;
+                    floodMoved = true;
+                }
+            }
+
             if (floodNow >= 0.0 && historyTrack.a >= 0.0) {
-                if (historyTrack.r > giFloodFloor && floodNow < historyTrack.r * giFloodBand) {
-                    float blockScale = floodNow / (historyTrack.r * giFloodBand);
+                if (floodKept > giFloodFloor && floodSeen < floodKept * giFloodBand) {
+                    float blockScale = floodSeen / (floodKept * giFloodBand);
                     float historyLight = dot(historyGi.rgb, luminance);
                     float blockShare = historyLight > 0.000001 ? clamp(max(history.b, 0.0) / historyLight, 0.0, 1.0) : 0.0;
                     float lightScale = 1.0 - blockShare * (1.0 - blockScale);
@@ -1089,13 +1126,15 @@ void main() {
                         historyCut = max(historyCut, 1.0 - 32.0 / history.g);
                         history.g = 32.0;
                     }
-                } else if (floodNow > historyTrack.r / giFloodBand + giFloodFloor) {
+                } else if (floodSeen > floodKept / giFloodBand + giFloodFloor) {
                     if (history.g > 32.0) {
                         historyCut = 1.0 - 32.0 / history.g;
                         history.g = 32.0;
                     }
 
                     historyTrack.r = floodNow * giFloodBand;
+                } else if (floodMoved) {
+                    historyTrack.r = floodNow * clamp(floodKept / max(floodSeen, 0.00000000001), giFloodBand, 1.0 / giFloodBand);
                 }
             }
         } else {
@@ -1163,6 +1202,19 @@ void main() {
                 if (storedSurface.a >= 0.0 && floodNow >= 0.0) historyTrack.r = storedSurface.a;
             } else {
                 history.g = 0.0;
+
+                #if GI_RESOLUTION > 1
+                vec2 seenCoord = previousClip.xy / max(previousClip.w, 0.00001) * 0.5 + 0.5 + giJitterUV(frameCounter - 1);
+                vec4 seenLight;
+                float seenCount;
+
+                if (!rawFrame && previousClip.w > 0.0 && clamp(seenCoord, 0.0, 1.0) == seenCoord && giSeenFetch(seenCoord, previousView.xyz, previousNormal, face, seenLight, seenCount) && seenCount >= 1.0) {
+                    historyGi = seenLight;
+                    history.g = min(seenCount, 32.0);
+                    history.b = dot(seenLight.rgb, luminance);
+                    warm = 0;
+                }
+                #endif
             }
             #endif
             historyTrack.g = 0.5 * (dot(historyGi.rgb, luminance) * GI_STRENGTH + historyGi.a * dot(ambientCol, luminance));
@@ -2099,6 +2151,8 @@ void main() {
                 if (radiance > 2.0 * ownState.r) keptState.g *= 2.0 * ownState.r / radiance;
 
                 keptState.r = radiance;
+
+                if (!(radiance > 0.0)) keptState.b = 0.0;
             }
         } else {
             float tracedWeight = radiance * sampleWeight;

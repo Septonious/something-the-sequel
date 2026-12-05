@@ -18,9 +18,9 @@ vec3 giUpsampleTapView(ivec2 pixel, vec4 surface, vec2 giSize, vec2 viewScale) {
 int giUpsampleTapFace(vec4 surface, vec4 light) {
     if (abs(surface.g) < 0.5 || any(isnan(surface)) || any(isinf(surface)) || any(isnan(light)) || any(isinf(light))) return -1;
     #ifdef GI_FAST_UPSAMPLE
-    return giStoredFace(surface) | (abs(surface.g) >= 32.0 ? 8 : 0);
+    return giStoredFace(surface) | (abs(surface.g) >= 32.0 ? 8 : 0) | (int(min(abs(surface.g), 31.0)) << 4);
     #else
-    return giStoredFace(surface);
+    return giStoredFace(surface)|(int(min(abs(surface.g),31.0))<<4);
     #endif
 }
 #ifdef GI_UPSAMPLE_TILE
@@ -75,6 +75,7 @@ vec4 giUpsampleTap(ivec2 pixel, vec2 giSize, vec2 viewScale, out vec4 view, out 
     return light;
 }
 
+float giUpsampleTrust = 1.0;
 vec4 giReconstructLighting(vec2 uv, vec3 view, vec3 plane, int face, bool foliage, bool canopy, out float contact) {
     ivec2 size = textureSize(colortex14, 0);
     vec2 giSize = vec2(size), fullSize = vec2(textureSize(depthtex0, 0));
@@ -97,6 +98,7 @@ vec4 giReconstructLighting(vec2 uv, vec3 view, vec3 plane, int face, bool foliag
     vec2 base = floor(pos) - 1.0;
     vec4 result = vec4(0.0), fallback = vec4(0.0);
     float resultWeight = 0.0, fallbackWeight = 0.0, resultContact = 0.0, fallbackContact = 0.0, nearest = 0.0;
+    float resultTrust = 0.0;
     float pixelSize = -view.z * viewScale.y * 2.0 / giSize.y;
     float tolerance = foliage ? max(0.35, pixelSize * 3.0) : max(0.012, pixelSize * 0.75);
     #ifdef GI_FAST_UPSAMPLE
@@ -137,14 +139,11 @@ vec4 giReconstructLighting(vec2 uv, vec3 view, vec3 plane, int face, bool foliag
         float depthWeight = exp(-dz / (foliage ? tolerance : max(0.04, pixelSize * 2.0))) / (0.01 + dz / -view.z);
         float weight = tent.x * tent.y * depthWeight;
         float hit = tapData.w;
+        float trust = foliage ? 1.0 : float(tapFace >> 4) / 31.0;
         fallback += sampleGi * weight;
         fallbackContact += hit * weight;
         fallbackWeight += weight;
-        #ifdef GI_FAST_UPSAMPLE
         if ((tapFace & 7) != face) continue;
-        #else
-        if (tapFace != face) continue;
-        #endif
         if (!foliage) weight *= 1.0 - smoothstep(tolerance * 0.75, tolerance * 2.0, dz);
         #ifdef GI_FAST_UPSAMPLE
         if (fastAllowed && step < 4 && (tapFace & 8) != 0 && dz <= tolerance * 0.15 && weight > 0.0 && all(equal(vec2(pixel), tap))) {
@@ -158,14 +157,17 @@ vec4 giReconstructLighting(vec2 uv, vec3 view, vec3 plane, int face, bool foliag
             fastWeight += w;
         }
         #endif
+        weight *= max(trust, 0.03);
         result += sampleGi * weight;
         resultContact += hit * weight;
         resultWeight += weight;
+        resultTrust += weight * trust;
 
         if (i < 16) nearest = max(nearest, weight);
     }
 
     float match = foliage ? smoothstep(0.03, 0.45, resultWeight / max(fallbackWeight, 0.000001)) : float(resultWeight > 0.00001);
+    giUpsampleTrust = foliage ? 1.0 : (resultWeight > 0.00001 ? clamp(resultTrust / resultWeight, 0.0, 1.0) : 0.0);
     vec4 safeFallback = fallbackWeight > 0.00001 ? fallback / fallbackWeight : vec4(0.0, 0.0, 0.0, 1.0);
     vec4 resolved = mix(safeFallback, result / max(resultWeight, 0.000001), match);
     contact = mix(fallbackContact / max(fallbackWeight, 0.000001), resultContact / max(resultWeight, 0.000001), match);

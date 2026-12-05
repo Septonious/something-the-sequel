@@ -229,3 +229,62 @@ vec3 giFilterNormal(sampler2D normals, vec2 coord, vec3 viewPos, vec4 meta, vec4
 bool giSkyHistoryMarker(vec4 surface) {
     return abs(surface.g) < 0.5 && (surface.b == -1.0 || surface.b == -2.0);
 }
+
+#ifdef GI_SEEN_HISTORY
+float giSeenSign(float value, int bit) {
+    return uintBitsToFloat((floatBitsToUint(value) & 0x7fffffffu) | (uint(bit & 1) << 31u));
+}
+
+vec4 giSeenPack(vec4 light, float depth, int face, float count) {
+    vec3 colour = max(light.rgb, vec3(0.0));
+    float total = colour.r + colour.g + colour.b;
+    vec2 share = total > 0.0 ? colour.rg / total : vec2(1.0 / 3.0);
+
+    return vec4(giSeenSign(total, face), giSeenSign(floor(share.x * 4095.0 + 0.5) + floor(share.y * 4095.0 + 0.5) / 4096.0, face >> 1), giSeenSign(depth, face >> 2), floor(clamp(light.a, 0.0, 1.0) * 65535.0 + 0.5) + floor(clamp(count * 4.0, 0.0, 255.0) + 0.5) / 256.0);
+}
+
+bool giSeenFetch(vec2 coord, vec3 view, vec3 normal, int face, out vec4 light, out float count) {
+    ivec2 size = textureSize(depthtex0, 0);
+    vec2 pos = coord * vec2(size) - 0.5;
+    ivec2 base = ivec2(floor(pos));
+    vec2 blend = pos - vec2(base);
+    vec2 scale = 1.0 / vec2(gbufferPreviousProjection[0].x, gbufferPreviousProjection[1].y);
+    float weightSum = 0.0;
+
+    light = vec4(0.0);
+    count = 0.0;
+
+    for (int i = 0; i < 4; i++) {
+        ivec2 offset = ivec2(i & 1, i >> 1);
+        ivec2 tap = base + offset;
+        vec2 tapBlend = mix(1.0 - blend, blend, vec2(offset));
+        float weight = tapBlend.x * tapBlend.y;
+
+        if (weight <= 0.0 || any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, size))) continue;
+
+        vec4 seen = imageLoad(gi_seen_img, tap + ivec2(0, (1 - (frameCounter & 1)) * size.y));
+        float depth = abs(seen.b);
+        int seenFace = int(floatBitsToUint(seen.r) >> 31u) | (int(floatBitsToUint(seen.g) >> 31u) << 1) | (int(floatBitsToUint(seen.b) >> 31u) << 2);
+
+        if (depth <= 0.0 || seenFace != face || any(isnan(seen)) || any(isinf(seen))) continue;
+
+        vec2 tapCoord = (vec2(tap) + 0.5) / vec2(size) - giJitterUV(frameCounter - 1);
+        vec3 tapPos = vec3((tapCoord * 2.0 - 1.0) * scale * depth, -depth);
+
+        if (face == 6 ? distance(tapPos, view) >= 0.5 - view.z * 0.02 : abs(dot(tapPos - view, normal)) >= 0.005 - view.z * 0.002) continue;
+
+        vec2 share = vec2(floor(abs(seen.g)), fract(abs(seen.g)) * 4096.0) / 4095.0;
+
+        light += vec4(abs(seen.r) * vec3(share, max(1.0 - share.x - share.y, 0.0)), floor(seen.a) / 65535.0) * weight;
+        count += fract(seen.a) * 64.0 * weight;
+        weightSum += weight;
+    }
+
+    if (weightSum <= 0.0) return false;
+
+    light /= weightSum;
+    count /= weightSum;
+
+    return true;
+}
+#endif

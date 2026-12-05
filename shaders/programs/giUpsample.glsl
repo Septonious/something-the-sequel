@@ -28,6 +28,16 @@ uniform mat4 gbufferModelViewInverse;
 uniform vec3 cameraPosition;
 
 layout(rgba16f) writeonly uniform image2D colorimg1;
+#if GI_RESOLUTION > 1
+uniform mat4 gbufferPreviousModelView;
+uniform mat4 gbufferPreviousProjection;
+
+uniform vec3 previousCameraPosition;
+
+layout(rgba32f) uniform image2D gi_seen_img;
+
+#define GI_SEEN_HISTORY
+#endif
 
 #include "/lib/util/ToView.glsl"
 #include "/lib/util/ToWorld.glsl"
@@ -54,6 +64,9 @@ void main() {
     float giFade = giVolumeWeight(worldToVoxel(ToWorld(giView)));
     vec4 gi = vec4(0.0);
     bool shaded = z0 > 0.56 && z0 < 1.0;
+    #if GI_RESOLUTION > 1
+    vec4 seenStore = vec4(0.0);
+    #endif
 
     #ifndef GI_SCREEN_TRACE
     shaded = shaded && giFade > 0.0;
@@ -73,6 +86,25 @@ void main() {
         gi = giReconstructLighting(texCoord, giView, n, foliage ? 6 : giFace(worldN), foliage, giIsCanopy(meta.r), giContact);
         giContact = 1.0 - 0.3 * smoothstep(0.3, 1.5, giContact);
 
+        #if GI_RESOLUTION > 1
+        int seenFace = foliage ? 6 : giFace(worldN);
+        vec4 seenView = gbufferPreviousModelView * vec4(ToWorld(giView) + (cameraPosition - previousCameraPosition), 1.0);
+        vec4 seenClip = gbufferPreviousProjection * seenView;
+        vec2 seenCoord = seenClip.xy / max(seenClip.w, 0.00001) * 0.5 + 0.5 + giJitterUV(frameCounter - 1);
+        vec4 seenLight;
+        float seenCount;
+        bool seenFound = seenClip.w > 0.0 && clamp(seenCoord, 0.0, 1.0) == seenCoord && giSeenFetch(seenCoord, seenView.xyz, mat3(gbufferPreviousModelView) * worldN, seenFace, seenLight, seenCount);
+
+        if (seenFound) {
+            gi = mix(seenLight, gi, giUpsampleTrust > 0.0 ? max(0.1 * giUpsampleTrust, 1.0 / (seenCount + 1.0)) : (seenCount > 0.0 ? 0.01 : 0.1));
+            seenCount = giUpsampleTrust > 0.0 ? min(seenCount + 1.0, 63.0) : seenCount;
+        } else {
+            seenCount = giUpsampleTrust * 31.0;
+        }
+
+        seenStore = giSeenPack(gi, -giView.z, seenFace, seenCount);
+        #endif
+
         #if GI_DEBUG == 4
         gi = vec4(0.0);
         #endif
@@ -85,6 +117,9 @@ void main() {
         #endif
     }
 
+    #if GI_RESOLUTION > 1
+    imageStore(gi_seen_img, pixel + ivec2(0, (frameCounter & 1) * screenSize.y), seenStore);
+    #endif
     imageStore(colorimg1, pixel, gi);
     #endif
 }
