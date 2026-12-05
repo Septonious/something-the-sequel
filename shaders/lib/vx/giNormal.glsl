@@ -31,6 +31,16 @@ float giPlaneHistoryConfidence(float offset, float tolerance) {
     return 1.0 - smoothstep(0.5, 1.0, abs(offset) / max(tolerance, 1e-6));
 }
 
+float giFootprintKeep(vec3 worldNormal, vec3 view, vec3 normal, vec3 previousView, vec3 previousNormal, float zoom) {
+    float range = length(view);
+    float previousRange = length(previousView);
+    float tiltLimit = abs(worldNormal.x) + abs(worldNormal.y) + abs(worldNormal.z) < 1.00001 ? 0.0001 : 0.02;
+    float tilt = max(abs(dot(normal, view)) / range, tiltLimit);
+    float previousTilt = max(abs(dot(previousNormal, previousView)) / previousRange, tiltLimit);
+
+    return min(range * range * previousTilt * zoom * zoom / (previousRange * previousRange * tilt), 1.0);
+}
+
 float giDepthScale(float depth) {
     return gbufferProjectionInverse[2].w * (depth * 2.0 - 1.0) + gbufferProjectionInverse[3].w;
 }

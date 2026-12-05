@@ -876,7 +876,7 @@ void main() {
 
         #ifdef GI_REUSE
         // Preserve the established path RNG sequence; the cache no longer jitters keys.
-        giRandom();
+        float keepDraw = giRandom();
         giRandom();
         giRandom();
         vec4 restorePoint = vec4(0.0);
@@ -996,6 +996,25 @@ void main() {
 
         bool reprojected = historyWeight > 0.0;
 
+        if (reprojected) sampleKeep = giFootprintKeep(worldNormal, viewPos, foliage ? vec3(0.0, 0.0, 1.0) : mat3(gbufferModelView) * worldNormal, previousView.xyz, previousNormal, gbufferProjectionInverse[1].y / previousScale.y);
+
+        #ifdef GI_REUSE
+        vec4 reuseOwnPoint = imageLoad(gi_far_img, min(reuseTap, farSize - 1) + farRead + ivec2(farSize.x, 0));
+        vec4 reuseOwnState = imageLoad(gi_far_img, min(reuseTap, farSize - 1) + farRead + ivec2(farSize.x * 2, 0));
+        bool stretched = reprojected && reuseOwnState.a < -0.5 && keepDraw >= sampleKeep;
+
+        if (stretched) {
+            reprojected = false;
+            historyGi = vec4(0.0);
+            historyFar = vec4(0.0);
+            farSpread = vec4(0.0);
+            checkSum = 0.0;
+            checkCount = 0.0;
+            wideHistory = false;
+            sampleKeep = 1.0;
+        }
+        #endif
+
         if (reprojected) {
             history /= historyWeight;
 
@@ -1057,14 +1076,6 @@ void main() {
 
             historyFar /= historyWeight;
             historyTrack = trackWeight > 0.0 ? historyTrack / trackWeight : vec4(0.0, 0.0, 0.0, -1.0);
-
-            vec3 viewNormal = foliage ? vec3(0.0, 0.0, 1.0) : mat3(gbufferModelView) * worldNormal;
-            float range = length(viewPos);
-            float previousRange = length(previousView.xyz);
-            float tilt = max(abs(dot(viewNormal, viewPos)) / range, 0.02);
-            float previousTilt = max(abs(dot(previousNormal, previousView.xyz)) / previousRange, 0.02);
-
-            sampleKeep = min(range * range * previousTilt * gbufferProjectionInverse[1].y * gbufferProjectionInverse[1].y / (previousRange * previousRange * tilt * previousScale.y * previousScale.y), 1.0);
 
             // A small change in footprint is not an edit. Limit history on large
             // magnification changes, while keeping the stricter reservoir bound.
@@ -1212,7 +1223,7 @@ void main() {
                 vec4 seenLight;
                 float seenCount;
 
-                if (!rawFrame && previousClip.w > 0.0 && clamp(seenCoord, 0.0, 1.0) == seenCoord && giSeenFetch(seenCoord, previousView.xyz, previousNormal, face, seenLight, seenCount) && seenCount >= 1.0) {
+                if (!stretched && !rawFrame && previousClip.w > 0.0 && clamp(seenCoord, 0.0, 1.0) == seenCoord && giSeenFetch(seenCoord, previousView.xyz, previousNormal, face, seenLight, seenCount) && seenCount >= 1.0) {
                     historyGi = seenLight;
                     history.g = min(seenCount, 32.0);
                     history.b = dot(seenLight.rgb, luminance);
@@ -1233,10 +1244,6 @@ void main() {
         ivec3 cellShift = ivec3(floor(previousCameraPosition) - floor(cameraPosition));
         ivec2 guidePrevious = clamp(acceptedTap, ivec2(0), guideSize - 1);
         uvec4 guide = reprojected ? imageLoad(gi_guide_img, guidePrevious + guideRead) : uvec4(0u);
-        #ifdef GI_REUSE
-        vec4 reuseOwnPoint = imageLoad(gi_far_img, min(reuseTap, farSize - 1) + farRead + ivec2(farSize.x, 0));
-        vec4 reuseOwnState = imageLoad(gi_far_img, min(reuseTap, farSize - 1) + farRead + ivec2(farSize.x * 2, 0));
-        #endif
         float accumulationLength = clamp(0.75 / max(frameTime, 0.001), 31.0, 250.0) * (GI_ACCUMULATION / 0.75);
 
         if (!reprojected && inVolume) {

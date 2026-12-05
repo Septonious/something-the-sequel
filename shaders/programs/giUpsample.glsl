@@ -93,9 +93,11 @@ void main() {
         vec2 seenCoord = seenClip.xy / max(seenClip.w, 0.00001) * 0.5 + 0.5 + giJitterUV(frameCounter - 1);
         vec4 seenLight;
         float seenCount;
-        bool seenFound = seenClip.w > 0.0 && clamp(seenCoord, 0.0, 1.0) == seenCoord && giSeenFetch(seenCoord, seenView.xyz, mat3(gbufferPreviousModelView) * worldN, seenFace, seenLight, seenCount);
+        vec3 seenNormal = mat3(gbufferPreviousModelView) * worldN;
+        bool seenFound = seenClip.w > 0.0 && clamp(seenCoord, 0.0, 1.0) == seenCoord && giSeenFetch(seenCoord, seenView.xyz, seenNormal, seenFace, seenLight, seenCount);
 
         if (seenFound) {
+            seenCount *= giFootprintKeep(worldN, giView, foliage ? vec3(0.0, 0.0, 1.0) : n, seenView.xyz, foliage ? vec3(0.0, 0.0, 1.0) : seenNormal, gbufferProjectionInverse[1].y * gbufferPreviousProjection[1].y);
             gi = mix(seenLight, gi, giUpsampleTrust > 0.0 ? max(0.1 * giUpsampleTrust, 1.0 / (seenCount + 1.0)) : (seenCount > 0.0 ? 0.01 : 0.1));
             seenCount = giUpsampleTrust > 0.0 ? min(seenCount + 1.0, 63.0) : seenCount;
         } else {
