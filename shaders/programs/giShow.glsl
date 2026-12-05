@@ -346,7 +346,7 @@ void main() {
                 vec3 world = mat3(gbufferModelViewInverse) * v + gbufferModelViewInverse[3].xyz;
                 float key;
                 uint jitterBits = giWorldHistoryMix(uint(pixel.x) * 1973u + uint(pixel.y) * 9277u + uint(frameCounter) * 26699u);
-                ivec2 address = giWorldHistoryAddress(world, cacheFace, texelBlocks, shownSize, vec3(uvec3(jitterBits, jitterBits >> 10u, jitterBits >> 20u) & 1023u) / 1024.0, key);
+                ivec2 address = giWorldHistoryAddress(world, cacheFace, length(v) * gbufferProjectionInverse[1].y * 2.0 / float(giPixels.y), shownSize, vec3(uvec3(jitterBits, jitterBits >> 10u, jitterBits >> 20u) & 1023u) / 1024.0, key);
                 vec4 data = vec4(key, giSurfaceLuminance(surface), abs(surface.a), tracking.a < 0.0 ? -1.0 : tracking.r);
                 float stamp = float(frameCounter);
 

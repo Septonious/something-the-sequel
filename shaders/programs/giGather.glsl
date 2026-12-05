@@ -1143,19 +1143,23 @@ void main() {
             bool stored = false;
 
             if (localFactor <= 0.0 && !rawFrame && !foliage && !canopy && temporalChange < 0.08 && frameCounter > 0) {
-                float storeCheck;
-                float pitch = -viewPos.z * gbufferProjectionInverse[1].y * 2.0 / float(textureSize(colortex14, 0).y);
-                ivec2 storeTexel = giWorldHistoryAddress(worldPos, face, pitch, farSize, vec3(giRandom(), giRandom(), giRandom()), storeCheck);
-                storedTag = imageLoad(gi_far_img, storeTexel + ivec2(2, 0));
+                float pitch = length(viewPos) * gbufferProjectionInverse[1].y * 2.0 / float(textureSize(colortex14, 0).y);
+                vec3 storeJitter = vec3(giRandom(), giRandom(), giRandom());
 
-                // No restoration across a frame reset or after a long absence.
-                if (storedTag.x == storeCheck && storedTag.z > 0.0 && float(frameCounter) > storedTag.z && float(frameCounter) - storedTag.z <= 600.0 && storedTag.w >= 32.0) {
-                    storedGi = imageLoad(gi_far_img, storeTexel);
-                    storedSurface = imageLoad(gi_far_img, storeTexel + ivec2(1, 0));
-                    stored = storedSurface.x == storeCheck && giWorldHistoryFinite(storedGi) && giWorldHistoryFinite(storedSurface) && giWorldHistoryFinite(storedTag) &&
-                        storedTag.y == giWorldHistoryChecksum(storedGi, storedSurface, storedTag.z, storedTag.w) &&
-                        (!inVolume || giEditConfidenceBank(voxelPos, 1 + (frameCounter & 1)) < 0.10) &&
-                        (floodNow < 0.0 ? storedSurface.a < 0.0 : storedSurface.a >= 0.0 && floodNow >= storedSurface.a * giFloodBand - giFloodFloor && floodNow <= storedSurface.a / giFloodBand + giFloodFloor);
+                for (int attempt = 0; attempt < 3 && !stored; attempt++) {
+                    float storeCheck;
+                    ivec2 storeTexel = giWorldHistoryAddress(worldPos, face, attempt < 2 ? pitch : pitch * (fract(-log2(pitch)) < 0.5 ? 2.0 : 0.5), farSize, fract(storeJitter + 0.5 * float(attempt)), storeCheck);
+                    storedTag = imageLoad(gi_far_img, storeTexel + ivec2(2, 0));
+
+                    // No restoration across a frame reset or after a long absence.
+                    if (storedTag.x == storeCheck && storedTag.z > 0.0 && float(frameCounter) > storedTag.z && float(frameCounter) - storedTag.z <= 600.0 && storedTag.w >= 32.0) {
+                        storedGi = imageLoad(gi_far_img, storeTexel);
+                        storedSurface = imageLoad(gi_far_img, storeTexel + ivec2(1, 0));
+                        stored = storedSurface.x == storeCheck && giWorldHistoryFinite(storedGi) && giWorldHistoryFinite(storedSurface) && giWorldHistoryFinite(storedTag) &&
+                            storedTag.y == giWorldHistoryChecksum(storedGi, storedSurface, storedTag.z, storedTag.w) &&
+                            (!inVolume || giEditConfidenceBank(voxelPos, 1 + (frameCounter & 1)) < 0.10) &&
+                            (floodNow < 0.0 ? storedSurface.a < 0.0 : storedSurface.a >= 0.0 && floodNow >= storedSurface.a * giFloodBand - giFloodFloor && floodNow <= storedSurface.a / giFloodBand + giFloodFloor);
+                    }
                 }
             }
 
