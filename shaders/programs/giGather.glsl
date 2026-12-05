@@ -1391,7 +1391,8 @@ void main() {
             ownShare = giCosinePdf(worldNormal, ownDirection);
         }
 
-        bool ownHoles = fract(-ownState.a) > 0.125;
+        float ownGain = 1.0 + 2.5 * fract(-ownState.a);
+        float reuseGain = 1.0;
         #endif
 
         #if GI_RAY_RATE > 1 || defined GI_ADAPTIVE_RAYS
@@ -1493,7 +1494,6 @@ void main() {
             vec4 tapStates[giReuseTaps + 1];
             vec3 tapReceivers[giReuseTaps + 1];
             bool tapValid[giReuseTaps + 1];
-            bool tapHoles[giReuseTaps + 1];
             float reusePixelSize = -viewPos.z * gbufferProjectionInverse[1].y * 2.0 / float(historySize.y);
             float reuseReach = clamp(giReuseSpread / (clamp(history.a, 1.0 / 32.25, 4.0) * reusePixelSize), 1.5, giReuseRadius);
 
@@ -1502,14 +1502,12 @@ void main() {
             tapStates[0].b *= giReuseOwn;
             tapReceivers[0] = origin;
             tapValid[0] = true;
-            tapHoles[0] = ownHoles;
 
-            float sharedTaps = 0.0;
-            float holeTaps = 0.0;
+            float tapGain = 0.0;
+            float gainTaps = 0.0;
 
             for (int i = 1; i <= giReuseTaps; i++) {
                 tapValid[i] = false;
-                tapHoles[i] = false;
 
                 if (checkTurn) continue;
                 float angle = giRandom() * 6.28318530718;
@@ -1531,21 +1529,23 @@ void main() {
                 tapStates[i] = tapState;
                 tapReceivers[i] = worldToVoxel(transpose(mat3(gbufferPreviousModelView)) * (tapPos - gbufferPreviousModelView[3].xyz) + (previousCameraPosition - cameraPosition)) + worldNormal * 0.05;
                 tapValid[i] = true;
-                tapHoles[i] = fract(-tapState.a) > 0.125;
-                sharedTaps += 1.0;
-                holeTaps += float(tapHoles[i]);
+                tapGain += 1.0 + 2.5 * fract(-tapState.a);
+                gainTaps += 1.0;
             }
 
-            bool holeTurn = holeTaps > 0.0 && giRandom() * sharedTaps < holeTaps;
+            if (gainTaps > 0.0) {
+                reuseGain = tapGain / gainTaps;
+                ownGain = mix(ownGain, reuseGain, 0.125);
+            }
 
-            for (int i = 0; i <= giReuseTaps && !holeTurn; i++) {
-                if (!tapValid[i] || (i > 0 && tapHoles[i])) continue;
+            for (int i = 0; i <= giReuseTaps; i++) {
+                if (!tapValid[i]) continue;
                 float densitySum = 0.0;
                 float ownDensity = 0.0;
                 float tapDensity = 0.0;
 
                 for (int j = 0; j <= giReuseTaps; j++) {
-                    if (!tapValid[j] || (tapHoles[i] && j != i)) continue;
+                    if (!tapValid[j]) continue;
                     float density = giReuseDensity(tapPoints[i], tapReceivers[j], worldNormal);
 
                     densitySum += tapStates[j].b * density;
@@ -1954,7 +1954,7 @@ void main() {
             }
 
             direction = reuseDirection;
-            sampleWeight = reuseSum / reuseRadiance;
+            sampleWeight = reuseSum / reuseRadiance * reuseGain;
             giLeafAimed = true;
             giLeafCell = giPointCell(reusePoint);
         } else
@@ -2047,7 +2047,6 @@ void main() {
         giPassTint = vec3(1.0);
         giHitLamp = false;
         giHitBlockLuminance = 0.0;
-        giPassHoles = false;
         vec3 rayViewNormal = mat3(gbufferModelView) * worldNormal, rayViewDirection = mat3(gbufferModelView) * direction;
         vec4 screenHit = sampleWeight <= 0.0 || (foliage && giFade > 0.99) ? vec4(0.0, 0.0, 0.0, -1.0) : farRay ? giFarScreenTrace(viewPos, rayViewNormal, rayViewDirection) : giScreenTrace(viewPos, rayViewNormal, rayViewDirection);
         bool hit = screenHit.a >= 0.0;
@@ -2127,9 +2126,7 @@ void main() {
         }
 
         #ifdef GI_REUSE
-        bool tracedHoles = giPassHoles;
-
-        if (reuseTurn && ((tracedHoles && reusePoint != ownPoint) || (reusePoint.a > 6.5 ? hit : !hit || abs(hitDistance - distance(reusePoint.xyz, origin)) > (reusePoint.a > 5.5 ? 0.15 + 0.1 * hitDistance : 0.02 + 0.01 * hitDistance) || (reusePoint.a < 5.5 && (hitFace == ivec3(0) || giFace(vec3(hitFace)) != int(reusePoint.a + 0.5)))))) {
+        if (reuseTurn && (reusePoint.a > 6.5 ? hit : !hit || abs(hitDistance - distance(reusePoint.xyz, origin)) > (reusePoint.a > 5.5 ? 0.15 + 0.1 * hitDistance : 0.02 + 0.01 * hitDistance) || (reusePoint.a < 5.5 && (hitFace == ivec3(0) || giFace(vec3(hitFace)) != int(reusePoint.a + 0.5))))) {
             gi = vec4(0.0);
             blockLuminance = 0.0;
         }
@@ -2144,6 +2141,8 @@ void main() {
         if (lampTurn) candidateCell = lampCell;
 
         #ifdef GI_REUSE
+        if (!reuseTurn && warm == 0 && reprojected && !localIndependent && historyRadiance > 0.0) ownGain *= 1.0 + (min(radiance * sampleWeight / historyRadiance, 256.0) - 1.0) / 256.0;
+
         vec4 keptPoint = hit ? vec4(origin + direction * hitDistance, hitFace == ivec3(0) ? 6.0 : float(giFace(vec3(hitFace)))) : vec4(direction, 7.0);
         vec4 keptState = vec4(0.0);
         vec4 tracedPoint = keptPoint;
@@ -2152,15 +2151,11 @@ void main() {
 
         if (checkTurn && screenHit.a < 0.0 && !(hit && giVoxelLeaves(hitWord)) && !(restoreTurn && hit && (ownPoint.a > 6.5 || hitDistance < distance(ownPoint.xyz, origin) - 0.02 - 0.01 * hitDistance))) checkValue = (restoreTurn ? 7.0 : 1.0) + clamp(radiance / ownState.r, 0.0, restoreTurn ? 1.0 : 2.0);
 
-        bool keptHoles = tracedHoles;
-
         if (restoreTurn) {
             candidateWeight = 0.0;
             keptPoint = vec4(0.0);
             keptState.b = 1.0;
-            keptHoles = false;
         } else if (reuseTurn) {
-            keptHoles = ownHoles;
             if (radiance > 2.0 * reuseRadiance) sampleWeight *= 2.0 * reuseRadiance / radiance;
 
             candidateWeight = 0.0;
@@ -2184,7 +2179,6 @@ void main() {
                 if (tracedShare > 0.0) keptState.rg = vec2(radiance, mergedSum / (keptState.b * radiance * tracedShare));
             } else {
                 keptPoint = ownPoint;
-                keptHoles = ownHoles;
 
                 if (ownState.r * ownShare > 0.0) keptState.rg = vec2(ownState.r, mergedSum / (keptState.b * ownState.r * ownShare));
             }
@@ -2197,7 +2191,7 @@ void main() {
         float blendStep = foliage || reactiveHistory > 0.05 ? 1.0 : (warm == 1 ? 1.0 : (warm == 2 ? 0.0 : matureWeight));
         float traceStep = reuseTurn ? 0.0 : (foliage || reactiveHistory > 0.05 || warm != 0 ? 1.0 : 2.0 / (1.0 + localFactor));
 
-        keptState.a = -float(warm) - (keptHoles ? 0.25 : 0.0);
+        keptState.a = -float(warm) - 0.4 * (clamp(ownGain, 1.0, 2.0) - 1.0);
 
         if (any(isnan(keptPoint)) || any(isinf(keptPoint)) || any(isnan(keptState)) || any(isinf(keptState))) {
             keptPoint = vec4(0.0);
@@ -2212,7 +2206,7 @@ void main() {
             blockLuminance = 0.0;
         }
 
-        if (!localIndependent && !tracedHoles && !rawFrame && !foliage && reactiveHistory < 0.05 && fresh && radiance * sampleWeight > 0.25 * historyRadiance && (tracedPoint.a < 5.5 || tracedPoint.a > 6.5)) {
+        if (!localIndependent && !rawFrame && !foliage && reactiveHistory < 0.05 && fresh && radiance * sampleWeight > 0.25 * historyRadiance && (tracedPoint.a < 5.5 || tracedPoint.a > 6.5)) {
             float nearReach = clamp(giReuseSpread / (clamp(history.a, 1.0 / 32.25, 4.0) * (-viewPos.z * gbufferProjectionInverse[1].y * 2.0 / float(historySize.y))), 1.5, giReuseRadius);
             float nearAngle = giRandom() * 6.28318530718;
             ivec2 nearPixel = clamp(ivec2(fragCoord.xy) + ivec2(round(vec2(cos(nearAngle), sin(nearAngle)) * (sqrt(giRandom()) * nearReach))), ivec2(0), historySize - 1);
