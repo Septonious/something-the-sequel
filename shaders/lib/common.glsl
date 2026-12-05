@@ -244,10 +244,10 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define WORLD_SPACE_REFLECTIONS
 #define GI_STRENGTH 1.00 //[0.25 0.50 0.75 1.00 1.25 1.50 1.75 2.00]
 #define GI_SUN_BOUNCE 1.50 //[0.00 0.25 0.50 0.75 1.00 1.25 1.50 1.75 2.00 2.50 3.00 3.50 4.00]
-#define GI_COLOR 4.0
+#define GI_COLOR 4.0 //[1.0 1.5 2.0 3.0 4.0 6.0 8.0 12.0 16.0 24.0 32.0]
 #define GI_MULTI_BOUNCE 0.70 //[0.00 0.10 0.20 0.30 0.40 0.50 0.60 0.70 0.80 0.90 1.00]
 #define GI_SKY_INTENSITY 0.65 //[0.25 0.40 0.50 0.65 0.75 0.85 1.00]
-#define GI_SKY_SHADOW 1.00
+#define GI_SKY_SHADOW 1.00 //[0.00 0.10 0.20 0.30 0.40 0.50 0.60 0.70 0.80 0.90 1.00]
 #define GI_FAR_COLOR_BLUR 1
 //#define GI_FAR_MAPPED_SOURCES
 #define GI_PIXEL_EMISSION 1
@@ -255,10 +255,10 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define GI_PARTICLE_LIGHTING 1
 #define GI_DYNAMIC_LIGHTS 1
 #define GI_FIREWORK_LIGHTS 1
-#define GI_SCREEN_TRACE 1
+#define GI_SCREEN_TRACE
 #define GI_RESOLUTION 2 //[1 2 3 4]
 #define GI_RAY_RATE 1 //[1 2 4]
-#define GI_REUSE 1
+#define GI_REUSE
 // GI_BRICK_TRAVERSAL remains disabled (01.0 production default).
 // GI_VOLUME_TILING remains disabled (01.0 production default).
 #define GI_CACHE_RING 1
@@ -276,9 +276,9 @@ const float shadowMapBias = 1.0 - 25.6 / shadowDistance;
 #define GI_RAY_STEPS 24 //[16 24 32 48 64]
 #define GI_ACCUMULATION 0.75 //[0.0 0.25 0.50 0.75 1.00 1.50 2.00 3.00]
 #define GI_FILTER 0.50 //[0.00 0.25 0.50 0.75 1.00]
-#define GI_SHADOW_BLUR 0.25
-#define GI_LEAF_PASS 0.50
-#define GI_CACHE_RANGE 0.20
+#define GI_SHADOW_BLUR 0.25 //[0.00 0.0625 0.125 0.25 0.50 0.75 1.00]
+#define GI_LEAF_PASS 0.50 //[0.00 0.25 0.50 0.75 1.00]
+#define GI_CACHE_RANGE 0.20 //[0.00 0.10 0.20 0.30 0.40 0.50 0.75 1.00]
 // One additional word in each cleared light-grid cell holds the emitter edit bit.
 #define GI_LIGHT_STRIDE 17
 #define GI_EDIT_RECOVERY 1
