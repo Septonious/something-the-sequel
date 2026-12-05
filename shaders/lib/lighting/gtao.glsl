@@ -37,12 +37,14 @@ float getGTAO(vec3 viewPos, vec2 coord, float sliceDither, float stepDither) {
         for (int j = 0; j < 12; j++) {
             float stepScale = (float(j / 2) + stepDither) / 6.0;
             vec2 sampleCoord = coord + sliceStep * (max(stepScale * stepScale, minStepScale) * float(j % 2 * 2 - 1));
+
             if (clamp(sampleCoord, 0.0, 1.0) != sampleCoord) continue;
 
             sampleCoord = (floor(sampleCoord * viewSize) + 0.5) / viewSize;
             vec3 sampleOffset = ToView(vec3(sampleCoord, texture2D(depthtex0, sampleCoord).r)) - viewPos;
             float sampleDistance = length(sampleOffset);
             float weight = clamp((radius - sampleDistance) / (radius * 0.4), 0.0, 1.0) * clamp(dot(sampleOffset, normal) * 16.0 / sampleDistance, 0.0, 1.0);
+
             if (weight <= 0.0) continue;
 
             float tangentOffset = dot(sampleOffset, sliceTangent);
@@ -54,6 +56,7 @@ float getGTAO(vec3 viewPos, vec2 coord, float sliceDither, float stepDither) {
 
             uint sectorStart = uint(round(min(sectors.x, sectors.y) * 32.0));
             uint sectorCount = uint(round(max(sectors.x, sectors.y) * 32.0)) - sectorStart;
+
             if (sectorCount > 0u) occludedSectors |= (0xFFFFFFFFu >> (32u - sectorCount)) << sectorStart;
         }
 

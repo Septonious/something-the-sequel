@@ -39,6 +39,9 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
     #ifdef GI
     result.surface = vec2(0.0);
     #endif
+    #ifdef END
+    lightmap.y = 1.0;
+    #endif
     vec3 albedo = albedoRGB;
     float lAlbedo = length(albedo);
     float emissionMask = clamp(emission, 0.0, 1.0);
@@ -74,12 +77,15 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
              voxelSamplePos = clamp(voxelSamplePos, 0.0, 1.0);
 
         vec3 lightVolume = vec3(0.0);
+
         if ((frameCounter & 1) == 0) {
             lightVolume = texture3D(floodfillSamplerCopy, voxelSamplePos).rgb;
         } else {
             lightVolume = texture3D(floodfillSampler, voxelSamplePos).rgb;
         }
+
         voxelLighting = pow(lightVolume, vec3(1.0 / FLOODFILL_RADIUS));
+
         //voxelLighting *= sqrt(length(max(vec3(0.0), voxelLighting - vec3(0.02)))) * 2.0;
 
         if (surfaceKind == 2) voxelLighting += pow16(lightmap.x) * blockLightCol;
@@ -243,8 +249,19 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
         , clamp(maxOf(shadow * rainFactor * shadowFade), 0.0, 1.0));
     #endif
     #elif defined END
-    vec3 sceneLighting = mix(endAmbientCol, endLightCol, shadow) * 0.25;
-    vec3 directSceneLighting = sceneLighting - endAmbientCol * 0.25;
+    vec3 endAmbient = ambientCol * (1.0 - VoL * 0.5);
+    #if AO_TYPE == 3
+    endAmbient *= ambientAO;
+    #endif
+    vec3 sceneLighting = mix(endAmbient, lightCol, shadow);
+    vec3 directSceneLighting = sceneLighting - endAmbient;
+    #ifdef GI
+    result.surface = vec2(vanillaDiffuse
+    #if AO_TYPE == 3
+        * ambientAO
+    #endif
+        , clamp(maxOf(shadow), 0.0, 1.0));
+    #endif
     #elif defined NETHER
     vec3 sceneLighting = pow(netherColSqrt, vec3(0.75)) * 0.035;
     vec3 directSceneLighting = vec3(0.0);
@@ -252,6 +269,7 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
 
     //Lightning Flash
     vec3 lightningFlash = vec3(0.0);
+
     if (lightningBoltPosition.w != 0.0) {
         float lightning = min(lightningFlashEffect(worldPos, lightningBoltPosition.xyz, 256.0) * lightningBoltPosition.w * 4.0, 1.0);
         lightningFlash = vec3(lightning) * (clamp(dot(lightningBoltPosition.xyz, worldNormal), 0.0, 1.0) * 0.9 + 0.1) * lightmap.y;
@@ -263,9 +281,6 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
     #if (defined GBUFFERS_TERRAIN || defined GBUFFERS_ENTITIES || defined GBUFFERS_BLOCK || defined GBUFFERS_HAND || defined VOXY_OPAQUE || defined SOLAS_DEFERRED_LIGHTING) && !defined NETHER && defined SPECULAR_HIGHLIGHTS
     if (emission < 0.01) {
         float smoothnessF = 0.15 + lAlbedo * 0.25;
-        #ifdef END
-              smoothness -= 0.10;
-        #endif
               smoothnessF = smoothness > 0.01 ? smoothness : smoothnessF;
 
         float effectiveF0 = (f0 > 0.0) ? f0 : 0.02;
@@ -292,7 +307,7 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
     #endif
 
     //Minimal Lighting
-    #if defined OVERWORLD || defined END
+    #ifdef OVERWORLD
     sceneLighting += minLightCol * (1.0 - lightmap.y);
     #endif
 
@@ -329,7 +344,14 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
     result.direct = diffuseMaterial * directSceneLighting * vanillaDiffuse + specularHighlight * SPECULAR_HIGHLIGHT_BRIGHTNESS * vanillaDiffuse;
     result.occludable = diffuseMaterial * (sceneLighting - directSceneLighting + blockLighting) * vanillaDiffuse;
 
+    #ifdef END
+    // End lightmap.y is forced to one, so the Overworld cave term is zero.
+    // Keep this small diffuse floor outside the direct and AO-removable terms.
+    // It is not an emissive source and does not feed the GI cache.
+    finalColor += diffuseMaterial * endMinLightCol * vanillaDiffuse;
+    #endif
     result.radiance = max(finalColor, vec3(0.0));
+
     return result;
 }
 #endif

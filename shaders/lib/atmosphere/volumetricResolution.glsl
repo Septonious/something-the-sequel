@@ -11,7 +11,7 @@ ivec2 getVolumetricSubPixel() {
     #if defined TAA && VOLUMETRICS_RESOLUTION > 1
     subPixel = ivec2(((frameCounter + 1) >> 1) & 1, frameCounter & 1);
     #if VOLUMETRICS_RESOLUTION == 4
-    subPixel = subPixel * 2 + ivec2((((frameCounter >> 2) + 1) >> 1) & 1, (frameCounter >> 2) & 1);
+    subPixel = subPixel * 2 + ivec2((((frameCounter >> 2) + 1) >> 1) & 1,(frameCounter >> 2) & 1);
     #endif
     #endif
     return subPixel;
@@ -36,7 +36,7 @@ vec4 getVolumetricTapWeights(ivec2 pixel, float depth, float maxDistance, bool s
         tieBreak += frameCounter >> (VOLUMETRICS_SHIFT * 2);
     #endif
 
-    cell = (aligned >> VOLUMETRICS_SHIFT) - onSample * ivec2(tieBreak & 1, (tieBreak >> 1) & 1);
+    cell = (aligned >> VOLUMETRICS_SHIFT) - onSample * ivec2(tieBreak & 1,(tieBreak >> 1) & 1);
 
     vec2 blend = mix(vec2(remainder) / float(VOLUMETRICS_RESOLUTION), vec2(0.5), vec2(onSample));
     vec2 depthScale = vec2(gbufferProjectionInverse[2][3] * 2.0, gbufferProjectionInverse[3][3] - gbufferProjectionInverse[2][3]);

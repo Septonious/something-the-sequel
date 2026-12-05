@@ -35,25 +35,42 @@ vec2 volumetricJitterUV() {
     return vec2(0.0);
     #endif
 }
+
 float volumetricScreenVisibility(vec3 position, vec3 direction) {
     vec3 start = (gbufferModelView * vec4(position, 1.0)).xyz;
     vec3 ray = mat3(gbufferModelView) * direction;
     bool front = false;
+
     for (int i = 0; i < 6; i++) {
         float t = float(i + 1) / 6.0;
         vec3 p = start + ray * (0.25 + t * t * shadowDistance * 2.0);
         vec4 clip = gbufferProjection * vec4(p, 1.0);
+
         if (clip.w <= 0.0) break;
         vec2 uv = clip.xy / clip.w * 0.5 + 0.5 + volumetricJitterUV();
+
         if (any(lessThanEqual(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) break;
         float d = texture2D(depthtex0, uv).r;
-        if (d <= 0.56) { front = false; continue; }
-        if (d >= 1.0) { front = true; continue; }
+
+        if (d <= 0.56) {
+            front = false;
+
+            continue;
+        }
+
+        if (d >= 1.0) {
+            front = true;
+
+            continue;
+        }
+
         vec3 surface = ToView(vec3(uv - volumetricJitterUV(), d));
         float behind = surface.z - p.z;
+
         if (behind < -0.05) front = true;
         else if (front && behind < max(0.5, -p.z * 0.025)) return 0.0;
     }
+
     return 1.0;
 }
 #endif
@@ -65,7 +82,9 @@ float getVolumetricShadow(vec3 shadowPos) {
 
 float getUnderwaterVolumetricShadow(vec3 shadowPos, float allVisibility) {
     if (any(lessThanEqual(shadowPos, vec3(0.0))) || any(greaterThanEqual(shadowPos, vec3(1.0)))) return 0.0;
+
     if (allVisibility >= 0.999) return allVisibility;
+
     // shadowtex1 excludes translucent surfaces. Recover light behind water,
     // but do not recover light behind an opaque terrain blocker.
     float opaqueVisibility = clamp((texture2D(shadowtex1, shadowPos.xy).r - shadowPos.z) * 65536.0, 0.0, 1.0);
@@ -93,6 +112,7 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
     vec3 nViewPos = normalize(ToView(vec3(coord, 1.0)));
     vec3 nWorldPos = normalize(mat3(gbufferModelViewInverse) * nViewPos);
     float sceneDistance = depth >= 0.999999 ? 1.0e10 : length(ToView(vec3(coord, depth)));
+
     if (sceneDistance <= 0.01) return vec4(0.0, 0.0, 0.0, 1.0);
 
     #if defined LPV_FOG && defined VX_SUPPORT
@@ -105,12 +125,22 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
     float fogSegmentEnd = 0.0;
     vec3 scatteredFog = vec3(0.0);
     float fogTransmittance = 1.0;
+    #ifdef END
+    float lpvFogIntensity = LPV_FOG_STRENGTH;
+    #else
     float lpvFogIntensity = LPV_FOG_STRENGTH * mix(1.0, clamp(3.0 - eBS * sqrt(timeBrightness) - caveFactor * 2.0 + wetness * eBS, 0.75, 2.0), closedSpaceFactor);
+    #endif
     #endif
 
     #ifdef VL
     vec3 worldLightVec = normalize(mat3(gbufferModelViewInverse) * lightVec);
     float VoL = clamp(dot(nViewPos, lightVec), 0.0, 1.0);
+    #ifdef END
+    // End directional light has no sunrise/sunset, weather or Overworld sky tint.
+    float vlIntensity = VL_STRENGTH * shadowFade * (1.0 + closedSpaceFactor * 0.60)
+                      * pow(VoL,1.5) * (1.0 + pow8(VoL) * (2.0 + pow16(VoL) * 3.0));
+    vec3 vlColor = endLightCol * (vlIntensity * 0.025);
+    #else
     float vlIntensity = fmix((VoL * VoL * VL_STRENGTH_RATIO + (1.0 - VL_STRENGTH_RATIO)) * (1.0 - timeBrightness), 1.0 + sunVisibility, wetness);
           vlIntensity += pow(VoL, 1.5) * timeBrightness;
           vlIntensity *= 1.0 + pow8(VoL) * (2.0 + pow16(VoL) * 3.0);
@@ -119,25 +149,32 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
 
     vec3 nSkyColor = normalize(skyColor + vec3(0.000001)) * fmix(vec3(1.0), biomeColor, sunVisibility * isSpecificBiome);
     vec3 vlColor = fmix(lightCol, nSkyColor, timeBrightness * 0.75) * vlIntensity * 0.10;
+    #endif
     // Water is a denser scattering medium. Keep the same raymarch and
     // shadow lookups, but integrate its scattering over a shorter interval.
     bool underwater = isEyeInWater == 1;
     float vlDensity = underwater ? 0.060 : 0.0075;
+
     if (underwater) {
         // Do not inherit the air-only VoL^1.5 and cave-factor gates: underwater
         // shafts remain visible when looking across or away from the sun.
         float phase = 0.55 + 0.95 * pow4(VoL);
+        #ifdef END
+        vlColor = endLightCol * (VL_STRENGTH * shadowFade * phase * 0.0875);
+        #else
         float waterIntensity = VL_STRENGTH * shadowFade * mix(VL_NIGHT * 0.18,
             mix(VL_MORNING_EVENING, VL_DAY, timeBrightness), sunVisibility);
         vlColor = lightCol * vec3(0.35, 0.78, 1.0) * (waterIntensity * phase * 0.35);
+        #endif
     }
+
     bool doVolumetricLight = maxOf(vlColor) > 0.0001;
 
     #if !defined LPV_FOG || !defined VX_SUPPORT
     if (!doVolumetricLight) return vec4(0.0, 0.0, 0.0, 1.0);
     #endif
 
-    float vlMaxDistance = underwater ? min(float(shadowDistance),64.0) : float(shadowDistance);
+    float vlMaxDistance = underwater ? min(float(shadowDistance), 64.0) : float(shadowDistance);
     float vlRatio = exp2(log2(vlMaxDistance + 1.0) / VL_STEPS);
     float vlSegmentStart = 0.0;
     float vlSegmentEnd = 0.0;
@@ -189,15 +226,23 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
                 if (shadowDistanceFade > 0.001) {
                     vec3 shadowPos = getVolumetricShadowPosition(shadowRayStart, shadowRayDirection, sampleDistance);
                     float terrainVisibility = getVolumetricShadow(shadowPos);
+
                     if (underwater) terrainVisibility = getUnderwaterVolumetricShadow(shadowPos, terrainVisibility);
                     directVisibility = vec3(terrainVisibility * shadowDistanceFade);
 
                     #if defined SHADOW_COLOR && defined VL_COLOR_SHADOWS
                     if (!underwater && terrainVisibility < 1.0 && wetness < 0.5 && shadowPos.x > 0.0 && shadowPos.x < 1.0 && shadowPos.y > 0.0 && shadowPos.y < 1.0 && shadowPos.z > 0.0 && shadowPos.z < 1.0) {
                         float translucentDepth = texture2D(shadowtex1, shadowPos.xy).r;
+
                         if (translucentDepth > shadowPos.z) {
                             vec3 shadowColor = texture2D(shadowcolor0, shadowPos.xy).rgb;
+                            #ifdef END
+                            // Translucent blockers may attenuate the shafts, but never recolor them.
+                            float transmission = dot(shadowColor * shadowColor, vec3(0.2126, 0.7152, 0.0722));
+                            coloredLight += vlColor * transmission * (1.0 - terrainVisibility) * shadowDistanceFade;
+                            #else
                             coloredLight += shadowColor * shadowColor * vlIntensity * 0.25 * (1.0 - terrainVisibility) * shadowDistanceFade * (1.0 - wetness);
+                            #endif
                         }
                     }
                     #endif
@@ -216,6 +261,7 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
                     float cloudShadow = getCloudShadowCoverage(cloudRayStart + cloudRayDirection * sampleDistance);
                     vlSample *= 1.0 - pow4(cloudShadow) * shadowFade;
                 }
+
                 vlSample *= 1.0 - clamp(samplePosition.y / cloudHeight, 0.0, 1.0);
                 #endif
 
@@ -224,6 +270,7 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
             }
             #endif
         }
+
         vlSegmentStart = vlSegmentEnd;
         #endif
 
@@ -239,6 +286,7 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
 
             if (all(greaterThan(voxelPos, vec3(0.001))) && all(lessThan(voxelPos, vec3(0.999)))) {
                 vec3 lightVolume = vec3(0.0);
+
                 if ((frameCounter & 1) == 0) lightVolume = texture3D(floodfillSamplerCopy, voxelPos).rgb;
                 else lightVolume = texture3D(floodfillSampler, voxelPos).rgb;
 
@@ -262,6 +310,7 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
                 }
             }
         }
+
         fogSegmentStart = fogSegmentEnd;
         #endif
     }

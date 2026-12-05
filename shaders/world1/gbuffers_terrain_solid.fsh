@@ -1,0 +1,7 @@
+#version 130
+
+#define FSH
+#define END
+#define GBUFFERS_TERRAIN_SOLID
+
+#include "/programs/gbuffers_terrain.glsl"

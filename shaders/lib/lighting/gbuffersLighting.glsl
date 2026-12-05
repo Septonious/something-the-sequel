@@ -2,11 +2,11 @@
 #include "/lib/lighting/surfaceLighting.glsl"
 
 // Forward-only compatibility outputs; opaque deferred shading uses the result directly.
-vec3 directLighting=vec3(0.0), occludableLighting=vec3(0.0);
+vec3 directLighting = vec3(0.0), occludableLighting = vec3(0.0);
 #ifdef GI
-vec3 giEmission=vec3(0.0), giReceptor=vec3(0.0);
-vec2 giSurface=vec2(0.0);
-float giFarBlockIntensity=0.0;
+vec3 giEmission = vec3(0.0), giReceptor = vec3(0.0);
+vec2 giSurface = vec2(0.0);
+float giFarBlockIntensity = 0.0;
 #endif
 
 void gbuffersLighting(inout vec4 albedo, vec3 screenPos, vec3 viewPos, vec3 worldPos,
@@ -32,13 +32,13 @@ void gbuffersLighting(inout vec4 albedo, vec3 screenPos, vec3 viewPos, vec3 worl
     SurfaceLightingResult result = evaluateSurfaceLighting(albedo.rgb, screenPos, viewPos, worldPos,
         newNormal, normal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission,
         smoothness, metalness, f0, color.a, vanillaAo, kind);
-    directLighting=result.direct;
-    occludableLighting=result.occludable;
+    directLighting = result.direct;
+    occludableLighting = result.occludable;
     #ifdef GI
-    giEmission=result.emission;
-    giReceptor=result.receptor;
-    giSurface=result.surface;
-    giFarBlockIntensity=result.farIntensity;
+    giEmission = result.emission;
+    giReceptor = result.receptor;
+    giSurface = result.surface;
+    giFarBlockIntensity = result.farIntensity;
     #endif
     albedo.rgb = pow(result.radiance, vec3(1.0 / 2.2));
 }

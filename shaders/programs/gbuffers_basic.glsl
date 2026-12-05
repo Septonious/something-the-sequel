@@ -61,9 +61,9 @@ void main() {
     vec3 viewPos = ToNDC(screenPos);
     vec3 worldPos = ToWorld(viewPos);
 
-	float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
-	float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
-	float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
+    float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
+    float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
+    float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
 
     vec3 shadow = vec3(0.0);
     gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, 0.0, 0.0, 0.0, 0.0, 0.0);
@@ -80,9 +80,9 @@ void main() {
     gl_FragData[3] = vec4(0.0);
     gl_FragData[4] = vec4(0.0);
     #ifdef GENERATED_MATERIAL_DATA
-    gl_FragData[6]=vec4(0.0);
+    gl_FragData[6] = vec4(0.0);
     #else
-    gl_FragData[5]=vec4(0.0);
+    gl_FragData[5] = vec4(0.0);
     #endif
 }
 
@@ -104,14 +104,14 @@ attribute vec4 mc_Entity;
 
 // Main //
 void main() {
-	lmCoord = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
-	lmCoord = clamp((lmCoord - 0.03125) * 1.06667, vec2(0.0), vec2(0.9333, 1.0));
-	
+    lmCoord = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
+    lmCoord = clamp((lmCoord - 0.03125) * 1.06667, vec2(0.0), vec2(0.9333, 1.0));
+
     color = gl_Color;
 
     normal = normalize(gl_NormalMatrix * gl_Normal);
 
-	gl_Position = ftransform();
+    gl_Position = ftransform();
 }
 
 #endif

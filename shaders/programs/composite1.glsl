@@ -144,18 +144,22 @@ void main() {
     #endif
          color = pow(color, vec3(2.2));
     #if defined GI && defined GI_DYNAMIC_LIGHTS
-    vec3 transientLight=vec3(0.0);
+    vec3 transientLight = vec3(0.0);
+
     // One buffer header lookup when there are no dynamic emitters. No static-GI ray count increase.
     if (!particle && giMovingActive()) {
-        float d = texture2D(depthtex0,sceneCoord).r;
-        float opaque = texture2D(depthtex1,sceneCoord).r;
-        if (d > 0.56 && d < 1.0 && abs(d-opaque) < 0.000001) {
-            vec3 material = texture2D(colortex13,sceneCoord).rgb;
-            if (maxOf(material)>0.0) {
-                vec3 view = giToView(vec3(sceneCoord,d));
-                vec3 n = giViewNormal(sceneCoord,view);
+        float d = texture2D(depthtex0, sceneCoord).r;
+        float opaque = texture2D(depthtex1, sceneCoord).r;
+
+        if (d > 0.56 && d < 1.0 && abs(d - opaque) < 0.000001) {
+            vec3 material = texture2D(colortex13, sceneCoord).rgb;
+
+            if (maxOf(material) > 0.0) {
+                vec3 view = giToView(vec3(sceneCoord, d));
+                vec3 n = giViewNormal(sceneCoord, view);
+
                 if (!any(isnan(n))) {
-                    transientLight = material*material*giMovingPathLight(view,n);
+                    transientLight = material * material * giMovingPathLight(view, n);
                 }
             }
         }
@@ -170,7 +174,7 @@ void main() {
         vec3 colorMult = vec3(1.0);
         vec4 waterFog = getWaterFog(colorMult, viewPos);
         #if defined GI && defined GI_DYNAMIC_LIGHTS
-        transientLight *= colorMult * (1.0-waterFog.a);
+        transientLight *= colorMult * (1.0 - waterFog.a);
         #endif
         color = mix(color * colorMult, waterFog.rgb, waterFog.a);
     }
@@ -203,12 +207,13 @@ void main() {
     gl_FragData[0] = vec4(color, 1.0);
     #if defined GI && defined GI_DYNAMIC_LIGHTS
     /* RENDERTARGETS: 0,11,9 */
-    gl_FragData[1] = vec4(float(reactive),0.0,0.0,1.0);
+    gl_FragData[1] = vec4(float(reactive), 0.0, 0.0, 1.0);
+
     // colortex9's opaque material role has finished. Do not accumulate transient radiance in TAA.
-    gl_FragData[2] = vec4(transientLight,1.0);
+    gl_FragData[2] = vec4(transientLight, 1.0);
     #elif defined GI && defined TAA
     /* RENDERTARGETS: 0,11 */
-    gl_FragData[1] = vec4(float(reactive),0.0,0.0,1.0);
+    gl_FragData[1] = vec4(float(reactive), 0.0, 0.0, 1.0);
     #endif
 }
 

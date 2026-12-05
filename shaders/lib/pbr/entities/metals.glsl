@@ -5,7 +5,7 @@ generatedMetalPixel *= 1.0 - generatedWoodHandle;
 if (currentRenderedItemId == 1502) { // Iron tools, armor and ingots
     smoothness = max(smoothness, 0.62 * generatedMetalPixel);
 } else if (currentRenderedItemId == 1503) { // Gold tools, armor and ingots
-    smoothness = max(smoothness, (pow24(lAlbedo) * pow4(lAlbedo)) * 0.78 * generatedMetalPixel);
+    smoothness = max(smoothness,(pow24(lAlbedo) * pow4(lAlbedo)) * 0.78 * generatedMetalPixel);
 } else if (currentRenderedItemId == 1504) { // Diamond / emerald tools, armor and gems
     smoothness = max(smoothness, pow20(lAlbedo) * 0.82 * generatedMetalPixel);
 } else if (currentRenderedItemId == 1506) { // Copper tools, armor and ingots

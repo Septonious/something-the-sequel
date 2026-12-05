@@ -3,6 +3,7 @@ float getCirrusDensity(vec2 coord, vec4 detail, bool fine, out float coarse) {
 
     float amount = 1.0 - CIRRUS_AMOUNT + moonVisibility * 0.05;
     float sheet = smoothstep(amount, amount + 0.45, texture2D(cloudNoiseSampler, coord * vec2(0.44, 0.20)).g);
+
     if (sheet <= 0.0) return 0.0;
 
     vec2 fibreCoord = vec2(coord.x * 0.966 - coord.y * 0.259, coord.x * 0.259 + coord.y * 0.966);
@@ -11,6 +12,7 @@ float getCirrusDensity(vec2 coord, vec4 detail, bool fine, out float coarse) {
           fibre += mix(0.5, CloudValue3D(vec3(fibreCoord * vec2(12.0, 28.0) + vec2(31.0, 17.0), drift + 7.5)), detail.y) * 0.27;
 
     coarse = pow(sheet * smoothstep(0.25, 0.75, fibre + 0.165), 1.3);
+
     if (!fine) return coarse;
 
     fibre += mix(0.5, CloudValue3D(vec3(fibreCoord * vec2(26.0, 60.0) + vec2(71.0, 43.0), drift + 3.1)), detail.z) * 0.2;
@@ -38,22 +40,24 @@ vec2 cirrusCoordinate(vec3 worldPos, out float distanceFactor, out float spaceFa
     return coord;
 }
 
-vec2 cirrusFibreCoordinate(vec2 c) { return vec2(c.x*0.966-c.y*0.259,c.x*0.259+c.y*0.966); }
+vec2 cirrusFibreCoordinate(vec2 c) {
+    return vec2(c.x * 0.966 - c.y * 0.259, c.x * 0.259 + c.y * 0.966);
+}
 
 void drawCirrusClouds(inout vec4 cirrus, in vec3 atmosphereColor, in vec3 worldPos, in vec3 nViewPos, in float caveFactor, inout float occlusion) {
     float distanceFactor, spaceFactor10k;
-    vec2 coord=cirrusCoordinate(worldPos,distanceFactor,spaceFactor10k);
+    vec2 coord = cirrusCoordinate(worldPos, distanceFactor, spaceFactor10k);
     #ifdef SKY_CAPTURE_PASS
-    vec2 pixel=gl_FragCoord.xy/skyCaptureSize;
-    vec2 neighborX=vec2(pixel.x+(pixel.x<0.5?1.0:-1.0)/skyCaptureSize,pixel.y);
-    vec2 neighborY=vec2(pixel.x,pixel.y+(pixel.y<0.5?1.0:-1.0)/skyCaptureSize);
-    float a,b;
-    vec2 centre=cirrusFibreCoordinate(coord);
-    vec2 dx=cirrusFibreCoordinate(cirrusCoordinate(skyCaptureDirection(neighborX),a,b))-centre;
-    vec2 dy=cirrusFibreCoordinate(cirrusCoordinate(skyCaptureDirection(neighborY),a,b))-centre;
-    vec2 footprint=abs(dx)+abs(dy);
+    vec2 pixel = gl_FragCoord.xy / skyCaptureSize;
+    vec2 neighborX = vec2(pixel.x + (pixel.x < 0.5 ? 1.0 : -1.0) / skyCaptureSize, pixel.y);
+    vec2 neighborY = vec2(pixel.x, pixel.y + (pixel.y < 0.5 ? 1.0 : -1.0) / skyCaptureSize);
+    float a, b;
+    vec2 centre = cirrusFibreCoordinate(coord);
+    vec2 dx = cirrusFibreCoordinate(cirrusCoordinate(skyCaptureDirection(neighborX), a, b)) - centre;
+    vec2 dy = cirrusFibreCoordinate(cirrusCoordinate(skyCaptureDirection(neighborY), a, b)) - centre;
+    vec2 footprint = abs(dx) + abs(dy);
     #else
-    vec2 footprint=fwidth(cirrusFibreCoordinate(coord));
+    vec2 footprint = fwidth(cirrusFibreCoordinate(coord));
     #endif
     vec4 detail = clamp(2.0 - 2.0 * max(footprint.x * vec4(6.0, 12.0, 26.0, 60.0), footprint.y * vec4(10.0, 28.0, 60.0, 140.0)), 0.0, 1.0);
 
@@ -62,13 +66,14 @@ void drawCirrusClouds(inout vec4 cirrus, in vec3 atmosphereColor, in vec3 worldP
 
     vec3 nWorldPos = normalize(worldPos);
     float fade = pow(max(nWorldPos.y, 0.0), 0.025);
-          fade = mix(fade, (1.0 - fade) * float(nWorldPos.y < 0.0), spaceFactor10k);
+          fade = mix(fade,(1.0 - fade) * float(nWorldPos.y < 0.0), spaceFactor10k);
           fade *= pow3(fade);
           fade *= distanceFactor * caveFactor;
     if (!(fade > 0.001)) return;
 
     float coarseDensity;
     float density = getCirrusDensity(coord, detail, true, coarseDensity);
+
     if (density <= 0.0) return;
 
     vec3 lightDirection = normalize(mat3(gbufferModelViewInverse) * lightVec);

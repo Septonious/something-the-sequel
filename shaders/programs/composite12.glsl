@@ -55,6 +55,7 @@ void main() {
     if (clamp(texel.y, boundsMin.y, boundsMax.y) != texel.y ||
         tileIndex > 5) {
         discard;
+
         return;
     }
 

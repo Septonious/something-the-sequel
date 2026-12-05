@@ -1,4 +1,4 @@
-void getIntegratedEmission(in vec3 albedo, inout vec2 lightmap, inout float emission){
+void getIntegratedEmission(in vec3 albedo, inout vec2 lightmap, inout float emission) {
     float lAlbedo = length(albedo);
 
     if (mat == 100) { // Experience Orb

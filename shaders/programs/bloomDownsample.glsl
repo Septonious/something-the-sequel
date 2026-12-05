@@ -37,7 +37,7 @@ void main() {
     vec2 padding = 3.0 * viewPixelSize / sourceScale;
     vec2 sourceCoord =
         clamp(texCoord, padding, 1.0 - padding) * sourceScale
-        + sourceOffset;
+        +sourceOffset;
 
     vec3 bloom = vec3(0.0);
 
@@ -49,9 +49,9 @@ void main() {
 
     bloom += BLOOM_SAMPLE(sourceCoord) * 0.125;
 
-    bloom += BLOOM_SAMPLE(sourceCoord + vec2( 1.0,  1.0) * viewPixelSize) * 0.125;
-    bloom += BLOOM_SAMPLE(sourceCoord + vec2(-1.0,  1.0) * viewPixelSize) * 0.125;
-    bloom += BLOOM_SAMPLE(sourceCoord + vec2( 1.0, -1.0) * viewPixelSize) * 0.125;
+    bloom += BLOOM_SAMPLE(sourceCoord + vec2(1.0, 1.0) * viewPixelSize) * 0.125;
+    bloom += BLOOM_SAMPLE(sourceCoord + vec2(-1.0, 1.0) * viewPixelSize) * 0.125;
+    bloom += BLOOM_SAMPLE(sourceCoord + vec2(1.0, -1.0) * viewPixelSize) * 0.125;
     bloom += BLOOM_SAMPLE(sourceCoord + vec2(-1.0, -1.0) * viewPixelSize) * 0.125;
 
     #if BLOOM_FILTER_QUALITY == 1
@@ -60,15 +60,15 @@ void main() {
     const float outerWeight = 0.09375;
     #endif
 
-    bloom += BLOOM_SAMPLE(sourceCoord + vec2( 2.0,  0.0) * viewPixelSize) * outerWeight;
-    bloom += BLOOM_SAMPLE(sourceCoord + vec2(-2.0,  0.0) * viewPixelSize) * outerWeight;
-    bloom += BLOOM_SAMPLE(sourceCoord + vec2( 0.0,  2.0) * viewPixelSize) * outerWeight;
-    bloom += BLOOM_SAMPLE(sourceCoord + vec2( 0.0, -2.0) * viewPixelSize) * outerWeight;
+    bloom += BLOOM_SAMPLE(sourceCoord + vec2(2.0, 0.0) * viewPixelSize) * outerWeight;
+    bloom += BLOOM_SAMPLE(sourceCoord + vec2(-2.0, 0.0) * viewPixelSize) * outerWeight;
+    bloom += BLOOM_SAMPLE(sourceCoord + vec2(0.0, 2.0) * viewPixelSize) * outerWeight;
+    bloom += BLOOM_SAMPLE(sourceCoord + vec2(0.0, -2.0) * viewPixelSize) * outerWeight;
 
     #if BLOOM_FILTER_QUALITY == 1
-    bloom += BLOOM_SAMPLE(sourceCoord + vec2( 2.0,  2.0) * viewPixelSize) * 0.03125;
-    bloom += BLOOM_SAMPLE(sourceCoord + vec2(-2.0,  2.0) * viewPixelSize) * 0.03125;
-    bloom += BLOOM_SAMPLE(sourceCoord + vec2( 2.0, -2.0) * viewPixelSize) * 0.03125;
+    bloom += BLOOM_SAMPLE(sourceCoord + vec2(2.0, 2.0) * viewPixelSize) * 0.03125;
+    bloom += BLOOM_SAMPLE(sourceCoord + vec2(-2.0, 2.0) * viewPixelSize) * 0.03125;
+    bloom += BLOOM_SAMPLE(sourceCoord + vec2(2.0, -2.0) * viewPixelSize) * 0.03125;
     bloom += BLOOM_SAMPLE(sourceCoord + vec2(-2.0, -2.0) * viewPixelSize) * 0.03125;
     #endif
 

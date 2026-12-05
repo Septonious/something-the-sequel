@@ -65,7 +65,7 @@ void main() {
 
     #if defined GI && defined GI_DYNAMIC_LIGHTS
     // Only the resolved display receives transient radiance. History remains static.
-    color += texelFetch(colortex9,ivec2(gl_FragCoord.xy),0).rgb;
+    color += texelFetch(colortex9, ivec2(gl_FragCoord.xy), 0).rgb;
     #endif
     // colortex1: resolved HDR, then tonemapped in-place by the normal composite flip.
     // colortex2: HDR TAA history.

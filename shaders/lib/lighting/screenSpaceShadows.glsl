@@ -37,27 +37,33 @@ float getScreenSpaceShadow(vec3 viewPos, float dither) {
     for (int i = 0; i < 16; i++) {
         float rayScale = (float(i) + dither) / 16.0;
         vec3 rayPos = viewPos + rayVector * (rayScale * rayScale);
+
         if (rayPos.z > -near) break;
 
         vec2 rayUv = projectionScale * rayPos.xy / -rayPos.z + 0.5;
+
         if (rayUv.x < 0.0 || rayUv.x > 1.0 || rayUv.y < 0.0 || rayUv.y > 1.0) break;
 
         vec4 scenePos = getScreenSpaceShadowScenePos(rayPos, projectionScale, inverseDepth, viewSize);
         bool sceneInFront = isScreenSpaceShadowSceneInFront(scenePos, rayPos, receiverPos, receiverNormal);
+
         if (sceneInFront) {
             if (scenePos.z < max(previousRayPos.z, rayPos.z) + 0.02 - rayPos.z * 0.004) return 0.0;
 
             if (!previousSceneInFront) {
                 vec3 behindRayPos = previousRayPos;
                 vec3 frontRayPos = rayPos;
+
                 for (int j = 0; j < 4; j++) {
                     vec3 middleRayPos = (behindRayPos + frontRayPos) * 0.5;
                     vec4 middleScenePos = getScreenSpaceShadowScenePos(middleRayPos, projectionScale, inverseDepth, viewSize);
+
                     if (middleScenePos.w > 0.5 && middleScenePos.z > middleRayPos.z) frontRayPos = middleRayPos;
                     else behindRayPos = middleRayPos;
                 }
 
                 vec4 frontScenePos = getScreenSpaceShadowScenePos(frontRayPos, projectionScale, inverseDepth, viewSize);
+
                 if (isScreenSpaceShadowSceneInFront(frontScenePos, frontRayPos, receiverPos, receiverNormal) && frontScenePos.z < max(behindRayPos.z, frontRayPos.z) + 0.02 - frontRayPos.z * 0.004) return 0.0;
             }
         }

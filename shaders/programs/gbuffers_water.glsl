@@ -127,7 +127,9 @@ vec4 giCacheFetch(ivec3 cell) {
     if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) return vec4(0.0, 0.0, 0.0, -1.0);
 
     vec4 cached = texelFetch(giCacheSampler, giCacheAddressAt(cell, frameCounter), 0);
-    if (cached.a < 0.0 || (ivec2(gl_FragCoord.xy) & 1) == ivec2(frameCounter & 1, (frameCounter >> 1) & 1)) giWantedMark(cell);
+
+    if (cached.a < 0.0 || (ivec2(gl_FragCoord.xy) & 1) == ivec2(frameCounter & 1,(frameCounter >> 1) & 1)) giWantedMark(cell);
+
     return cached;
 }
 
@@ -148,63 +150,70 @@ vec4 giCacheFetch(ivec3 cell) {
 
 // Main //
 void main() {
-	vec4 albedo = texture2D(texture, texCoord);
-	vec4 albedoTexture = albedo;
-	if (albedo.a <= 0.00001) discard;
-	if (gl_FragCoord.z - 0.00000024 > texelFetch(depthtex1, ivec2(gl_FragCoord.xy), 0).r) discard;
-	albedo *= color;
+    vec4 albedo = texture2D(texture, texCoord);
+    vec4 albedoTexture = albedo;
 
-	if (mat == 10001) {
-		albedo.rgb = mix(color.rgb, waterColor.rgb, 0.5) * WATER_I;
+    if (albedo.a <= 0.00001) discard;
+
+    if (gl_FragCoord.z - 0.00000024 > texelFetch(depthtex1, ivec2(gl_FragCoord.xy), 0).r) discard;
+    albedo *= color;
+
+    if (mat == 10001) {
+        albedo.rgb = mix(color.rgb, waterColor.rgb, 0.5) * WATER_I;
 		#ifdef VANILLA_WATER
-		albedo.rgb *= albedoTexture.rgb * (1.0 + pow4(length(albedoTexture.rgb)));
+        albedo.rgb *= albedoTexture.rgb * (1.0 + pow4(length(albedoTexture.rgb)));
 		#endif
-		albedo.a = WATER_A;
-	}
+        albedo.a = WATER_A;
+    }
 
-	float lAlbedo = length(albedoTexture.rgb);
+    float lAlbedo = length(albedoTexture.rgb);
 
     vec2 lightmap = clamp(lmCoord, vec2(0.0), vec2(1.0));
+    #ifdef END
+    lightmap.y = 1.0;
+    #endif
     vec3 newNormal = normal;
     vec3 screenPos = vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), gl_FragCoord.z);
     vec3 viewPos = ToNDC(screenPos);
     vec3 worldPos = ToWorld(viewPos);
-	vec3 nViewPos = normalize(viewPos);
-	vec2 refraction = vec2(0.0);
+    vec3 nViewPos = normalize(viewPos);
+    vec2 refraction = vec2(0.0);
 
 	#ifdef VOLUMETRIC_CLOUDS
-	vec4 cloud = texelFetch(colortex5, ivec2(gl_FragCoord.xy), 0);
-	vec2 cloudRange = texelFetch(colortex6, ivec2(gl_FragCoord.xy), 0).rg;
-	float cloudCoverage = cloud.a * clamp((length(viewPos) - cloudRange.x) / max(cloudRange.y - cloudRange.x, 0.0001), 0.0, 1.0);
-	if (cloudCoverage > 0.999) discard;
+    vec4 cloud = texelFetch(colortex5, ivec2(gl_FragCoord.xy), 0);
+    vec2 cloudRange = texelFetch(colortex6, ivec2(gl_FragCoord.xy), 0).rg;
+    float cloudCoverage = cloud.a * clamp((length(viewPos) - cloudRange.x) / max(cloudRange.y - cloudRange.x, 0.0001), 0.0, 1.0);
+
+    if (cloudCoverage > 0.999) discard;
 	#endif
 
-	float portal = float(mat == 10031);
-	float ice = float(mat == 10000);
-	float water = float(mat == 10001);
-	float glass = float(mat >= 10201 && mat <= 10216);
-	float emission = portal * lAlbedo * lAlbedo * 2.0;
+    float portal = float(mat == 10031);
+    float ice = float(mat == 10000);
+    float water = float(mat == 10001);
+    float glass = float(mat >= 10201 && mat <= 10216);
+    float emission = portal * lAlbedo * lAlbedo * 2.0;
 
 	//Water Normals
-	float fresnel = clamp(1.0 + dot(normalize(normal), nViewPos), 0.0, 1.0);
+    float fresnel = clamp(1.0 + dot(normalize(normal), nViewPos), 0.0, 1.0);
 
 	#if WATER_NORMALS > 0
-	if (water > 0.5) {
-		getWaterNormal(newNormal, worldPos, fresnel);
-	}
+    if (water > 0.5) {
+        getWaterNormal(newNormal, worldPos, fresnel);
+    }
 	#endif
 
-	refraction = (newNormal.xy - normal.xy) * 0.5 + 0.5;
+    refraction = (newNormal.xy - normal.xy) * 0.5 + 0.5;
 
-	float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
-	float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
-	float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
+    float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
+    float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
+    float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
 
     vec3 shadow = vec3(0.0);
     gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, 0.0, emission, 0.6, 0.0, 0.0);
 
     #ifdef GI
     float giFade = giVolumeWeight(worldToVoxel(worldPos));
+
     if (water < 0.5 && giFade > 0.0) {
 
         #ifdef GI_REUSE
@@ -230,104 +239,105 @@ void main() {
     #endif
 
     #if defined OVERWORLD
-	float atmosphereHardMixFactor = 0.0;
+    float atmosphereHardMixFactor = 0.0;
     vec3 atmosphereColor = getAtmosphere(viewPos, worldPos, atmosphereHardMixFactor);
 	#elif defined NETHER
-	vec3 atmosphereColor = netherColSqrt.rgb * 0.25;
+    vec3 atmosphereColor = netherColSqrt.rgb * 0.25;
 	#elif defined END
-	vec3 atmosphereColor = endLightCol * 0.15;
+    vec3 atmosphereColor = endAmbientColSqrt * 0.175;
 	#endif
 
 	//Water Light Absorption & Scattering
-	if (water > 0.5) {
+    if (water > 0.5) {
 		#ifdef VANILLA_WATER
-		albedo.rgb *= albedoTexture.rgb;
-		albedo.a = WATER_A;
+        albedo.rgb *= albedoTexture.rgb;
+        albedo.a = WATER_A;
 		#else
 		//Water Light Absorption & Scattering
-		vec4 waterFog = vec4(0.0);
+        vec4 waterFog = vec4(0.0);
 
-		float oDepth = texture2D(depthtex1, screenPos.xy).r;
-		vec3 oScreenPos = vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), oDepth);
-		vec3 oViewPos = ToNDC(oScreenPos);
+        float oDepth = texture2D(depthtex1, screenPos.xy).r;
+        vec3 oScreenPos = vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), oDepth);
+        vec3 oViewPos = ToNDC(oScreenPos);
 
-		vec3 colorMult = vec3(1.0);
-		waterFog = getWaterFog(colorMult, viewPos - oViewPos);
+        vec3 colorMult = vec3(1.0);
+        waterFog = getWaterFog(colorMult, viewPos - oViewPos);
 
 		// A water surface is not an emissive blue layer. Keep its scattering
         // source bounded in linear space before the existing gamma conversion.
         float waterAmbient = 0.10 + lightmap.y * lightmap.y * (0.08 + 0.42 * timeBrightness);
-        albedo.rgb = pow(max(waterFog.rgb * waterAmbient, vec3(0.0)), vec3(1.0/2.2));
+        albedo.rgb = pow(max(waterFog.rgb * waterAmbient, vec3(0.0)), vec3(1.0 / 2.2));
+
         // Ordinary alpha blending cannot transmit RGB independently. Approximate
         // extinction by luminance; the underwater composite uses full RGB.
-        float transmission = dot(colorMult,vec3(0.2126,0.7152,0.0722)) * (1.0-waterFog.a);
-        albedo.a = clamp(1.0-transmission,0.02,0.98)*min(2.0*WATER_A,1.0);
+        float transmission = dot(colorMult, vec3(0.2126, 0.7152, 0.0722)) * (1.0 - waterFog.a);
+        albedo.a = clamp(1.0 - transmission, 0.02, 0.98) * min(2.0 * WATER_A, 1.0);
 		#endif
-	} else if (portal > 0.5) {
-		vec2 noisePos = worldPos.xy + cameraPosition.xy;
-			 noisePos += worldPos.zy + cameraPosition.zy;
-			 noisePos.y *= 0.5;
-		float portalNoise = texture2D(noisetex, noisePos * 0.1 + 0.01 * vec2(sin(frameTimeCounter * 0.6) + frameTimeCounter * 0.4, frameTimeCounter * 0.5 - cos(frameTimeCounter * 0.7))).r;
-			  portalNoise *= portalNoise * portalNoise;
-			  portalNoise = clamp(portalNoise, 0.0, 1.0);
-		albedo.rgb = pow(vec3(NP_R, NP_G, NP_B), max(vec3(1.0 - portalNoise * 3.0 - pow4(lAlbedo) * 0.25), vec3(0.1))) * 2.0 * portalNoise * (0.7 + pow4(lAlbedo) * 4.3);
-	}
+    } else if (portal > 0.5) {
+        vec2 noisePos = worldPos.xy + cameraPosition.xy;
+             noisePos += worldPos.zy + cameraPosition.zy;
+             noisePos.y *= 0.5;
+        float portalNoise = texture2D(noisetex, noisePos * 0.1 + 0.01 * vec2(sin(frameTimeCounter * 0.6) + frameTimeCounter * 0.4, frameTimeCounter * 0.5 - cos(frameTimeCounter * 0.7))).r;
+              portalNoise *= portalNoise * portalNoise;
+              portalNoise = clamp(portalNoise, 0.0, 1.0);
+        albedo.rgb = pow(vec3(NP_R, NP_G, NP_B), max(vec3(1.0 - portalNoise * 3.0 - pow4(lAlbedo) * 0.25), vec3(0.1))) * 2.0 * portalNoise * (0.7 + pow4(lAlbedo) * 4.3);
+    }
 
 	//Reflections
 	#ifdef WATER_REFLECTIONS
-	if (water > 0.5 || glass > 0.5) {
-		fresnel = (water > 0.5 ? 0.0204 : 0.04) + (water > 0.5 ? 0.9796 : 0.96) * pow5(fresnel);
+    if (water > 0.5 || glass > 0.5) {
+        fresnel = (water > 0.5 ? 0.0204 : 0.04) + (water > 0.5 ? 0.9796 : 0.96) * pow5(fresnel);
         float reflectionWeight = fresnel;
 
-		if (water > 0.5 && isEyeInWater == 1) {
-			float cosTransmitted = sqrt(max(1.0 - 1.7689 * (1.0 - pow2(dot(newNormal, nViewPos))), 0.0));
+        if (water > 0.5 && isEyeInWater == 1) {
+            float cosTransmitted = sqrt(max(1.0 - 1.7689 * (1.0 - pow2(dot(newNormal, nViewPos))), 0.0));
 
-			fresnel = 0.02 + 0.98 * pow5(1.0 - cosTransmitted);
-			reflectionWeight = fresnel;
+            fresnel = 0.02 + 0.98 * pow5(1.0 - cosTransmitted);
+            reflectionWeight = fresnel;
 
-			if (cosTransmitted > 0.0) albedo.rgb = getSnellWindow(worldPos, viewPos, nViewPos, newNormal, lightmap.y);
+            if (cosTransmitted > 0.0) albedo.rgb = getSnellWindow(worldPos, viewPos, nViewPos, newNormal, lightmap.y);
 
-			albedo.a = 1.0;
-			refraction = vec2(0.0);
-		}
+            albedo.a = 1.0;
+            refraction = vec2(0.0);
+        }
 
-		getReflection(albedo, worldPos, viewPos, nViewPos, newNormal, reflectionWeight, lightmap.y);
-		albedo.a = mix(albedo.a, 1.0, fresnel);
-	}
+        getReflection(albedo, worldPos, viewPos, nViewPos, newNormal, reflectionWeight, lightmap.y);
+        albedo.a = mix(albedo.a, 1.0, fresnel);
+    }
 	#endif
 
 	//Specular Highlights
 	#if !defined DISTANT_HORIZONS && !defined NETHER && defined SPECULAR_HIGHLIGHTS
-	if (emission < 0.1 && portal < 0.1) {
-		float vanillaDiffuse = (0.25 * NoU + 0.75) + (0.667 - abs(NoE)) * (1.0 - abs(NoU)) * 0.15;
-			    vanillaDiffuse *= vanillaDiffuse;
+    if (emission < 0.1 && portal < 0.1) {
+        float vanillaDiffuse = (0.25 * NoU + 0.75) + (0.667 - abs(NoE)) * (1.0 - abs(NoU)) * 0.15;
+                vanillaDiffuse *= vanillaDiffuse;
 
-		float smoothnessF = 0.82;
+        float smoothnessF = 0.82;
         float waterF0 = water > 0.5 ? 0.0204 : 0.04;
 
 		#ifdef OVERWORLD
-		vec3 specularHighlight = getSpecularHighlight(newNormal, viewPos, smoothnessF, 0.0,
+        vec3 specularHighlight = getSpecularHighlight(newNormal, viewPos, smoothnessF, 0.0,
             albedo.rgb, waterF0, lightColSqrt, shadow * vanillaDiffuse, color.a);
 		#else
-		vec3 specularHighlight = getSpecularHighlight(newNormal, viewPos, smoothnessF, 0.0,
+        vec3 specularHighlight = getSpecularHighlight(newNormal, viewPos, smoothnessF, 0.0,
             albedo.rgb, waterF0, endLightCol * 0.35, shadow * vanillaDiffuse, color.a);
 		#endif
 
-		specularHighlight = clamp(specularHighlight, vec3(0.0), vec3(1.0));
-		albedo.rgb += specularHighlight * mix(0.6, 1.0, clamp(albedo.a, 0.0, 1.0));
-	}
+        specularHighlight = clamp(specularHighlight, vec3(0.0), vec3(1.0));
+        albedo.rgb += specularHighlight * mix(0.6, 1.0, clamp(albedo.a, 0.0, 1.0));
+    }
 	#endif
 
     //Fog
     Fog(albedo.rgb, viewPos, atmosphereColor, 0.0);
 
 	#ifdef VOLUMETRIC_CLOUDS
-	albedo.rgb = mix(albedo.rgb, cloud.rgb, cloudCoverage);
+    albedo.rgb = mix(albedo.rgb, cloud.rgb, cloudCoverage);
 	#endif
 
 	/* DRAWBUFFERS:07 */
-	gl_FragData[0] = albedo;
-	gl_FragData[1] = vec4(refraction * water, water * 0.4 + 0.4, 1.0);
+    gl_FragData[0] = albedo;
+    gl_FragData[1] = vec4(refraction * water, water * 0.4 + 0.4, 1.0);
 }
 
 #endif
@@ -369,37 +379,37 @@ attribute vec4 mc_Entity;
 
 // Main //
 void main() {
-	texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
-    
-	lmCoord = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
-	lmCoord = clamp((lmCoord - 0.03125) * 1.06667, vec2(0.0), vec2(0.9333, 1.0));
-	
+    texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
+
+    lmCoord = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
+    lmCoord = clamp((lmCoord - 0.03125) * 1.06667, vec2(0.0), vec2(0.9333, 1.0));
+
     color = gl_Color;
 
 	//Normal, Binormal and Tangent
-	normal = normalize(gl_NormalMatrix * gl_Normal);
-	binormal = normalize(gl_NormalMatrix * cross(at_tangent.xyz, gl_Normal.xyz) * at_tangent.w);
-	tangent = normalize(gl_NormalMatrix * at_tangent.xyz);
+    normal = normalize(gl_NormalMatrix * gl_Normal);
+    binormal = normalize(gl_NormalMatrix * cross(at_tangent.xyz, gl_Normal.xyz) * at_tangent.w);
+    tangent = normalize(gl_NormalMatrix * at_tangent.xyz);
 
 	#if WATER_NORMALS > 0
-	mat3 tbnMatrix = mat3(tangent.x, binormal.x, normal.x,
-						  tangent.y, binormal.y, normal.y,
-						  tangent.z, binormal.z, normal.z);
+    mat3 tbnMatrix = mat3(tangent.x, binormal.x, normal.x,
+                          tangent.y, binormal.y, normal.y,
+                          tangent.z, binormal.z, normal.z);
 
-	viewVector = tbnMatrix * (gl_ModelViewMatrix * gl_Vertex).xyz;
-	viewDistance = length(gl_ModelViewMatrix * gl_Vertex);
+    viewVector = tbnMatrix * (gl_ModelViewMatrix * gl_Vertex).xyz;
+    viewDistance = length(gl_ModelViewMatrix * gl_Vertex);
 	#endif
 
     mat = int(mc_Entity.x + 0.5);
 
 	//Position
-	vec4 position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex;
+    vec4 position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex;
 
-	gl_Position = gl_ProjectionMatrix * gbufferModelView * position;
+    gl_Position = gl_ProjectionMatrix * gbufferModelView * position;
 
 	//TAA jittering
     #ifdef TAA
-	gl_Position.xy = TAAJitter(gl_Position.xy, gl_Position.w);
+    gl_Position.xy = TAAJitter(gl_Position.xy, gl_Position.w);
     #endif
 }
 

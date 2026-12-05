@@ -33,8 +33,8 @@ uniform float blindFactor, nightVision;
 uniform float darknessFactor;
 #endif
 
-#ifdef OVERWORLD
 uniform float frameTimeCounter;
+#ifdef OVERWORLD
 
 uniform float wetness;
 uniform float shadowFade;
@@ -108,9 +108,10 @@ uniform mat4 shadowModelView;
 // Main //
 void main() {
     vec4 albedo = texture2D(texture, texCoord);
-	if (albedo.a < 0.00001) discard;
-	albedo *= color;
-	albedo.rgb = mix(albedo.rgb, entityColor.rgb * entityColor.rgb * 2.0, entityColor.a);
+
+    if (albedo.a < 0.00001) discard;
+    albedo *= color;
+    albedo.rgb = mix(albedo.rgb, entityColor.rgb * entityColor.rgb * 2.0, entityColor.a);
 
     vec2 lightmap = clamp(lmCoord, vec2(0.0), vec2(1.0));
     vec3 newNormal = normal;
@@ -119,6 +120,7 @@ void main() {
     #endif
     #ifdef LABPBR_NORMALS
     vec4 normalMap = texture2D(normals, texCoord);
+
     if (labPBRMaterial(specularMap, normalMap)) newNormal = labPBRNormal(normalMap, normal, tangent, binormal);
     #endif
     vec3 screenPos = vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), gl_FragCoord.z);
@@ -129,7 +131,7 @@ void main() {
     #endif
     vec3 worldPos = ToWorld(viewPos);
 
-	float subsurface = 0.0;
+    float subsurface = 0.0;
     float emission = 0.0, smoothness = 0.0, metalness = 0.0, f0 = 0.04;
     #if (defined GENERATED_EMISSION || defined GENERATED_SPECULAR) && defined IS_IRIS
     generateIPBR(albedo, worldPos, viewPos, lightmap, emission, smoothness, metalness, subsurface);
@@ -147,9 +149,9 @@ void main() {
     #endif
 
 	#ifdef SOLAS_FORWARD_ENTITY
-	float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
-	float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
-	float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
+    float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
+    float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
+    float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
 	#endif
 
     #ifdef GI_LABPBR_EMISSION
@@ -171,6 +173,7 @@ void main() {
     #endif
     #if defined GI && defined IS_IRIS
     int sourceId = currentRenderedItemId >= 10000 && currentRenderedItemId < 10200 ? currentRenderedItemId - 10000 : currentRenderedItemId;
+
     if (emission > 0.0 && isInsideVoxelVolume(worldToVoxel(worldPos)) && giCalibratedSource(sourceId)
         #ifdef GI_DYNAMIC_LIGHTS
         && !movingModel
@@ -182,43 +185,43 @@ void main() {
     // Do not write opaque material or receptor data over that background.
     #if defined GI && defined GI_DYNAMIC_LIGHTS
     /* RENDERTARGETS: 0,11 */
-    gl_FragData[1] = vec4(1.0,giPackMovingDepth(gl_FragCoord.z),movingModel ? giPackMovingEmission(giEmission * albedo.a) : 0.0);
+    gl_FragData[1] = vec4(1.0, giPackMovingDepth(gl_FragCoord.z), movingModel ? giPackMovingEmission(giEmission * albedo.a) : 0.0);
     #else
     /* RENDERTARGETS: 0 */
     #endif
-    gl_FragData[0]=albedo;
+    gl_FragData[0] = albedo;
     #else
     #ifdef GENERATED_MATERIAL_DATA
     /* RENDERTARGETS: 0,9,10,11,13,7,4 */
-    gl_FragData[5]=pbrEncode(normalize(newNormal),smoothness,lightmap.y,reflectance,0.0,false,metalness>0.5);
+    gl_FragData[5] = pbrEncode(normalize(newNormal), smoothness, lightmap.y, reflectance, 0.0, false, metalness > 0.5);
     #else
     /* RENDERTARGETS: 0,9,10,11,13,4 */
     #endif
-    gl_FragData[0]=albedo;
-    gl_FragData[1]=vec4(directLighting,albedo.a);
-    gl_FragData[2]=vec4(occludableLighting,albedo.a);
+    gl_FragData[0] = albedo;
+    gl_FragData[1] = vec4(directLighting, albedo.a);
+    gl_FragData[2] = vec4(occludableLighting, albedo.a);
     #ifdef GI
     #ifdef GI_DYNAMIC_LIGHTS
-    gl_FragData[3]=movingModel ? vec4(giMovingMarker,giSurface,giPackMovingEmission(giEmission)) : vec4(0.0,giSurface,giPackEmission(giEmission));
+    gl_FragData[3] = movingModel ? vec4(giMovingMarker, giSurface, giPackMovingEmission(giEmission)) : vec4(0.0, giSurface, giPackEmission(giEmission));
     #else
-    gl_FragData[3]=vec4(0.0,giSurface,giPackEmission(giEmission));
+    gl_FragData[3] = vec4(0.0, giSurface, giPackEmission(giEmission));
     #endif
-    gl_FragData[4]=vec4(giReceptor,giFarBlockIntensity);
+    gl_FragData[4] = vec4(giReceptor, giFarBlockIntensity);
     #else
-    gl_FragData[3]=vec4(0.0);
-    gl_FragData[4]=vec4(0.0);
+    gl_FragData[3] = vec4(0.0);
+    gl_FragData[4] = vec4(0.0);
     #endif
     #ifdef GENERATED_MATERIAL_DATA
-    gl_FragData[6]=vec4(0.0);
+    gl_FragData[6] = vec4(0.0);
     #else
-    gl_FragData[5]=vec4(0.0);
+    gl_FragData[5] = vec4(0.0);
     #endif
     #endif
     #else
     float marker = 0.0;
     float packedEmission = 0.0;
     #ifdef GI
-    vec3 emitted = opaqueEmission(albedo.rgb,emission);
+    vec3 emitted = opaqueEmission(albedo.rgb, emission);
     bool movingModel = false;
     #ifdef GI_DYNAMIC_LIGHTS
     movingModel = (entityId == 112
@@ -229,21 +232,23 @@ void main() {
     #endif
     #ifdef IS_IRIS
     int sourceId = currentRenderedItemId >= 10000 && currentRenderedItemId < 10200 ? currentRenderedItemId - 10000 : currentRenderedItemId;
+
     if (!movingModel && emission > 0.0 && isInsideVoxelVolume(worldToVoxel(worldPos)) && giCalibratedSource(sourceId))
-        emitted = giSourcePixel(sourceId,getBlocklightColor(sourceId),emitted/EMISSION_STRENGTH);
+        emitted = giSourcePixel(sourceId, getBlocklightColor(sourceId), emitted / EMISSION_STRENGTH);
     #endif
     marker = movingModel ? giMovingMarker : 0.0;
     packedEmission = movingModel ? giPackMovingEmission(emitted) : giPackEmission(emitted);
     #endif
     vec4 reflectionData = vec4(0.0);
     #ifdef GENERATED_MATERIAL_DATA
-    reflectionData = pbrEncode(materialSafeNormal(newNormal),smoothness,lightmap.y,reflectance,0.0,false,metalness>0.5);
+    reflectionData = pbrEncode(materialSafeNormal(newNormal), smoothness, lightmap.y, reflectance, 0.0, false, metalness > 0.5);
+
     /* RENDERTARGETS: 0,9,10,11,13,7,4 */
     #else
     /* RENDERTARGETS: 0,9,10,11,13,4 */
     #endif
     int flags = MATERIAL_ENTITY | (smoothness > 0.0 ? MATERIAL_F0 : 0);
-    writeOpaqueMaterial(albedo,newNormal,normal,lightmap,color.a,pow2(color.a),emission,smoothness,metalness,f0,subsurface,flags,marker,packedEmission,0.0,reflectionData);
+    writeOpaqueMaterial(albedo, newNormal, normal, lightmap, color.a, pow2(color.a), emission, smoothness, metalness, f0, subsurface, flags, marker, packedEmission, 0.0, reflectionData);
     #endif
 }
 
@@ -289,11 +294,11 @@ uniform int entityId;
 
 // Main //
 void main() {
-	texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
-    
-	lmCoord = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
-	lmCoord = clamp((lmCoord - 0.03125) * 1.06667, vec2(0.0), vec2(0.9333, 1.0));
-	
+    texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
+
+    lmCoord = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
+    lmCoord = clamp((lmCoord - 0.03125) * 1.06667, vec2(0.0), vec2(0.9333, 1.0));
+
     color = gl_Color;
 
     normal = normalize(gl_NormalMatrix * gl_Normal);
@@ -303,9 +308,10 @@ void main() {
     #endif
 
 	//Position
-	vec4 position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex;
+    vec4 position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex;
     #if defined GI && defined GI_DYNAMIC_LIGHTS
-    dynamicEntityViewPos = (gl_ModelViewMatrix*gl_Vertex).xyz;
+    dynamicEntityViewPos = (gl_ModelViewMatrix * gl_Vertex).xyz;
+
     if ((entityId == 112
         #ifdef GI_FIREWORK_LIGHTS
         || entityId == 113
@@ -313,11 +319,11 @@ void main() {
         ) && giMovingSeen == 0u) giMovingSeen = 1u;
     #endif
 
-	gl_Position = gl_ProjectionMatrix * gbufferModelView * position;
+    gl_Position = gl_ProjectionMatrix * gbufferModelView * position;
 
 	//TAA jittering
     #ifdef TAA
-	gl_Position.xy = TAAJitter(gl_Position.xy, gl_Position.w);
+    gl_Position.xy = TAAJitter(gl_Position.xy, gl_Position.w);
     #endif
 }
 

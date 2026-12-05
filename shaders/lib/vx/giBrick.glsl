@@ -11,6 +11,7 @@ const int giBrickOffset = VOXEL_VOLUME_SIZE * 3;
 ivec3 giBrickAddress(ivec3 brick) {
     return ivec3(giBrickOffset + (brick.x >> 3), brick.y * 2 + (brick.x & 1), brick.z * 4 + ((brick.x >> 1) & 3));
 }
+
 uint giBrickBit(ivec3 cell) {
     return 1u << uint((cell.x & 3) | ((cell.z & 3) << 2) | ((cell.y & 1) << 4));
 }
@@ -27,8 +28,10 @@ const int giSuperBrickCount = (VOXEL_VOLUME_SIZE / 16) * (VOXEL_VOLUME_SIZE / 16
 layout(std430, binding = 6) buffer giSuperBrickList {
     uint giSuperBrick[];
 };
+
 int giSuperBrickIndex(ivec3 brick) {
     ivec3 superBrick = brick >> 2;
+
     return superBrick.x + (superBrick.y + superBrick.z * (VOXEL_VOLUME_SIZE / 16)) * (VOXEL_VOLUME_SIZE / 16);
 }
 #endif

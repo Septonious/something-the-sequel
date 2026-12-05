@@ -25,6 +25,7 @@ float getSSAO(vec3 viewPos, vec2 coord, float angleDither, float stepDither) {
 
         for (int j = 0; j < 3; j++) {
             vec2 sampleCoord = coord + direction * ((float(j) + stepDither) / 3.0);
+
             if (clamp(sampleCoord, 0.0, 1.0) != sampleCoord) break;
 
             sampleCoord = (floor(sampleCoord * viewSize) + 0.5) / viewSize;
@@ -32,6 +33,7 @@ float getSSAO(vec3 viewPos, vec2 coord, float angleDither, float stepDither) {
             float sampleDistance = length(sampleOffset);
             float sine = clamp(dot(sampleOffset, normal) / max(sampleDistance, 0.001) - 0.05, 0.0, 1.0);
             float occluder = sine * sine * clamp((radius - sampleDistance) / (radius * 0.4), 0.0, 1.0);
+
             if (occluder > horizon) {
                 if (texture2D(colortex11, sampleCoord).r > 0.5) occluder *= 0.3;
                 horizon = max(horizon, occluder);

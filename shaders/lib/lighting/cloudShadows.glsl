@@ -23,6 +23,7 @@ float getCloudShadowCoverage(vec2 noisePos) {
 float getCloudShadowOcclusion(vec3 worldPos, vec3 lightDirection) {
     float lightHeight = lightDirection.y;
     float cloudHeight = VC_CLOUD_HEIGHT + VC_CLOUD_THICKNESS * VC_CLOUD_BODY_SCALE * 0.35;
+
     if (worldPos.y >= cloudHeight || lightHeight <= 0.015) return 0.0;
 
     //Projection from the receiving surface to the occupied cloud layer.
@@ -36,6 +37,7 @@ float getCloudShadowOcclusion(vec3 worldPos, vec3 lightDirection) {
 
 float getCloudShadow(vec3 worldPos, vec3 lightDirection) {
     float visibility = smoothstep(0.10, 0.22, lightDirection.y) * shadowFade;
+
     return 1.0 - getCloudShadowOcclusion(worldPos, lightDirection) * VC_SHADOW_STRENGTH * visibility;
 }
 

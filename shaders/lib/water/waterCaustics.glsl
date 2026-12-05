@@ -34,17 +34,17 @@ float getWaterCaustics(vec3 waterPos) {
     #endif
 
     float h0 = getWaterHeightMap(uvA, uvB, vec2(0.0));
-    float h1 = getWaterHeightMap(uvA, uvB, vec2( WATER_NORMAL_OFFSET, 0.0));
+    float h1 = getWaterHeightMap(uvA, uvB, vec2(WATER_NORMAL_OFFSET, 0.0));
     float h2 = getWaterHeightMap(uvA, uvB, vec2(-WATER_NORMAL_OFFSET, 0.0));
-    float h3 = getWaterHeightMap(uvA, uvB, vec2(0.0,  WATER_NORMAL_OFFSET));
+    float h3 = getWaterHeightMap(uvA, uvB, vec2(0.0, WATER_NORMAL_OFFSET));
     float h4 = getWaterHeightMap(uvA, uvB, vec2(0.0, -WATER_NORMAL_OFFSET));
 
-	float xDeltaA = (h1 - h0) / WATER_NORMAL_OFFSET;
-	float xDeltaB = (h2 - h0) / WATER_NORMAL_OFFSET;
-	float yDeltaA = (h3 - h0) / WATER_NORMAL_OFFSET;
-	float yDeltaB = (h4 - h0) / WATER_NORMAL_OFFSET;
+    float xDeltaA = (h1 - h0) / WATER_NORMAL_OFFSET;
+    float xDeltaB = (h2 - h0) / WATER_NORMAL_OFFSET;
+    float yDeltaA = (h3 - h0) / WATER_NORMAL_OFFSET;
+    float yDeltaB = (h4 - h0) / WATER_NORMAL_OFFSET;
 
-	float height = max((xDeltaA * -xDeltaB + yDeltaA * -yDeltaB) * 48.0, 0.0);
+    float height = max((xDeltaA * -xDeltaB + yDeltaA * -yDeltaB) * 48.0, 0.0);
 
-	return height;
+    return height;
 }

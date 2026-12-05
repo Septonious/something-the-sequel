@@ -14,10 +14,10 @@ uniform sampler2D texture;
 
 // Main //
 void main() {
-	vec4 albedo = texture2D(texture, texCoord) * color;
+    vec4 albedo = texture2D(texture, texCoord) * color;
 
 	/* DRAWBUFFERS:0 */
-	gl_FragData[0] = albedo;
+    gl_FragData[0] = albedo;
 
 }
 
@@ -33,11 +33,11 @@ out vec2 texCoord;
 
 // Main //
 void main() {
-	texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
+    texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
 
-	color = gl_Color;
+    color = gl_Color;
 
-	gl_Position = ftransform();
+    gl_Position = ftransform();
 }
 
 #endif

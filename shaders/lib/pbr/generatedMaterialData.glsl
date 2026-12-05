@@ -36,13 +36,34 @@ vec4 pbrEncode(vec3 normal, float smoothness, float sky, vec3 f0, float puddle, 
     return vec4(float(properties) / 65535.0, pbrOctEncode(normal), float(reflectance) / 65535.0);
 }
 
-uint pbrProperties(vec4 data) { return uint(data.r * 65535.0 + 0.5); }
-uint pbrReflectance(vec4 data) { return uint(data.a * 65535.0 + 0.5); }
-float pbrSmoothness(vec4 data) { return float(pbrProperties(data) & 127u) / 127.0; }
-bool pbrMetal(vec4 data) { return (pbrProperties(data) & 128u) != 0u; }
-float pbrSky(vec4 data) { return float((pbrProperties(data) >> 8u) & 31u) / 31.0; }
-float pbrPuddle(vec4 data) { return float(pbrProperties(data) >> 13u) / 7.0; }
-bool pbrTerrain(vec4 data) { return (pbrReflectance(data) & 32768u) != 0u; }
+uint pbrProperties(vec4 data) {
+    return uint(data.r * 65535.0 + 0.5);
+}
+
+uint pbrReflectance(vec4 data) {
+    return uint(data.a * 65535.0 + 0.5);
+}
+
+float pbrSmoothness(vec4 data) {
+    return float(pbrProperties(data) & 127u) / 127.0;
+}
+
+bool pbrMetal(vec4 data) {
+    return (pbrProperties(data) & 128u) != 0u;
+}
+
+float pbrSky(vec4 data) {
+    return float((pbrProperties(data) >> 8u) & 31u) / 31.0;
+}
+
+float pbrPuddle(vec4 data) {
+    return float(pbrProperties(data) >> 13u) / 7.0;
+}
+
+bool pbrTerrain(vec4 data) {
+    return (pbrReflectance(data) & 32768u) != 0u;
+}
+
 vec4 pbrEncodeTerrain(vec3 shading, vec3 geometry, float smoothness, float sky, vec3 f0, float puddle, bool metal) {
     vec4 data = pbrEncode(shading, smoothness, sky, f0, puddle, true, metal);
     vec3 n = abs(geometry);
@@ -52,6 +73,7 @@ vec4 pbrEncodeTerrain(vec3 shading, vec3 geometry, float smoothness, float sky, 
     normalBits.x |= (face & 3u) << 14u;
     normalBits.y |= (face >> 2u) << 14u;
     data.gb = vec2(normalBits) / 65535.0;
+
     return data;
 }
 
@@ -65,19 +87,22 @@ vec3 pbrGeometryNormal(vec4 data) {
     if (!pbrTerrain(data)) return vec3(0.0);
     uvec2 normalBits = uvec2(data.gb * 65535.0 + 0.5);
     uint face = (normalBits.x >> 14u) | ((normalBits.y >> 14u) << 2u);
+
     if (face >= 6u) return vec3(0.0);
     vec3 n = vec3(0.0);
     n[int(face >> 1u)] = (face & 1u) != 0u ? -1.0 : 1.0;
+
     return n;
 }
 
 vec3 pbrDecodeF0(vec4 data) {
     uint bits = pbrReflectance(data);
-    return pow2(vec3(bits & 31u, (bits >> 5u) & 31u, (bits >> 10u) & 31u) / 31.0);
+    return pow2(vec3(bits & 31u,(bits >> 5u) & 31u,(bits >> 10u) & 31u) / 31.0);
 }
 
 vec3 pbrReflectionDirection(vec3 incident, vec3 shading, vec3 geometry) {
     vec3 direction = reflect(incident, shading);
+
     if (dot(direction, geometry) <= 0.001) direction = reflect(incident, geometry);
     return normalize(direction);
 }
@@ -105,10 +130,13 @@ vec3 pbrRoughDirection(vec3 incident, vec3 normal, vec3 geometry, float smoothne
     h = tangent * h.x + bitangent * h.y + normal * h.z;
     vec3 direction = reflect(incident, h);
     float noL = dot(normal, direction);
+
     if (dot(direction, geometry) <= 0.001 || noL <= 0.001) {
         visibility = 0.0;
+
         return mirror;
     }
+
     visibility = 2.0 * noL / (noL + sqrt(alpha * alpha + (1.0 - alpha * alpha) * noL * noL));
     return normalize(direction);
 }
@@ -117,6 +145,7 @@ vec3 pbrRoughDirection(vec3 incident, vec3 normal, vec3 geometry, float smoothne
 float pbrNormalWeight(vec3 geometry, vec3 shading, vec3 direction) {
     if (dot(geometry, shading) > 0.9999) return 1.0;
     float cosine = dot(geometry, direction);
+
     if (cosine <= 0.0) return 0.0;
     float weight = max(dot(shading, direction), 0.0) / max(cosine, 0.05);
     return min(weight, 2.0) * (2.0 / (1.0 + max(dot(geometry, shading), 0.0)));

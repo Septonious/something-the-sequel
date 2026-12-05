@@ -1,6 +1,6 @@
 #include "/lib/common.glsl"
 
-layout (local_size_x = 16, local_size_y = 16) in;
+layout(local_size_x = 16, local_size_y = 16) in;
 
 const vec2 workGroupsRender = vec2(1.0, 1.0);
 
@@ -44,7 +44,7 @@ void main() {
     #ifdef GI
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     ivec2 screenSize = textureSize(depthtex0, 0);
-    giUpsampleLoadTile(screenSize, textureSize(colortex14,0));
+    giUpsampleLoadTile(screenSize, textureSize(colortex14, 0));
 
     if (any(greaterThanEqual(pixel, screenSize))) return;
 
@@ -60,17 +60,17 @@ void main() {
     #endif
 
     if (shaded) {
-        vec4 meta=texelFetch(colortex11,pixel,0);
+        vec4 meta = texelFetch(colortex11, pixel, 0);
         bool thin;
         #ifdef GI_MATERIAL_NORMALS
-        vec3 n=giSurfaceNormal(texCoord,giView,texelFetch(colortex9,pixel,0),meta,thin);
+        vec3 n = giSurfaceNormal(texCoord, giView, texelFetch(colortex9, pixel, 0), meta, thin);
         #else
-        vec3 n=giViewNormal(texCoord,giView,thin);
+        vec3 n = giViewNormal(texCoord, giView, thin);
         #endif
-        vec3 worldN=mat3(gbufferModelViewInverse)*n;
-        bool foliage=thin||giIsFoliage(meta.r);
+        vec3 worldN = mat3(gbufferModelViewInverse) * n;
+        bool foliage = thin || giIsFoliage(meta.r);
         float giContact;
-        gi=giReconstructLighting(texCoord,giView,n,foliage?6:giFace(worldN),foliage,giIsCanopy(meta.r),giContact);
+        gi = giReconstructLighting(texCoord, giView, n, foliage ? 6 : giFace(worldN), foliage, giIsCanopy(meta.r), giContact);
         giContact = 1.0 - 0.3 * smoothstep(0.3, 1.5, giContact);
 
         #if GI_DEBUG == 4

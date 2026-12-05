@@ -1,99 +1,261 @@
+#ifndef SOLAS_NEBULA
+#define SOLAS_NEBULA
+// Shape basis: end skybox snippet 2 (72c0f21b), using the original coherent
+// noisetex G/R/R octaves, 1:4:16 frequency ratio and multiplicative envelope.
+// Explicit wrapped bilinear reconstruction: independent of Iris sampler state.
+// A gather returns the four unfiltered texels in one texture instruction.
+// Handle repeat boundaries explicitly, so neither filtering nor wrap state
+// can reintroduce a grid or a discontinuity at the edge of the source image.
+float nebulaNoise(vec2 uv, const int channel) {
+    ivec2 size = textureSize(noisetex, 0);
+    vec2 wrapped = fract(uv);
+    vec2 p = wrapped * vec2(size) - 0.5;
+    ivec2 i = ivec2(floor(p));
+    vec2 f = fract(p);
+    vec4 n;
 
-#define NEBULA_STRETCHING 0.75 //[0.25 0.50 0.75 1.00 1.25 1.50 1.75 2.00]
-#define NEBULA_AMOUNT 0.60 //[0.50 0.55 0.60 0.65 0.70 0.75 0.80 0.85 0.90 0.95 1.00]
+    if (any(lessThan(i, ivec2(0))) || any(greaterThanEqual(i, size - 1))) {
+        ivec2 a = (i + size) % size;
+        ivec2 b = (a + 1) % size;
+        n = vec4(texelFetch(noisetex, a, 0)[channel],
+                 texelFetch(noisetex, ivec2(b.x, a.y), 0)[channel],
+                 texelFetch(noisetex, ivec2(a.x, b.y), 0)[channel],
+                 texelFetch(noisetex, b, 0)[channel]);
+    } else {
+        // OpenGL gather order is top-left, top-right, bottom-right, bottom-left.
+        if (channel == 0) n = textureGather(noisetex, wrapped, 0).wzxy;
+        else n = textureGather(noisetex, wrapped, 1).wzxy;
+    }
 
-#define NEBULA_LR 24 //[1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255]
-#define NEBULA_LG 255 //[1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255]
-#define NEBULA_LB 224 //[1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255]
-#define NEBULA_LI 0.75 //[0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.45 0.50 0.55 0.60 0.65 0.70 0.75 0.80 0.85 0.90 0.95 1.00 1.05 1.10 1.15 1.20 1.25 1.30 1.35 1.40 1.45 1.50 1.55 1.60 1.65 1.70 1.75 1.80 1.85 1.90 1.95 2.00 2.05 2.10 2.15 2.20 2.25 2.30 2.35 2.40 2.45 2.50 2.55 2.60 2.65 2.70 2.75 2.80 2.85 2.90 2.95 3.00 3.05 3.10 3.15 3.20 3.25 3.30 3.35 3.40 3.45 3.50 3.55 3.60 3.65 3.70 3.75 3.80 3.85 3.90 3.95 4.00 4.05 4.10 4.15 4.20 4.25 4.30 4.35 4.40 4.45 4.50 4.55 4.60 4.65 4.70 4.75 4.80 4.85 4.90 4.95 5.00 5.05 5.10 5.15 5.20 5.25 5.30 5.35 5.40 5.45 5.50 5.55 5.60 5.65 5.70 5.75 5.80 5.85 5.90 5.95 6.00]
-
-#define NEBULA_HR 252 //[1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255]
-#define NEBULA_HG 182 //[1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255]
-#define NEBULA_HB 36 //[1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255]
-#define NEBULA_HI 1.75 //[0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.45 0.50 0.55 0.60 0.65 0.70 0.75 0.80 0.85 0.90 0.95 1.00 1.05 1.10 1.15 1.20 1.25 1.30 1.35 1.40 1.45 1.50 1.55 1.60 1.65 1.70 1.75 1.80 1.85 1.90 1.95 2.00 2.05 2.10 2.15 2.20 2.25 2.30 2.35 2.40 2.45 2.50 2.55 2.60 2.65 2.70 2.75 2.80 2.85 2.90 2.95 3.00 3.05 3.10 3.15 3.20 3.25 3.30 3.35 3.40 3.45 3.50 3.55 3.60 3.65 3.70 3.75 3.80 3.85 3.90 3.95 4.00 4.05 4.10 4.15 4.20 4.25 4.30 4.35 4.40 4.45 4.50 4.55 4.60 4.65 4.70 4.75 4.80 4.85 4.90 4.95 5.00 5.05 5.10 5.15 5.20 5.25 5.30 5.35 5.40 5.45 5.50 5.55 5.60 5.65 5.70 5.75 5.80 5.85 5.90 5.95 6.00]
-vec3 nebulaLowColSqrt = vec3(NEBULA_LR, NEBULA_LG, NEBULA_LB) * NEBULA_LI / 255.0;
-vec3 nebulaLowCol = nebulaLowColSqrt * nebulaLowColSqrt;
-vec3 nebulaHighColSqrt = vec3(NEBULA_HR, NEBULA_HG, NEBULA_HB) * NEBULA_HI / 255.0;
-vec3 nebulaHighCol = nebulaHighColSqrt * nebulaHighColSqrt;
-
-/*
-float nebulaSample(vec2 coord, float VoU) {
-	float noise = texture2D(noisetex, coord * 2.0000).r * 1.5;
-		  noise+= texture2D(noisetex, coord * 1.0000).r * 2.5;
-		  noise+= texture2D(noisetex, coord * 0.5000).r * 3.0;
-		  noise+= texture2D(noisetex, coord * 0.2500).r * 3.5;
-		  noise+= texture2D(noisetex, coord * 0.1250).r * 4.0;
-
-	noise = max(1.0 - 2.0 * (0.5 * VoU + 0.5) * abs(noise - 8.0), 0.0);
-
-	return noise;
+    return mix(mix(n.x, n.y, f.x), mix(n.z, n.w, f.x), f.y);
 }
 
-void erodeCoord(inout vec2 coord, in float currentStep, in float erosionFrequency, in float erosionStrength){
-	coord += mix(cos(currentStep * erosionFrequency), sin(currentStep * erosionFrequency), currentStep) * erosionStrength;
+vec2 nebulaNoiseRG(vec2 uv) {
+    return vec2(nebulaNoise(uv, 0), nebulaNoise(uv, 1));
 }
 
-float interleavedGradientNoise() {
-	return fract(52.9829189 * fract(0.06711056 * gl_FragCoord.x + 0.00583715 * gl_FragCoord.y));
+// Three nonparallel orthographic projections of a signed 3D position.
+// Each octave has a different projection: no common collapsed axis, no
+// abs(y), longitude wrap, pole singularity or camera-relative translation.
+vec2 nebulaProjectA(vec3 p) {
+    return vec2(dot(p, vec3(0.8660254, 0.0, 0.5)), dot(p, vec3(-0.25, 0.8660254, 0.4330127)));
 }
 
-void drawOverworldNebula(inout vec3 color, in vec3 worldPos, in float VoU, in float VoM, in float dither, in float caveFactor, inout float nebulaFactor) {
-	float visFactor = (1.0 - wetness) * caveFactor * moonVisibility;
-
-	vec3 nebula = vec3(0.0);
-	vec3 nebulaColor = vec3(0.0);
-
-	if (visFactor > 0 && VoU > 0){
-		int samples = 7;
-		float sampleStep = 1.0 / samples;
-		float currentStep = dither * sampleStep;
-
-		for(int i = 0; i < samples; i++) {
-			vec3 planeCoord = worldPos * ((2.0 + 4.0 * VoU + pow(currentStep, 1.0 + currentStep) * 2.0) / worldPos.y) * 0.005 * NEBULA_STRETCHING;
-
-			vec2 coord = planeCoord.xz + cameraPosition.xz * 0.00001 + frameTimeCounter * 0.0001;
-
-			erodeCoord(coord, currentStep, 2.0, 0.025);
-			erodeCoord(coord, currentStep, 4.0, -0.0075);
-
-			float noise = nebulaSample(coord * 16.0, VoU);
-				  noise *= sampleStep;
-				  noise *= max((1.0 - length(planeCoord.xz) * 10.0), 0.0);
-				  noise *= exp2(-4.0 * i * sampleStep);
-
-			nebulaColor = fmix(nebulaLowCol, nebulaHighCol, currentStep);
-
-			nebulaFactor += noise;
-			nebula += noise * nebulaColor;
-			currentStep += sampleStep;
-		}
-	}
-
-	color += nebula * visFactor;
+vec2 nebulaProjectB(vec3 p) {
+    return vec2(dot(p, vec3(0.7071068, 0.7071068, 0.0)), dot(p, vec3(-0.4082483, 0.4082483, 0.8164966)));
 }
-*/
-void drawOverworldNebula(inout vec3 color, in vec3 worldPos, in float VoU, in float VoM, in float dither, in float caveFactor, inout float nebulaFactor) {
-	float VoMClamped = clamp(VoM, 0.0, 1.0);
-	float visibility = (1.0 - wetness) * caveFactor * moonVisibility * VoU * pow(1.0 - VoU, 1.5 - VoMClamped * 0.5) * 3.0;
 
-	if (visibility > 0.0) {
-		vec2 nebulaPlaneCoord = worldPos.xz / (length(worldPos.y) + length(worldPos.xyz));
-			 //nebulaPlaneCoord += mix(cos(nebulaPlaneCoord.x * 25), sin(nebulaPlaneCoord.y * 50), nebulaPlaneCoord.y) * 0.0125;
-			 nebulaPlaneCoord += cameraPosition.xz * 0.00001 + frameTimeCounter * 0.001;
-
-		float baseOctave = texture2D(noisetex, nebulaPlaneCoord * 0.125).g;
-			  baseOctave = max(baseOctave - 0.2, 0.0);
-		float midOctave = texture2D(noisetex, nebulaPlaneCoord * 0.25).r;
-			  midOctave = max(midOctave - 0.175, 0.0);
-		float detailOctave = texture2D(noisetex, nebulaPlaneCoord).r;
-			  detailOctave = max(detailOctave - 0.075, 0.0);
-		float nebulaNoise = (0.25 + 0.75 * baseOctave) * midOctave * (0.25 + 0.75 * detailOctave) * 6.0;
-			  nebulaNoise *= visibility;
-
-		vec3 nebulaColor = lightNight * vec3(0.3 + detailOctave * baseOctave * (0.7 + midOctave), 0.5 + midOctave * midOctave * midOctave * 2.0, 0.75 - midOctave * midOctave * 1.5);
-		vec3 nebula = (0.5 + VoMClamped * 0.5) * nebulaColor * (nebulaNoise + pow3(nebulaNoise) * 9.0) * visibility;
-		
-		color.rgb += nebula;
-		nebulaFactor += length(nebula);
-	}
+vec2 nebulaProjectC(vec3 p) {
+    return vec2(dot(p, vec3(0.0, 0.6, 0.8)), dot(p, vec3(0.8, -0.48, 0.36)));
 }
+
+#ifdef END
+// Lift the original coherent R/G texture into a continuous volume: adjacent
+// slices use translated copies of the SAME noise texture, not white-noise
+// lattice cells or independent planar sky projections. The slice spacing is
+// comparable to the source texture's autocorrelation length (about 8 texels).
+float endNebulaVolume(vec3 p, const int channel) {
+    float z = p.z * 64.0;
+    float cell = floor(z), f = fract(z);
+    f = f * f * (3.0 - 2.0 * f);
+    vec2 shift = vec2(0.2734375, 0.419921875);
+    float a = nebulaNoise(p.xy + cell * shift, channel);
+    float b = nebulaNoise(p.xy + (cell + 1.0) * shift, channel);
+    return mix(a, b, f);
+}
+
+vec3 endNebulaRotate(vec3 p) {
+    return vec3(dot(p, vec3(0.80, 0.0, 0.60)),
+                dot(p, vec3(-0.36, 0.80, 0.48)),
+                dot(p, vec3(-0.48, -0.60, 0.64)));
+}
+
+// The commit's three original G/R/R octaves and exact density envelope.
+// A small extra octave modulates detail only; no ridged fractal replacement.
+vec3 endNebulaOctaves(vec3 p) {
+    float base = endNebulaVolume(p * 0.125, 1);
+    float mid = endNebulaVolume(p * 0.50, 0);
+    float detail = endNebulaVolume(p * 2.0, 0);
+    return max(vec3(base, mid, detail) - vec3(0.20, 0.175, 0.075), vec3(0.0));
+}
+
+float endNebulaField(vec3 o) {
+    return (0.25 + 0.75 * o.x) * o.y * (0.25 + 0.75 * o.z) * 4.0;
+}
+
+// Coarse optical density used by the directional light taps. Keeping the
+// high-frequency detail constant on these taps avoids harsh contour lighting.
+float endNebulaCoarse(vec3 p, float detail) {
+    float base = max(endNebulaVolume(p * 0.125, 1) - 0.20, 0.0);
+    float mid = max(endNebulaVolume(p * 0.50, 0) - 0.175, 0.0);
+    return endNebulaField(vec3(base, mid, detail));
+}
+
+void drawOverworldNebula(inout vec3 color, in vec3 worldPos, in float VoU, in float VoM, in float caveFactor) {
+    vec3 d = normalize(worldPos);
+    vec3 ray = endNebulaRotate(d);
+    vec3 lightDir = endNebulaRotate(normalize(endLightDirection));
+
+    // Signed direction, original angular scale (~0.5), no horizon fold or
+    // singular plane division. Fixed offset does not move with the camera.
+    vec3 anchor = ray * 0.5 + vec3(0.31, 0.47, 0.19);
+
+    // Small smooth displacement, not a recurrent warp or anisotropic scale.
+    vec3 warp = vec3(endNebulaVolume(anchor * 0.28 + vec3(0.61, 0.21, 0.37), 1),
+                   endNebulaVolume(anchor * 0.28 + vec3(0.13, 0.83, 0.57), 1),
+                   endNebulaVolume(anchor * 0.28 + vec3(0.37, 0.42, 0.91), 1)) - 0.415;
+    vec3 p0 = anchor + warp * 0.065;
+
+    // Sparse cloud complexes gate stronger distortion, not a global stretch.
+    float complexMask = endNebulaVolume(anchor * 0.17 + vec3(0.19, 0.73, 0.38), 1);
+    float localWarp = smoothstep(0.49, 0.66, complexMask);
+    vec3 axial = lightDir * dot(p0, lightDir);
+    vec3 pillarCoord = (p0 - axial * 0.62) * 0.82 + vec3(0.43, 0.16, 0.57);
+    float trunk = endNebulaVolume(pillarCoord, 0);
+    float branch = endNebulaVolume(endNebulaRotate(pillarCoord) * 1.8 + vec3(0.23, 0.57, 0.11), 0);
+    vec3 sideWarp = warp - lightDir * dot(warp, lightDir);
+    vec3 sculpt = lightDir * ((trunk - 0.50) * 0.095) + sideWarp * ((branch - 0.35) * 0.16);
+    p0 += sculpt * localWarp;
+
+    // Secondary elongated density modulation creates small branching
+    // dust fingers within a complex, without replacing the base envelope.
+    float pillar = smoothstep(0.38, 0.68, trunk + 0.20 * (branch - 0.5));
+
+    // A coherent, independent chroma field is shared by the shallow ray.
+    // Green occupancy is controlled without changing the density or geometry.
+    float greenField = endNebulaVolume(p0 * 0.34 + vec3(0.57, 0.13, 0.72), 1);
+    float greenMix = smoothstep(endNebulaGreenThreshold - endNebulaGreenTransition,
+                               endNebulaGreenThreshold + endNebulaGreenTransition, greenField);
+    float fine = endNebulaVolume(endNebulaRotate(p0) * 4.0 + vec3(0.2, 0.7, 0.4), 0);
+    float micro = endNebulaVolume(endNebulaRotate(p0) * 8.0 + vec3(0.4, 0.1, 0.8), 0);
+
+    // Original shape and emission curve, with the original nonlinear color
+    // drivers remapped to warm dust, gold and olive instead of blue.
+    vec3 radiance = vec3(0.0);
+    float trans = 1.0;
+    const int steps = 8;
+    const float thickness = 0.024;
+
+    for (int i = 0; i < steps; ++i) {
+        float t = (float(i) + 0.5) / float(steps);
+        vec3 p = p0 + ray * ((t - 0.5) * thickness);
+        vec3 o = endNebulaOctaves(p);
+             o.z = max(o.z + 0.42 * (fine - 0.50) + 0.21 * (micro - 0.50), 0.0);
+        float sculptDensity = mix(1.0, 0.73 + 0.52 * pillar, localWarp * 0.65);
+        float field = endNebulaField(o) * sculptDensity;
+
+        // Smooth low-density cutoff; no clipped contrast expansion.
+        field *= 0.88;
+        float gas = smoothstep(0.18, 0.46, field);
+        float core = field * field;
+              core = core * core * 12.0;
+        float red = max(o.x * o.y * (1.0 - o.y * 2.75), 0.0) * 50.0;
+        float gold = o.y * o.y * o.y * (8.0 + o.z * 8.0);
+        float olive = max(0.75 - o.y * o.x, 0.0) * 1.5;
+
+        // Irregular warm and green regions. The green mask is independent of
+        // density; fine internal chroma still follows the original octaves.
+        float rustMix = smoothstep(0.24, 0.85, red);
+        float goldMix = smoothstep(0.28, 0.84, gold);
+        float oliveMix = smoothstep(0.19, 0.41, o.x) * smoothstep(0.25, 0.39, o.y);
+        vec3 tint = mix(endNebulaDustColor, endNebulaRustColor, rustMix);
+             tint = mix(tint, endNebulaGoldColor, goldMix * 0.82);
+        vec3 greenTint = mix(endNebulaGreenColor, endNebulaOliveColor, oliveMix * clamp(olive, 0.0, 1.0));
+        tint = mix(tint, greenTint, greenMix) * (1.0 + pow4(length(tint)));
+
+        // Directional density gradient and short light optical-depth estimate
+        // along the same world direction that illuminates End terrain.
+        float nearD = endNebulaCoarse(p + lightDir * 0.014, o.z) * sculptDensity;
+        float farD = endNebulaCoarse(p + lightDir * 0.034, o.z) * sculptDensity;
+        float gradient = clamp(0.50 + (field - nearD) * 8.0, 0.0, 1.0);
+        float sunlight = exp(-2.1 * (nearD + farD));
+        float phase = 0.78 + 0.22 * dot(d, normalize(endLightDirection));
+        float lit = 0.23 + 0.77 * sunlight * (0.35 + 0.65 * gradient) * phase;
+        float density = gas * (0.22 + field * 1.08) * 3.4 * t * (1.0 - t);
+        float alpha = 1.0 - exp(-density * (1.8 / float(steps)));
+        vec3 source = tint * (0.11 + 1.00 * (field + core * 0.75) * lit);
+
+        // Warm illuminated cloud rims emerge from the actual directional
+        // density difference rather than an arbitrary edge-color ramp.
+        source += endNebulaRimColor * 4.0 * max(field - nearD, 0.0) * sunlight;
+        radiance += trans * alpha * source;
+        trans *= 1.0 - alpha;
+    }
+
+    color = color * mix(1.0, trans, 0.22) + radiance * endNebulaBrightness;
+}
+#else
+void drawOverworldNebula(inout vec3 color, in vec3 worldPos, in float VoU, in float VoM, in float caveFactor) {
+    float elevation = clamp(VoU, 0.0, 1.0);
+    float visibility = (1.0 - wetness) * caveFactor * moonVisibility * elevation * pow(1.0 - elevation, 1.5 - clamp(VoM, 0.0, 1.0) * 0.5) * 3.0 * OVERWORLD_NEBULA_BRIGHTNESS;
+    const vec3 warmSqrt = overworldNebulaWarmRGB * (overworldNebulaWarmIntensity / 255.0);
+    const vec3 coolSqrt = overworldNebulaCoolRGB * (overworldNebulaCoolIntensity / 255.0);
+
+    if (visibility <= 0.0) return;
+
+    vec3 d = normalize(worldPos);
+    vec3 anchor = d * 0.5;
+
+    // Low amplitude, continuous two-scale warp. The ray is bent gently,
+    // rather than folding a clipped high-contrast lattice back onto itself.
+    vec2 wa = nebulaNoiseRG(nebulaProjectA(anchor) * 0.19 + vec2(0.31, 0.62));
+    vec2 wb = nebulaNoiseRG(nebulaProjectB(anchor) * 0.34 + vec2(0.71, 0.12));
+    vec3 warp = vec3(wa.g - 0.42, wb.g - 0.42,(wa.r - wb.r) * 1.5) * 0.12;
+    vec3 warm = warmSqrt * warmSqrt, cool = coolSqrt * coolSqrt;
+    vec3 radiance = vec3(0.0);
+    float transmittance = 1.0;
+
+    // Fixed midpoint quadrature through a shallow, spherical sky volume.
+    // Preserve angular scale of the reference (radius ~0.5), while depth
+    // changes the projected texture coordinates and produces actual layers.
+    const int steps = 8;
+    const float thickness = 0.18;
+
+    for (int i = 0; i < steps; ++i) {
+        float t = (float(i) + 0.5) / float(steps);
+        vec3 p = d * (0.41 + thickness * t) + warp * (0.75 + 0.5 * t);
+        vec2 uvA = nebulaProjectA(p) + vec2(0.27, 0.61);
+        vec2 uvB = nebulaProjectB(p) + vec2(0.57, 0.14);
+        vec2 uvC = nebulaProjectC(p) + vec2(0.13, 0.83);
+        float baseRaw = nebulaNoise(uvA * 0.125, 1);
+        float midRaw = nebulaNoise(uvB * 0.50 + vec2(0.018, -0.012) * (baseRaw - 0.42), 0);
+        float detailRaw = nebulaNoise(uvC * 2.0 + vec2(0.035, -0.028) * (midRaw - 0.5), 0);
+
+        // Original offsets and multiplicative structure. The R channel has
+        // narrow dynamic range: expand gently around its actual mean.
+        float baseOctave = max(baseRaw - 0.2, 0.0);
+        float midOctave = max(0.5 + (midRaw - 0.5) * 2.8 - 0.175, 0.0);
+        float detailOctave = max(0.5 + (detailRaw - 0.5) * 2.0 - 0.075, 0.0);
+        float field = (0.25 + 0.75 * baseOctave) * midOctave * (0.25 + 0.75 * detailOctave) * 4.0;
+
+        // Fine, decorrelated erosion is deliberately weak; preserve wisps
+        // instead of producing high-contrast checkerboard cells.
+        vec2 fineSample = nebulaNoiseRG(nebulaProjectA(p) * 4.1 + vec2(0.41, 0.19));
+        float fine = fineSample.r;
+        float erosion = (fine - 0.5) * 0.24 + (fineSample.g - 0.42) * 0.075;
+
+        // Sample the coarse field toward a fixed virtual light direction.
+        // This is a continuous local density gradient, not a second march.
+        float litBase = nebulaNoise(uvA * 0.125 + vec2(0.0034, 0.0021), 1);
+        float shade = clamp(0.50 + (baseRaw - litBase) * 5.0, 0.0, 1.0);
+        float cloud = smoothstep(0.17, 0.60, field + erosion);
+        float dust = smoothstep(0.27, 0.60, baseRaw) * (1.0 - smoothstep(0.38, 0.52, midRaw));
+        float edge = smoothstep(0.16, 0.42, field) * (1.0 - smoothstep(0.42, 0.74, field));
+        float envelope = 4.0 * t * (1.0 - t);
+        float density = (0.04 + cloud * 0.72 + dust * 0.58) * envelope;
+        float ion = smoothstep(0.41, 0.72, baseRaw + 0.9 * (detailRaw - 0.5));
+        vec3 gas = mix(warm, cool, ion);
+
+        // Broad emission and narrow bright boundaries, with absorbing dust.
+        float filaments = edge * smoothstep(0.46, 0.58, detailRaw + 0.4 * (fine - 0.5) + 0.06 * (fineSample.g - 0.42));
+        vec3 source = gas * (0.035 + (0.10 + 0.20 * shade) * cloud) * (1.0 - 0.72 * dust);
+        source += mix(gas, vec3(dot(gas, vec3(0.333333))), 0.20) * filaments * (0.07 + 0.30 * shade);
+        float alpha = 1.0 - exp(-density * (2.0 / float(steps)));
+        radiance += transmittance * alpha * source;
+        transmittance *= 1.0 - alpha;
+    }
+
+    color += radiance * visibility;
+}
+#endif
+#endif

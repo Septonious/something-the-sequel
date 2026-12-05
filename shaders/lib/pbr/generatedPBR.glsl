@@ -7,6 +7,7 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
     vec3 albedo3 = pow3(albedo.rgb);
     float lAlbedo3 = clamp(length(albedo3), 0.0, 1.0);
     float smoothness = 0.0;
+
     // Base reflectance for all materials
     #ifdef GENERATED_SPECULAR_ON_ALL_BLOCKS
     smoothness += 0.03 * lAlbedo * (1.0 - float(subsurface > 0.0));
@@ -79,8 +80,10 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
     #ifdef GENERATED_EMISSION
     if (material >= 83 && material <= 150) {
         float vanillaMask = vanillaEmissionMask(material, albedo.rgb);
+
         if (vanillaMask >= 0.0) emission = vanillaMask;
     }
+
     emission = clamp(emission, 0.0, 1.0);
     #else
     emission = 0.0;
@@ -154,6 +157,7 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
 
     #ifdef GENERATED_EMISSION
     float vanillaMask = vanillaEmissionMask(pbrItemId - 10000, albedo.rgb);
+
     if (vanillaMask >= 0.0) emission = vanillaMask;
     emission = clamp(emission, 0.0, 1.0);
     #else
@@ -201,6 +205,7 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
 
     #ifdef GENERATED_EMISSION
     float vanillaMask = vanillaEmissionMask(pbrItemId - 10000, albedo.rgb);
+
     if (vanillaMask >= 0.0) emission = vanillaMask;
     emission = clamp(emission, 0.0, 1.0);
     #else

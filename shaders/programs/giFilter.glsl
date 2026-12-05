@@ -1,6 +1,6 @@
 #include "/lib/common.glsl"
 
-layout (local_size_x = 8, local_size_y = 8) in;
+layout(local_size_x = 8, local_size_y = 8) in;
 
 #if GI_RESOLUTION == 1
 const vec2 workGroupsRender = vec2(1.0, 1.0);
@@ -65,22 +65,25 @@ void main() {
         /* Same unfiltered outputs as the ordinary path. */
         imageStore(colorimg14, center, gi);
         imageStore(colorimg15, center, surface);
+
         return;
     }
-    vec4 meta = texture2D(depthtex0, coord).r < z0 ? vec4(0.0) : texture2D(colortex11,coord);
+
+    vec4 meta = texture2D(depthtex0, coord).r < z0 ? vec4(0.0) : texture2D(colortex11, coord);
     float marker = meta.r;
 
     if (GI_FILTER > 0.0 && z0 > 0.56 && z0 < 1.0 && !giIsTransientSurface(marker)) {
         vec3 viewPos = giToView(vec3(coord, z0));
         bool thin;
         #if defined GI_MATERIAL_NORMALS && defined GI_REUSE_FILTER_NORMAL
-        vec3 normal = giFilterNormal(colortex9,coord,viewPos,meta,surface,thin);
+        vec3 normal = giFilterNormal(colortex9, coord, viewPos, meta, surface, thin);
         #elif defined GI_MATERIAL_NORMALS
-        vec3 normal = giSurfaceNormal(coord,viewPos,texture2D(colortex9,coord),meta,thin);
+        vec3 normal = giSurfaceNormal(coord, viewPos, texture2D(colortex9, coord), meta, thin);
         #else
-        vec3 normal = giViewNormal(coord,viewPos,thin);
+        vec3 normal = giViewNormal(coord, viewPos, thin);
         #endif
         bool foliage = thin || giIsFoliage(marker);
+
         if (foliage) normal = vec3(0.0, 0.0, 1.0);
         vec2 viewScale = vec2(gbufferProjectionInverse[0].x, gbufferProjectionInverse[1].y);
         vec2 giSize = vec2(giPixels);
@@ -101,6 +104,7 @@ void main() {
             radius = clamp(radius, 3.0 * pixelSize, 6.0 * pixelSize);
             blur = max(blur, GI_FILTER);
         }
+
         bool cachedNormal = surface.b < 0.0;
         float blockLuminance = giSurfaceLuminance(surface);
         float inverseHitDistance = abs(surface.a);
@@ -111,8 +115,10 @@ void main() {
         for (int i = 0; i < taps; i++) {
             vec2 direction = giSpiralDirection(i);
             vec3 tapView = viewPos + (tangent * direction.x + bitangent * direction.y) * (sqrt((float(i) + 0.5) / float(taps)) * radius);
+
             if (tapView.z >= -0.05) continue;
             vec2 tapUV = tapView.xy / (-tapView.z * viewScale) * 0.5 + 0.5 + giJitterUV(frameCounter) + texCoord - coord;
+
             if (any(lessThan(tapUV, vec2(0.0))) || any(greaterThanEqual(tapUV, vec2(1.0)))) continue;
             ivec2 tapPixel = ivec2(floor(tapUV * giSize));
             vec2 tapCoord = (vec2(tapPixel) + 0.5) / giSize;
@@ -128,6 +134,7 @@ void main() {
             if (weight <= 0.0) continue;
 
             vec4 tapGi = giGatherOut[tapIndex];
+
             if (any(isnan(tapGi)) || any(isinf(tapGi))) continue;
 
             gi += tapGi * weight;

@@ -71,7 +71,7 @@ void main() {
             ivec2(
                 vec2(viewSize)
                 * (closestOffset + vec2(closestScale))
-                - vec2(1.0)
+                -vec2(1.0)
             );
 
         ivec2 sourceTexel = clamp(
@@ -84,6 +84,7 @@ void main() {
 
         /* DRAWBUFFERS:0 */
         gl_FragData[0] = vec4(bloom, 1.0);
+
         return;
     }
 

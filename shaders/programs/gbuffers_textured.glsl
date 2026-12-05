@@ -23,8 +23,8 @@ uniform float blindFactor, nightVision;
 uniform float darknessFactor;
 #endif
 
-#ifdef OVERWORLD
 uniform float frameTimeCounter;
+#ifdef OVERWORLD
 
 uniform float wetness;
 uniform float shadowFade;
@@ -107,21 +107,24 @@ void main() {
     #endif
     vec3 worldPos = ToWorld(viewPos);
 
-	float subsurface = 0.0;
+    float subsurface = 0.0;
     float emission = 0.0;
     #if defined GI && defined GI_FIREWORK_LIGHTS && defined GI_PARTICLE_LATE
-    float particleEmission = giParticleEmission(rawParticle,color,lightmap,textureSize(texture,0).x);
-    if(particleEmission>0.0) {
-        emission=particleEmission;
+    float particleEmission = giParticleEmission(rawParticle, color, lightmap, textureSize(texture, 0).x);
+
+    if (particleEmission > 0.0) {
+        emission = particleEmission;
     }
     #endif
 
-	float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
-	float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
-	float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
+    float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
+    float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
+    float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
     #ifdef GI_PARTICLE_PASS
     // Isotropic sprite response: no light flicker as its billboard turns with the camera.
-    NoU = 0.0; NoE = 0.0; NoL = 0.5;
+    NoU = 0.0;
+    NoE = 0.0;
+    NoL = 0.5;
     #endif
 
     vec3 shadow = vec3(0.0);
@@ -132,9 +135,9 @@ void main() {
     float atmosphereHardMixFactor = 0.0;
     vec3 atmosphereColor = getAtmosphere(viewPos, worldPos, atmosphereHardMixFactor);
 	#elif defined NETHER
-	vec3 atmosphereColor = netherColSqrt.rgb * 0.25;
+    vec3 atmosphereColor = netherColSqrt.rgb * 0.25;
 	#elif defined END
-	vec3 atmosphereColor = endLightCol * 0.15;
+    vec3 atmosphereColor = endAmbientColSqrt * 0.175;
 	#endif
 
     Fog(albedo.rgb, viewPos, atmosphereColor, 0.0);
@@ -145,10 +148,11 @@ void main() {
     /* RENDERTARGETS: 0,11 */
     #if defined GI_DYNAMIC_LIGHTS && defined GI_FIREWORK_LIGHTS
     float movingEmission = giPackMovingEmission(giEmission * albedo.a);
+
     if (movingEmission > 0.0 && giMovingSeen == 0u) giMovingSeen = 1u;
     gl_FragData[1] = vec4(1.0, giPackMovingDepth(gl_FragCoord.z), movingEmission);
     #else
-    gl_FragData[1] = vec4(1.0,0.0,0.0,0.0);
+    gl_FragData[1] = vec4(1.0, 0.0, 0.0, 0.0);
     #endif
     #else
     /* RENDERTARGETS: 0 */
@@ -165,9 +169,9 @@ void main() {
     gl_FragData[3] = vec4(0.0);
     gl_FragData[4] = vec4(0.0);
     #ifdef GENERATED_MATERIAL_DATA
-    gl_FragData[6]=vec4(0.0);
+    gl_FragData[6] = vec4(0.0);
     #else
-    gl_FragData[5]=vec4(0.0);
+    gl_FragData[5] = vec4(0.0);
     #endif
     #endif
 }
@@ -193,11 +197,11 @@ attribute vec4 mc_Entity;
 
 // Main //
 void main() {
-	texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
-    
-	lmCoord = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
-	lmCoord = clamp((lmCoord - 0.03125) * 1.06667, vec2(0.0), vec2(0.9333, 1.0));
-	
+    texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
+
+    lmCoord = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
+    lmCoord = clamp((lmCoord - 0.03125) * 1.06667, vec2(0.0), vec2(0.9333, 1.0));
+
     color = gl_Color;
 
     normal = normalize(gl_NormalMatrix * gl_Normal);
@@ -205,7 +209,7 @@ void main() {
     #ifdef GI_PARTICLE_PASS
     particleViewPos = (gl_ModelViewMatrix * gl_Vertex).xyz;
     #endif
-	gl_Position = ftransform();
+    gl_Position = ftransform();
 }
 
 #endif

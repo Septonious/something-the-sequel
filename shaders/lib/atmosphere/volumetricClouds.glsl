@@ -119,6 +119,7 @@ CloudWeather CloudMixWeather(CloudWeather a, CloudWeather b, float t) {
     weather.broadStrength = mix(a.broadStrength, b.broadStrength, t);
     weather.detailStrength = mix(a.detailStrength, b.detailStrength, t);
     weather.cellularStrength = mix(a.cellularStrength, b.cellularStrength, t);
+
     return weather;
 }
 
@@ -133,6 +134,7 @@ CloudWeather CloudGetWeather() {
     weather.broadStrength = 1.0;
     weather.detailStrength = 1.0;
     weather.cellularStrength = 1.0;
+
     return weather;
 }
 
@@ -173,12 +175,14 @@ vec2 CloudWindOffset(CloudWeather weather) {
     float angle = radians(VC_WIND_ANGLE);
     vec2 direction = vec2(cos(angle), sin(angle));
     float speed = VC_CLOUD_SPEED * weather.windScale;
+
     return direction * frameTimeCounter * speed * 0.02;
 }
 
 vec3 CloudNoisePosition(vec3 sourcePos, vec2 windOffset) {
     vec3 noisePos = sourcePos * cloudSourceScale;
     noisePos.xz += windOffset;
+
     return noisePos;
 }
 
@@ -197,6 +201,7 @@ float CloudShapeBase(
     out float densityFade
 ) {
     float altitude = sourcePos.y;
+
     if (altitude < cloudSourceBottom || altitude > cloudSourceTop) return 0.0;
 
     float attenuation = CloudStep(
@@ -238,6 +243,7 @@ float CloudShapeBase(
     if (shape <= 0.0) return 0.0;
 
     slope = sqrt(1.0 - CloudSaturate(shape));
+
     return shape;
 }
 
@@ -296,17 +302,21 @@ CloudLightingData CloudPrepareLighting(vec3 rayDir, vec3 atmosphereColor, CloudW
     lighting.lightStepLength = max(weather.thickness * VC_CLOUD_BODY_SCALE, 1.0) / float(VC_LIGHT_STEPS);
     lighting.lightStepLength *= 0.25 + sunDirection.y * 0.25 * sunVisibility;
     lighting.lightStepSource = vec3(sunDirection.x * horizontalScale, sunDirection.y * verticalScale, sunDirection.z * horizontalScale) * lighting.lightStepLength;
+
     return lighting;
 }
 
 float calculateCloudTransmission(vec3 sourcePos, CloudWeather weather, vec2 windOffset, CloudLightingData lighting) {
     float depth = 0.0;
     sourcePos += lighting.lightStepSource * 0.5;
+
     for (int i = 0; i < VC_LIGHT_STEPS; i++) {
         depth += getCloudShape(sourcePos, weather, windOffset, 0.0) * lighting.lightStepLength;
+
         if (depth * lighting.extinction > 10.0) break;
         sourcePos += lighting.lightStepSource;
     }
+
     return exp(-depth * lighting.extinction);
 }
 
@@ -334,6 +344,7 @@ void computeVolumetricClouds(inout vec4 vc, in vec3 atmosphereColor, vec3 rayDir
 
     float rayStart;
     float rayEnd;
+
     if (abs(rayDir.y) < 0.00001) {
         if (cameraPosition.y < bottom || cameraPosition.y > top) return;
         rayStart = 0.0;
@@ -344,6 +355,7 @@ void computeVolumetricClouds(inout vec4 vc, in vec3 atmosphereColor, vec3 rayDir
         rayStart = max(min(tBottom, tTop), 0.0);
         rayEnd = min(max(tBottom, tTop), sceneDistance);
     }
+
     if (rayEnd <= rayStart) return;
 
     float rayLength = rayEnd - rayStart;
@@ -362,6 +374,7 @@ void computeVolumetricClouds(inout vec4 vc, in vec3 atmosphereColor, vec3 rayDir
     float sourceStepLength = stepLength * length(sourceRay);
     float detailFootprint = sourceStepLength * cloudSourceScale * VC_DETAIL_NOISE_SCALE;
     float detailWeight = 1.0 - smoothstep(0.5, 2.0, detailFootprint);
+
     // Integrate complete strata and a fractional final stratum; avoid contour changes
     // when an integer ray-step count changes. Wider stratification breaks up bands.
     float stratumStart = rayStart;
@@ -388,6 +401,7 @@ void computeVolumetricClouds(inout vec4 vc, in vec3 atmosphereColor, vec3 rayDir
         if (i >= steps || stratumStart >= rayEnd || transmittance < VC_MIN_TRANSMITTANCE) break;
         float stratumLength = min(stepLength, rayEnd - stratumStart);
         float distanceFade = 1.0 - smoothstep(VC_CLOUD_MAX_DISTANCE * 0.25, VC_CLOUD_MAX_DISTANCE, sampleDistance);
+
         if (distanceFade == 0.0) break;
         float nextStart = stratumStart + stepLength;
         float nextDistance = nextStart + min(stepLength, rayEnd - nextStart) * samplePhase;
@@ -395,22 +409,28 @@ void computeVolumetricClouds(inout vec4 vc, in vec3 atmosphereColor, vec3 rayDir
         vec3 nextNoisePos = CloudNoisePosition(nextPos, windOffset);
         vec2 nextCoverage = CloudCoverage(nextNoisePos);
         float density = getCloudShape(sourcePos, noisePos, coverageData, weather, detailWeight);
+
         if (density > 0.0) {
             float stepTransmission = exp(-density * VC_SIGMA_T * stratumLength * length(sourceRay));
             float stepOpacity = (1.0 - stepTransmission) * distanceFade;
+
             if (stepOpacity > 0.0001) {
                 if (firstCloudDistance == VC_CLOUD_MAX_DISTANCE) firstCloudDistance = sampleDistance;
                 lastCloudDistance = sampleDistance;
+
                 if (!lightingReady) {
                     lighting = CloudPrepareLighting(rayDir, atmosphereColor, weather, horizontalScale, sourceVerticalScale);
                     lightingReady = true;
                 }
+
                 vec3 sampleColor = CloudLighting(sourcePos, density, weather, windOffset, lighting);
                      sampleColor = mix(skyFogColor, sampleColor, exp(-pow2(sampleDistance * VC_SKY_FOG / 1800.0)));
                 scattering += sampleColor * stepOpacity * transmittance;
             }
+
             transmittance *= 1.0 - stepOpacity;
         }
+
         stratumStart = nextStart;
         sampleDistance = nextDistance;
         sourcePos = nextPos;
@@ -426,6 +446,7 @@ void computeVolumetricClouds(inout vec4 vc, in vec3 atmosphereColor, vec3 rayDir
 
 void computeVolumetricClouds(inout vec4 vc, in vec3 atmosphereColor, vec2 coord, float z0, float dither, inout vec2 cloudRange) {
     float sceneDistance = VC_CLOUD_MAX_DISTANCE;
+
     if (z0 < 0.999999) sceneDistance = min(sceneDistance, length(ToView(vec3(coord, z0))));
 
     computeVolumetricClouds(vc, atmosphereColor, normalize(mat3(gbufferModelViewInverse) * normalize(ToView(vec3(coord, 1.0)))), sceneDistance, dither, cloudRange);

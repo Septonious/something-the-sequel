@@ -99,8 +99,10 @@ uniform sampler2D shadowtex1;
 vec4 giCacheFetch(ivec3 cell) {
     if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) return vec4(0.0, 0.0, 0.0, -1.0);
     vec4 cached = texelFetch(giCacheSampler, giCacheAddressAt(cell, frameCounter), 0);
+
     // Wanted bits persist across 32-frame banks; stagger refreshes of valid hits.
-    if (cached.a < 0.0 || (ivec2(gl_FragCoord.xy) & 1) == ivec2(frameCounter & 1, (frameCounter >> 1) & 1)) giWantedMark(cell);
+    if (cached.a < 0.0 || (ivec2(gl_FragCoord.xy) & 1) == ivec2(frameCounter & 1,(frameCounter >> 1) & 1)) giWantedMark(cell);
+
     return cached;
 }
 #define GENERATED_REFLECTION_TRACE
@@ -112,6 +114,9 @@ vec4 giCacheFetch(ivec3 cell) {
 #include "/lib/pbr/generatedReflection.glsl"
 #include "/lib/atmosphere/skyCapture.glsl"
 vec3 pbrSkyRadiance(vec3 direction, float sky) {
+    #ifdef END
+    sky = 1.0;
+    #endif
     return pow(max(getSkyCapture(direction), vec3(0.0)), vec3(2.2)) * pow4(sky) * float(isEyeInWater == 0);
 }
 #endif
@@ -120,6 +125,7 @@ vec3 pbrSkyRadiance(vec3 direction, float sky) {
 // Main //
 void main() {
     vec4 albedo = texture2D(texture, texCoord) * color;
+
     if (albedo.a <= 0.005) discard;
 
     vec2 lightmap = clamp(lmCoord, vec2(0.0), vec2(1.0));
@@ -129,13 +135,14 @@ void main() {
     #endif
     #ifdef LABPBR_NORMALS
     vec4 normalMap = texture2D(normals, texCoord);
+
     if (labPBRMaterial(specularMap, normalMap)) newNormal = labPBRNormal(normalMap, normal, tangent, binormal);
     #endif
     vec3 screenPos = vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), gl_FragCoord.z + 0.38);
     vec3 viewPos = handViewPos;
     vec3 worldPos = ToWorld(viewPos);
 
-	float subsurface = 0.0;
+    float subsurface = 0.0;
     float emission = 0.0, smoothness = 0.0, metalness = 0.0, f0 = 0.04;
     #if (defined GENERATED_EMISSION || defined GENERATED_SPECULAR) && defined IS_IRIS
     generateIPBR(albedo, worldPos, viewPos, lightmap, emission, smoothness, metalness, subsurface);
@@ -152,11 +159,12 @@ void main() {
     metalness = 0.0;
     #endif
 
-	float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
-	float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
-	float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
+    float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
+    float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
+    float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
 
     vec3 shadow = vec3(0.0);
+
     // Reduce only visible hand emission, not the held light cast on the world.
     emission *= 0.5;
     gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission, smoothness, metalness, smoothness > 0.0 ? f0 : 0.0);
@@ -164,18 +172,23 @@ void main() {
     #if defined PBR_SPECULAR && defined WORLD_SPACE_REFLECTIONS
     vec3 weight = pbrReflectionWeight(reflectance, newNormal, viewPos, smoothness, metalness > 0.5);
     float traceFade = smoothstep(0.004, 0.018, maxOf(weight));
+
     if ((smoothness > 0.01 || metalness > 0.5) && traceFade > 0.0) {
         vec3 geometry = normalize(mat3(gbufferModelViewInverse) * normal);
         vec3 incident = normalize(mat3(gbufferModelViewInverse) * normalize(viewPos));
         vec3 shading = normalize(mat3(gbufferModelViewInverse) * newNormal);
         vec3 reflection = vec3(0.0);
         int rays = smoothness > 0.88 || maxOf(weight) < 0.035 ? 1 : PBR_REFLECTION_SAMPLES;
+
         for (int i = 0; i < rays; i++) {
             float rayVisibility = 1.0;
+
             // Low-cost cone-footprint approximation.
             vec3 ray = rays == 1 ? pbrReflectionDirection(incident, shading, geometry) : pbrRoughDirection(incident, shading, geometry, smoothness, vec2((float(i) + 0.5) / float(rays), float(i) * 0.381966011), rayVisibility);
+
             if (rayVisibility > 0.0) reflection += pbrWorldRay(worldPos, geometry, ray, lightmap.y, 1.0 - smoothness) * rayVisibility;
         }
+
         reflection /= float(rays);
         weight *= traceFade;
         albedo.rgb = pow(max(pow(albedo.rgb, vec3(2.2)) + reflection * weight, vec3(0.0)), vec3(1.0 / 2.2));
@@ -193,9 +206,9 @@ void main() {
     gl_FragData[3] = vec4(0.0);
     gl_FragData[4] = vec4(0.0);
     #ifdef GENERATED_MATERIAL_DATA
-    gl_FragData[6]=vec4(0.0);
+    gl_FragData[6] = vec4(0.0);
     #else
-    gl_FragData[5]=vec4(0.0);
+    gl_FragData[5] = vec4(0.0);
     #endif
 }
 
@@ -219,11 +232,11 @@ attribute vec4 at_tangent;
 
 // Main //
 void main() {
-	texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
-    
-	lmCoord = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
-	lmCoord = clamp((lmCoord - 0.03125) * 1.06667, vec2(0.0), vec2(0.9333, 1.0));
-	
+    texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
+
+    lmCoord = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
+    lmCoord = clamp((lmCoord - 0.03125) * 1.06667, vec2(0.0), vec2(0.9333, 1.0));
+
     color = gl_Color;
 
     normal = normalize(gl_NormalMatrix * gl_Normal);
@@ -232,8 +245,8 @@ void main() {
     binormal = normalize(gl_NormalMatrix * cross(at_tangent.xyz, gl_Normal.xyz) * at_tangent.w);
     #endif
 
-	handViewPos = (gl_ModelViewMatrix * gl_Vertex).xyz;
-	gl_Position = ftransform();
+    handViewPos = (gl_ModelViewMatrix * gl_Vertex).xyz;
+    gl_Position = ftransform();
 }
 
 #endif

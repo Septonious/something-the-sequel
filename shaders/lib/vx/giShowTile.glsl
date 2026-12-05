@@ -18,12 +18,14 @@ bool giTileContains(ivec2 localPixel) {
 
 void giLoadShowTile(ivec2 validSize, ivec2 scratch) {
     ivec2 origin = ivec2(gl_WorkGroupID.xy * gl_WorkGroupSize.xy) - 1;
+
     for (int i = int(gl_LocalInvocationIndex); i < giTileCount; i += giTileWidth * giTileHeight) {
         ivec2 p = origin + ivec2(i % giTileStride, i / giTileStride);
         bool valid = all(greaterThanEqual(p, ivec2(0))) && all(lessThan(p, validSize));
         giTileSurface[i] = valid ? texelFetch(colortex15, p, 0) : vec4(0.0);
         giTileLight[i] = valid ? imageLoad(gi_far_img, p + scratch) : vec4(0.0);
-        giTileVariance[i] = valid && abs(giTileSurface[i].g)>=0.5 ? giVarianceRead(p,frameCounter) : vec2(0.0);
+        giTileVariance[i] = valid && abs(giTileSurface[i].g) >= 0.5 ? giVarianceRead(p, frameCounter) : vec2(0.0);
     }
+
     barrier();
 }

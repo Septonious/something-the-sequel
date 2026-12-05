@@ -2,7 +2,7 @@ const float pi = 3.1415927;
 float pi2wt = 6.2831854 * (frameTimeCounter * 24.0);
 
 float getNoise(vec2 pos) {
-	return fract(sin(dot(pos, vec2(12.9898, 4.1414))) * 43758.5453);
+    return fract(sin(dot(pos, vec2(12.9898, 4.1414))) * 43758.5453);
 }
 
 float get2DNoise(vec2 pos) {
@@ -24,6 +24,7 @@ float get2DNoise(vec2 pos) {
 vec3 calculateMovement(vec3 pos, float density, float speed, vec2 mult) {
     pos = pos * density + frameTimeCounter * speed;
     vec3 wave = vec3(get2DNoise(pos.yz), get2DNoise(pos.xz + 0.333), get2DNoise(pos.xy + 0.667));
+
     return wave * vec3(mult, mult.x);
 }
 
@@ -39,7 +40,7 @@ vec3 getWavingBlocks(vec3 worldPos, float istopv, float skyLightMap) {
         } else if ((mc_Entity.x == 10305 || mc_Entity.x == 10307 || mc_Entity.x == 10309 || mc_Entity.x == 10311 || mc_Entity.x == 10318) && (istopv > 0.9 || fract(pos.y + 0.005) > 0.01) || mc_Entity.x == 10306 || mc_Entity.x == 10308 || mc_Entity.x == 10310 || mc_Entity.x == 10312 || mc_Entity.x == 10319) { // Large Flowers (real big)
             wave += calculateMovement(pos, 0.35, 0.95, vec2(0.15, 0.06));
         } else if (mc_Entity.x == 10315) { // Vines
-            wave += calculateMovement(pos, 0.35, 1.25, vec2(0.06, 0.06)); 
+            wave += calculateMovement(pos, 0.35, 1.25, vec2(0.06, 0.06));
         }
         #endif
 

@@ -7,9 +7,14 @@
 ivec3 giCacheSlot(ivec3 cell) {
     const ivec3 size = ivec3(VOXEL_VOLUME_SIZE, VOXEL_VOLUME_SIZE / 2, VOXEL_VOLUME_SIZE);
     ivec3 slot = (cell + ivec3(floor(cameraPosition))) % size;
+
     return slot + ivec3(lessThan(slot, ivec3(0))) * size;
 }
-int giCachePhase(ivec3 slot) { return (slot.x + 3 * slot.y + 5 * slot.z) & 3; }
+
+int giCachePhase(ivec3 slot) {
+    return (slot.x + 3 * slot.y + 5 * slot.z) & 3;
+}
+
 ivec3 giCacheAddressAt(ivec3 cell, int frame) {
     ivec3 slot = giCacheSlot(cell);
     int phase = giCachePhase(slot);
@@ -18,7 +23,7 @@ ivec3 giCacheAddressAt(ivec3 cell, int frame) {
 }
 #else
 ivec3 giCacheAddressAt(ivec3 cell, int frame) {
-    return cell + ivec3(0, (1 - (frame & 1)) * (VOXEL_VOLUME_SIZE / 2), 0);
+    return cell + ivec3(0,(1 - (frame & 1)) * (VOXEL_VOLUME_SIZE / 2), 0);
 }
 #endif
 #endif

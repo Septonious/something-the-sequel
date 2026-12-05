@@ -6,5 +6,5 @@ vec3 Uncharted2Tonemap(vec3 x) {
     float E = 0.01 * TONEMAP_CONTRAST;
     const float F = 0.35;
 
-	return ((x * (A * x + C * B) + D * E) / (x * (A * x + B) + D * F)) - E / F;
+    return ((x * (A * x + C * B) + D * E) / (x * (A * x + B) + D * F)) - E / F;
 }

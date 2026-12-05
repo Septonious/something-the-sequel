@@ -26,8 +26,8 @@ uniform float blindFactor, nightVision;
 uniform float darknessFactor;
 #endif
 
-#ifdef OVERWORLD
 uniform float frameTimeCounter;
+#ifdef OVERWORLD
 
 uniform float wetness;
 uniform float shadowFade;
@@ -105,6 +105,7 @@ uniform mat4 shadowModelView;
 // Main //
 void main() {
     vec4 albedo = texture2D(texture, texCoord) * color;
+
     if (albedo.a <= 0.0001) discard;
 
     vec2 lightmap = clamp(lmCoord, vec2(0.0), vec2(1.0));
@@ -116,16 +117,16 @@ void main() {
     vec3 viewPos = ToNDC(screenPos);
     vec3 worldPos = ToWorld(viewPos);
 
-	float subsurface = 0.0;
+    float subsurface = 0.0;
     float emission = 0.0;
     #if defined GENERATED_EMISSION && defined IS_IRIS
-    emission = max(0.0, vanillaEmissionMask(blockEntityId-10000,albedo.rgb));
+    emission = max(0.0, vanillaEmissionMask(blockEntityId - 10000, albedo.rgb));
     #endif
 
 	#ifdef SOLAS_FORWARD_ENTITY
-	float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
-	float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
-	float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
+    float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
+    float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
+    float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
 	#endif
 
     #ifdef GI_LABPBR_EMISSION
@@ -145,7 +146,7 @@ void main() {
         float giWeight = 0.0;
 
         for (int i = 0; i < 8; i++) {
-            ivec3 corner = ivec3(i & 1, (i >> 1) & 1, i >> 2);
+            ivec3 corner = ivec3(i & 1,(i >> 1) & 1, i >> 2);
             ivec3 cell = ivec3(floor(cachePos)) + corner;
 
             if (clamp(cell, ivec3(0), ivec3(voxelVolumeSize) - 1) != cell) continue;
@@ -169,35 +170,36 @@ void main() {
 
     #ifdef SOLAS_FORWARD_TRANSLUCENT
     /* RENDERTARGETS: 0 */
-    gl_FragData[0]=albedo;
+    gl_FragData[0] = albedo;
     #else
     #ifdef GENERATED_MATERIAL_DATA
     /* RENDERTARGETS: 0,9,10,11,13,7,4 */
-    gl_FragData[5]=vec4(0.0);
+    gl_FragData[5] = vec4(0.0);
     #else
     /* RENDERTARGETS: 0,9,10,11,13,4 */
     #endif
-    gl_FragData[0]=albedo;
-    gl_FragData[1]=vec4(directLighting,albedo.a);
-    gl_FragData[2]=vec4(occludableLighting,albedo.a);
+    gl_FragData[0] = albedo;
+    gl_FragData[1] = vec4(directLighting, albedo.a);
+    gl_FragData[2] = vec4(occludableLighting, albedo.a);
     #ifdef GI
-    gl_FragData[3]=vec4(0.0,giSurface,giPackEmission(giEmission));
-    gl_FragData[4]=vec4(giReceptor,giFarBlockIntensity);
+    gl_FragData[3] = vec4(0.0, giSurface, giPackEmission(giEmission));
+    gl_FragData[4] = vec4(giReceptor, giFarBlockIntensity);
     #else
-    gl_FragData[3]=vec4(0.0);
-    gl_FragData[4]=vec4(0.0);
+    gl_FragData[3] = vec4(0.0);
+    gl_FragData[4] = vec4(0.0);
     #endif
     #ifdef GENERATED_MATERIAL_DATA
-    gl_FragData[6]=vec4(0.0);
+    gl_FragData[6] = vec4(0.0);
     #else
-    gl_FragData[5]=vec4(0.0);
+    gl_FragData[5] = vec4(0.0);
     #endif
     #endif
     #else
     float packedEmission = 0.0;
     int flags = MATERIAL_BLOCK;
     #ifdef GI
-    packedEmission = giPackEmission(opaqueEmission(albedo.rgb,emission));
+    packedEmission = giPackEmission(opaqueEmission(albedo.rgb, emission));
+
     if (blockEntityId == 10086) flags |= MATERIAL_LEAF_OR_HEAD;
     #endif
     #ifdef GENERATED_MATERIAL_DATA
@@ -205,7 +207,7 @@ void main() {
     #else
     /* RENDERTARGETS: 0,9,10,11,13,4 */
     #endif
-    writeOpaqueMaterial(albedo,newNormal,normal,lightmap,color.a,pow2(color.a),emission,0.0,0.0,0.0,subsurface,flags,0.0,packedEmission,0.0,vec4(0.0));
+    writeOpaqueMaterial(albedo, newNormal, normal, lightmap, color.a, pow2(color.a), emission, 0.0, 0.0, 0.0, subsurface, flags, 0.0, packedEmission, 0.0, vec4(0.0));
     #endif
 }
 
@@ -241,11 +243,11 @@ uniform mat4 gbufferModelViewInverse;
 
 // Main //
 void main() {
-	texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
-    
-	lmCoord = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
-	lmCoord = clamp((lmCoord - 0.03125) * 1.06667, vec2(0.0), vec2(0.9333, 1.0));
-	
+    texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
+
+    lmCoord = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
+    lmCoord = clamp((lmCoord - 0.03125) * 1.06667, vec2(0.0), vec2(0.9333, 1.0));
+
     color = gl_Color;
 
     normal = normalize(gl_NormalMatrix * gl_Normal);
@@ -255,13 +257,13 @@ void main() {
     #endif
 
 	//Position
-	vec4 position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex;
+    vec4 position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex;
 
-	gl_Position = gl_ProjectionMatrix * gbufferModelView * position;
+    gl_Position = gl_ProjectionMatrix * gbufferModelView * position;
 
 	//TAA jittering
     #ifdef TAA
-	gl_Position.xy = TAAJitter(gl_Position.xy, gl_Position.w);
+    gl_Position.xy = TAAJitter(gl_Position.xy, gl_Position.w);
     #endif
 }
 

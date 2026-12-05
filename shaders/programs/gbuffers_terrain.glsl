@@ -125,72 +125,75 @@ void main() {
     vec3 viewPos = ToNDC(geometryPos);
     vec3 worldPos = ToWorld(viewPos);
 
-	float leaves = float(mat == 10314);
-	float saplings = float(mat == 10317);
-	float foliage = float(mat >= 10304 && mat <= 10319 || mat >= 10035 && mat <= 10040) * (1.0 - leaves) * (1.0 - saplings);
-	float subsurface = leaves + foliage * 0.6 + saplings * 0.4;
+    float leaves = float(mat == 10314);
+    float saplings = float(mat == 10317);
+    float foliage = float(mat >= 10304 && mat <= 10319 || mat >= 10035 && mat <= 10040) * (1.0 - leaves) * (1.0 - saplings);
+    float subsurface = leaves + foliage * 0.6 + saplings * 0.4;
     float emission = 0.0, smoothness = 0.0, metalness = 0.0, f0 = 0.0;
     #if defined LABPBR_SPECULAR || defined LABPBR_NORMALS
     vec4 specularMap = texture2D(specular, texCoord);
     #endif
 
-	if (foliage > 0.5) {
-		float foliageNormalDistance = min(1.0, length(viewPos.xz) / shadowDistance);
-		newNormal = normalize(upVec) * (1.0 - foliageNormalDistance * 0.5 * timeBrightness);
-	}
+    if (foliage > 0.5) {
+        float foliageNormalDistance = min(1.0, length(viewPos.xz) / shadowDistance);
+        newNormal = normalize(upVec) * (1.0 - foliageNormalDistance * 0.5 * timeBrightness);
+    }
 
 	#ifdef GENERATED_NORMALS
     if (subsurface < 0.1 && mat != 10013) generateNormals(newNormal, albedoTexture.rgb, viewPos, mat);
     #endif
     #ifdef LABPBR_NORMALS
     vec4 normalMap = texture2D(normals, texCoord);
+
     if (subsurface < 0.1 && mat != 10013 && labPBRMaterial(specularMap, normalMap)) newNormal = labPBRNormal(normalMap, normal, tangent, binormal);
     #endif
-	float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
+    float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
 
 	#if defined GENERATED_EMISSION || defined GENERATED_SPECULAR
-	float generatedEmission = emission;
-	float generatedSmoothness = 0.0;
-	float generatedMetalness = 0.0;
-	float generatedSubsurface = subsurface;
+    float generatedEmission = emission;
+    float generatedSmoothness = 0.0;
+    float generatedMetalness = 0.0;
+    float generatedSubsurface = subsurface;
 
-	generateIPBR(albedo, worldPos, viewPos, lightmap, NoU, generatedEmission, generatedSmoothness, generatedMetalness, generatedSubsurface, mat);
-	
+    generateIPBR(albedo, worldPos, viewPos, lightmap, NoU, generatedEmission, generatedSmoothness, generatedMetalness, generatedSubsurface, mat);
+
 	#ifdef GENERATED_EMISSION
-	emission = max(emission, generatedEmission);
+    emission = max(emission, generatedEmission);
 	#endif
 
 	#ifdef GENERATED_SPECULAR
-	smoothness = max(smoothness, generatedSmoothness);
-	metalness = max(metalness, generatedMetalness);
+    smoothness = max(smoothness, generatedSmoothness);
+    metalness = max(metalness, generatedMetalness);
 	#endif
 
-	subsurface = max(subsurface, generatedSubsurface);
-	if (smoothness > 0.01 && f0 <= 0.0) f0 = 0.04;
+    subsurface = max(subsurface, generatedSubsurface);
+
+    if (smoothness > 0.01 && f0 <= 0.0) f0 = 0.04;
 	#endif
 
 	#ifdef LABPBR_SPECULAR
-	if (specularMap != vec4(0.0)) {
-		labPBRSpecular(specularMap, smoothness, metalness, f0);
-		if (smoothness <= 0.01) f0 = 0.0;
-	}
+    if (specularMap != vec4(0.0)) {
+        labPBRSpecular(specularMap, smoothness, metalness, f0);
+
+        if (smoothness <= 0.01) f0 = 0.0;
+    }
 	#endif
 
-	float puddle = 0.0;
+    float puddle = 0.0;
 	#if defined RAIN_PUDDLES && defined OVERWORLD
-	float rainWetness = wetness * isRainyBiome * clamp(lightmap.y * 15.0 - 14.0, 0.0, 1.0) * (1.0 - leaves - foliage - saplings) * float(emission < 0.01);
+    float rainWetness = wetness * isRainyBiome * clamp(lightmap.y * 15.0 - 14.0, 0.0, 1.0) * (1.0 - leaves - foliage - saplings) * float(emission < 0.01);
 
-	if (rainWetness > 0.001) {
-		vec3 worldNormal = mat3(gbufferModelViewInverse) * normal;
-		vec2 puddleCoord = worldPos.xz + cameraPosition.xz;
-		float puddleNoise = texture2D(noisetex, puddleCoord / 320.0).g * 0.65 + texture2D(noisetex, puddleCoord / 96.0 + 0.37).g * 0.35;
-		float puddleThreshold = rainWetness * PUDDLE_AMOUNT;
-		puddle = (1.0 - smoothstep(puddleThreshold - 0.02, puddleThreshold, puddleNoise)) * step(0.99, worldNormal.y);
+    if (rainWetness > 0.001) {
+        vec3 worldNormal = mat3(gbufferModelViewInverse) * normal;
+        vec2 puddleCoord = worldPos.xz + cameraPosition.xz;
+        float puddleNoise = texture2D(noisetex, puddleCoord / 320.0).g * 0.65 + texture2D(noisetex, puddleCoord / 96.0 + 0.37).g * 0.35;
+        float puddleThreshold = rainWetness * PUDDLE_AMOUNT;
+        puddle = (1.0 - smoothstep(puddleThreshold - 0.02, puddleThreshold, puddleNoise)) * step(0.99, worldNormal.y);
 
-		float wetDarkening = max(rainWetness * clamp(worldNormal.y * 0.3 + 0.3, 0.0, 0.6), puddle);
-		albedo.rgb = pow(albedo.rgb, vec3(1.0 + wetDarkening * 0.35)) * (1.0 - wetDarkening * 0.2);
-		smoothness = max(smoothness, wetDarkening * 0.6 + puddle * 0.35);
-	}
+        float wetDarkening = max(rainWetness * clamp(worldNormal.y * 0.3 + 0.3, 0.0, 0.6), puddle);
+        albedo.rgb = pow(albedo.rgb, vec3(1.0 + wetDarkening * 0.35)) * (1.0 - wetDarkening * 0.2);
+        smoothness = max(smoothness, wetDarkening * 0.6 + puddle * 0.35);
+    }
 	#endif
 
     #ifdef GI_LABPBR_EMISSION
@@ -201,14 +204,15 @@ void main() {
     float marker = foliage;
     float packedEmission = 0.0;
     #ifdef GI
-    vec3 emitted = opaqueEmission(albedo.rgb,emission);
+    vec3 emitted = opaqueEmission(albedo.rgb, emission);
     int sourceId = mat - 10000;
+
     if (emission > 0.0 && isInsideVoxelVolume(worldToVoxel(worldPos)) && giCalibratedSource(sourceId))
-        emitted = giSourcePixel(sourceId,getBlocklightColor(sourceId),emitted/EMISSION_STRENGTH);
+        emitted = giSourcePixel(sourceId, getBlocklightColor(sourceId), emitted / EMISSION_STRENGTH);
     packedEmission = giPackEmission(emitted);
-    marker = min(max(max(foliage,0.25*float(saplings > 0.5 || mat == 10013)),0.0625*leaves),0.99);
+    marker = min(max(max(foliage, 0.25 * float(saplings > 0.5 || mat == 10013)), 0.0625 * leaves), 0.99);
     #ifdef GI_FAR_COLOR_BLUR
-    marker = giFarSourceMarker(marker,giFarTerrainSource(sourceId,giVanillaEmission) && giVoxelBorder(worldToVoxel(worldPos)) < 32.0);
+    marker = giFarSourceMarker(marker, giFarTerrainSource(sourceId, giVanillaEmission) && giVoxelBorder(worldToVoxel(worldPos)) < 32.0);
     #endif
     #endif
     float vanillaAo = pow2(color.a);
@@ -217,8 +221,9 @@ void main() {
     #endif
     int flags = MATERIAL_TERRAIN | (leaves > 0.5 ? MATERIAL_LEAF_OR_HEAD : 0)
         | (foliage > 0.5 ? MATERIAL_FOLIAGE : 0) | (f0 > 0.0 ? MATERIAL_F0 : 0);
+
     /* RENDERTARGETS: 0,9,10,11,13 */
-    writeOpaqueMaterial(albedo,newNormal,normal,lightmap,color.a,vanillaAo,emission,smoothness,metalness,f0,subsurface,flags,marker,packedEmission,puddle,vec4(0.0));
+    writeOpaqueMaterial(albedo, newNormal, normal, lightmap, color.a, vanillaAo, emission, smoothness, metalness, f0, subsurface, flags, marker, packedEmission, puddle, vec4(0.0));
 }
 
 #endif
@@ -288,11 +293,11 @@ attribute vec4 at_midBlock;
 
 // Main //
 void main() {
-	texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
-    
-	lmCoord = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
-	lmCoord = clamp((lmCoord - 0.03125) * 1.06667, vec2(0.0), vec2(0.9333, 1.0));
-	
+    texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
+
+    lmCoord = (gl_TextureMatrix[1] * gl_MultiTexCoord1).xy;
+    lmCoord = clamp((lmCoord - 0.03125) * 1.06667, vec2(0.0), vec2(0.9333, 1.0));
+
     color = gl_Color;
 
     normal = normalize(gl_NormalMatrix * gl_Normal);
@@ -320,18 +325,18 @@ void main() {
     #endif
 
 	//Position
-	vec4 position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex;
+    vec4 position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex;
 
 	#if defined WAVING_PLANTS || defined WAVING_LEAVES
-	float istopv = gl_MultiTexCoord0.t < mc_midTexCoord.t ? 1.0 : 0.0;
-	position.xyz = getWavingBlocks(position.xyz, istopv, lmCoord.y);
+    float istopv = gl_MultiTexCoord0.t < mc_midTexCoord.t ? 1.0 : 0.0;
+    position.xyz = getWavingBlocks(position.xyz, istopv, lmCoord.y);
 	#endif
 
-	gl_Position = gl_ProjectionMatrix * gbufferModelView * position;
+    gl_Position = gl_ProjectionMatrix * gbufferModelView * position;
 
 	//TAA jittering
     #ifdef TAA
-	gl_Position.xy = TAAJitter(gl_Position.xy, gl_Position.w);
+    gl_Position.xy = TAAJitter(gl_Position.xy, gl_Position.w);
     #endif
 }
 

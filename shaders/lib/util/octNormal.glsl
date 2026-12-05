@@ -2,7 +2,9 @@
 #define SOLAS_OCT_NORMAL
 vec2 pbrOctEncode(vec3 n) {
     n /= max(dot(abs(n), vec3(1.0)), 0.000001);
+
     if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * (step(vec2(0.0), n.xy) * 2.0 - 1.0);
+
     return n.xy * 0.5 + 0.5;
 }
 

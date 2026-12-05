@@ -88,7 +88,7 @@ void main() {
     vec3 color = texture2D(colortex1, texCoord).rgb;
 
 	#if MC_VERSION >= 11200
-	sharpenFilter(color, texCoord);
+    sharpenFilter(color, texCoord);
 	#endif
 
     gl_FragColor.rgb = color;
@@ -108,8 +108,8 @@ out vec2 texCoord;
 // Main //
 void main() {
     texCoord = gl_MultiTexCoord0.xy;
-	
-	gl_Position = ftransform();
+
+    gl_Position = ftransform();
 }
 
 #endif
