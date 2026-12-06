@@ -1153,7 +1153,7 @@ void main() {
             vec4 storedGi = vec4(0.0), storedSurface = vec4(0.0), storedTag = vec4(0.0);
             bool stored = false;
 
-            if (localFactor <= 0.0 && !rawFrame && !foliage && !canopy && temporalChange < 0.08 && frameCounter > 0) {
+            if (!rawFrame && !foliage && !canopy && temporalChange < 0.08 && frameCounter > 0) {
                 float pitch = length(viewPos) * gbufferProjectionInverse[1].y * 2.0 / float(textureSize(colortex14, 0).y);
                 vec3 storeJitter = vec3(giRandom(), giRandom(), giRandom());
 
