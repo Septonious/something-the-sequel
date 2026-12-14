@@ -27,7 +27,7 @@ layout(r32ui) uniform uimage3D light_grid_img;
 #endif
 uniform vec3 cameraPosition;
 #ifdef GI_EDIT_RECOVERY
-layout(r16f) uniform image3D gi_reactive_img;
+layout(rg32f) uniform image3D gi_reactive_img;
 uniform vec3 previousCameraPosition;
 #endif
 layout(rgba32ui) uniform uimage3D quad_pool_img;
@@ -143,11 +143,11 @@ void main() {
         if (linkCell < gridCells && linkProbe == 0) {
 		#ifdef GI_EDIT_RECOVERY
         float reactive = uintBitsToFloat(linkReactive[linkLocal >> 7]);
-        imageStore(gi_reactive_img, grid, vec4(reactive));
 
 		// Surface-cache work is staggered over four (or sixteen) frames. Keep
 		// the edit signal alive in a separate, tiny ping-pong grid for that work.
         float previous = 0.0;
+        float lastEdit = 0.0;
 
         if (frameCounter > 1) {
             vec3 previousGrid = vec3(grid) + (floor(cameraPosition) - floor(previousCameraPosition)) / 16.0;
@@ -161,15 +161,24 @@ void main() {
 
                 if (any(lessThan(tap, ivec3(0))) || any(greaterThanEqual(tap, gridSize))) continue;
                 vec3 weight = mix(1.0 - blend, blend, vec3(offset));
-                float value = imageLoad(gi_reactive_img, tap + readOffset).r;
+                vec2 value = imageLoad(gi_reactive_img, tap + readOffset).rg;
+                float tapWeight = weight.x * weight.y * weight.z;
 
-                if (!isnan(value) && !isinf(value)) previous += clamp(value, 0.0, 1.0) * weight.x * weight.y * weight.z;
+                if (!isnan(value.r) && !isinf(value.r)) previous += clamp(value.r, 0.0, 1.0) * tapWeight;
+
+                // Timestamps do not decay. Max only contributing world-aligned
+                // cells; averaging stamps could make an old archive valid again.
+                // Iris resets/wraps frameCounter, so never inherit future stamps.
+                if (tapWeight > 0.0 && !isnan(value.g) && !isinf(value.g) && value.g <= float(frameCounter))
+                    lastEdit = max(lastEdit, max(value.g, 0.0));
             }
         }
 
+        if (reactive > 0.0) lastEdit = float(frameCounter);
+        imageStore(gi_reactive_img, grid, vec4(reactive, lastEdit, 0.0, 0.0));
         float recovery = max(reactive, previous * 0.97);
         ivec3 writeOffset = ivec3((1 + (frameCounter & 1)) * gridSize.x, 0, 0);
-        imageStore(gi_reactive_img, grid + writeOffset, vec4(recovery > 0.025 ? recovery : 0.0));
+        imageStore(gi_reactive_img, grid + writeOffset, vec4(recovery > 0.025 ? recovery : 0.0, lastEdit, 0.0, 0.0));
 		#endif
         }
     }

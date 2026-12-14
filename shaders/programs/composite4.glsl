@@ -21,6 +21,10 @@ uniform sampler2D depthtex1;
 uniform sampler2D colortex7;
 #ifdef GI
 uniform sampler2D colortex11;
+#ifdef GI_EDIT_RECOVERY
+uniform sampler3D giReactiveSampler;
+uniform int frameCounter;
+#endif
 #endif
 uniform sampler2D depthtex0;
 
@@ -56,6 +60,20 @@ void main() {
     #ifdef GI
     // Store current reactivity in the red channel of the existing RGBA history.
     float reactive = texelFetch(colortex11, ivec2(gl_FragCoord.xy), 0).r;
+    #ifdef GI_EDIT_RECOVERY
+    if (frameCounter < 2) reactive = 1.0;
+    else if (reactive <= 0.5 && depth > 0.56 && depth < 1.0) {
+        vec4 view = gbufferProjectionInverse * vec4(texCoord * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+        vec3 world = mat3(gbufferModelViewInverse) * (view.xyz / view.w) + gbufferModelViewInverse[3].xyz;
+        vec3 voxel = world + fract(cameraPosition) + vec3(VOXEL_VOLUME_SIZE, VOXEL_VOLUME_SIZE * 0.5, VOXEL_VOLUME_SIZE) * 0.5;
+        ivec3 size = textureSize(giReactiveSampler, 0) / ivec3(3, 1, 1);
+        ivec3 cell = ivec3(floor(voxel / 16.0));
+
+        // giLink already dilates confirmed edits over their lighting reach.
+        // One coherent coarse lookup prevents TAA from reviving removed light.
+        if (all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, size)) && texelFetch(giReactiveSampler, cell, 0).r > 0.0) reactive = 1.0;
+    }
+    #endif
     temporalHistory = TemporalAA(color, reactive, depth);
     #else
     temporalHistory = TemporalAA(color, 0.0, depth);

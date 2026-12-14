@@ -1,3 +1,3 @@
 else if (material2 == 312) {
-    smoothness = lAlbedo * 0.045;
+    smoothness = mix(0.02, 0.075, surfacePolish);
 }

@@ -2,14 +2,11 @@
 
 #ifdef FSH
 
-flat in float closedSpaceFactor;
-
 uniform sampler2D depthtex0;
 uniform sampler2D noisetex;
 uniform int isEyeInWater;
 uniform int frameCounter;
 uniform float viewWidth, viewHeight;
-uniform float frameTimeCounter;
 uniform float blindFactor;
 #if MC_VERSION >= 11900
 uniform float darknessFactor;
@@ -17,35 +14,31 @@ uniform float darknessFactor;
 uniform vec3 cameraPosition;
 uniform mat4 gbufferProjectionInverse;
 uniform mat4 gbufferModelViewInverse;
+#ifndef END
 uniform ivec2 eyeBrightnessSmooth;
-#ifdef END
-const float timeBrightness = 1.0, wetness = 0.0;
-#else
+uniform float frameTimeCounter;
 uniform float timeBrightness, wetness;
-#endif
-
 float eBS = clamp(float(eyeBrightnessSmooth.y) / 240.0, 0.0, 1.0);
-#ifdef END
-const float caveFactor = 1.0;
-#else
 float caveFactor = mix(clamp((cameraPosition.y - 56.0) / 16.0, float(sign(isEyeInWater)), 1.0), 1.0, eBS);
+#else
+const float wetness = 0.0;
 #endif
 
 #ifdef VL
+uniform vec3 fogColor;
 #ifdef END
-const float timeAngle = 0.0, shadowFade = 1.0;
+const float shadowFade = 1.0;
 #else
 uniform float timeAngle, shadowFade;
-#endif
 uniform mat4 gbufferModelView;
-uniform mat4 gbufferProjection;
+uniform vec3 skyColor;
+#endif
 uniform mat4 shadowModelView, shadowProjection;
 uniform sampler2DShadow shadowtex0;
-uniform sampler2D shadowtex1; // opaque depth: water must not extinguish sunlight
-uniform vec3 skyColor;
+uniform sampler2D shadowtex1; // opaque depth: separates water crossings from solid blockers
 
 #if defined SHADOW_COLOR && (defined VL_COLOR_SHADOWS || defined WATER_CAUSTICS)
-uniform sampler2D shadowcolor0;
+uniform sampler2D shadowcolor0; // RGB material transmission, A water-only caustic strength
 #endif
 
 #endif
@@ -59,19 +52,15 @@ uniform sampler3D fogVisibilitySampler;
 #endif
 
 #ifdef VL
+#ifdef END
+vec3 lightVec = getEndFlashViewDirection();
+#else
 const vec2 sunRotationData = vec2(cos(sunPathRotation * 0.01745329251994), -sin(sunPathRotation * 0.01745329251994));
 float fractTimeAngle = fract(timeAngle - 0.25);
 float ang = (fractTimeAngle + (cos(fractTimeAngle * 3.14159265358979) * -0.5 + 0.5 - fractTimeAngle) / 3.0) * 6.28318530717959;
-#ifdef END
-vec3 sunVec = normalize(mat3(gbufferModelView) * endLightDirection);
-#else
 vec3 sunVec = normalize((gbufferModelView * vec4(vec3(-sin(ang), cos(ang) * sunRotationData) * 2000.0, 1.0)).xyz);
-#endif
 vec3 upVec = normalize(gbufferModelView[1].xyz);
 float sunVisibility = clamp((dot(sunVec, upVec) + 0.15) * 3.0, 0.0, 1.0);
-#ifdef END
-vec3 lightVec = sunVec;
-#else
 vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.0);
 #endif
 #endif
@@ -82,6 +71,7 @@ vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.
 
 #ifdef VL
 #include "/lib/color/lightColor.glsl"
+#include "/lib/water/waterFog.glsl"
 #if defined VC_SHADOWS && defined VOLUMETRIC_CLOUDS
 #include "/lib/lighting/cloudShadows.glsl"
 #endif
@@ -116,48 +106,8 @@ void main() {
 
 #ifdef VSH
 
-flat out float closedSpaceFactor;
-
-uniform sampler2D depthtex0;
-uniform int isEyeInWater;
-uniform float far, near;
-uniform vec3 cameraPosition;
-uniform ivec2 eyeBrightnessSmooth;
-
-float eBS = clamp(float(eyeBrightnessSmooth.y) / 240.0, 0.0, 1.0);
-#ifdef END
-const float caveFactor = 1.0;
-#else
-float caveFactor = mix(clamp((cameraPosition.y - 56.0) / 16.0, float(sign(isEyeInWater)), 1.0), 1.0, eBS);
-#endif
-
-//Five fixed screen-space probes detect a roof or nearby walls without
-//changing the fog multiplier at individual sky/geometry pixel boundaries.
-float getEnclosedDepth(vec2 uv) {
-    float depth = texture2D(depthtex0, uv).r;
-    float linearDepth = near * far / max(far - depth * (far - near), 0.0001);
-
-    return 1.0 - smoothstep(12.0, 72.0, linearDepth);
-}
-
-float getClosedSpaceFactor() {
-    float depthEnclosure = getEnclosedDepth(vec2(0.50, 0.78)) * 0.30;
-          depthEnclosure += getEnclosedDepth(vec2(0.25, 0.63)) * 0.19;
-          depthEnclosure += getEnclosedDepth(vec2(0.75, 0.63)) * 0.19;
-          depthEnclosure += getEnclosedDepth(vec2(0.32, 0.40)) * 0.16;
-          depthEnclosure += getEnclosedDepth(vec2(0.68, 0.40)) * 0.16;
-
-    float skyOcclusion = 1.0 - smoothstep(0.25, 0.85, eBS);
-    float roofEnclosure = smoothstep(0.30, 0.75, depthEnclosure) * (0.25 + 0.75 * skyOcclusion);
-    float caveEnclosure = (1.0 - caveFactor) * (0.50 + 0.50 * skyOcclusion);
-    float ambientEnclosure = skyOcclusion * 0.35;
-    return clamp(max(max(roofEnclosure, caveEnclosure), ambientEnclosure), 0.0, 1.0);
-}
-
 void main() {
     gl_Position = ftransform();
-
-    closedSpaceFactor = getClosedSpaceFactor();
 }
 
 #endif

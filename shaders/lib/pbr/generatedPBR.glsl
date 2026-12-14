@@ -1,19 +1,19 @@
 #include "/lib/pbr/vanillaEmission.glsl"
+#include "/lib/pbr/generatedSurface.glsl"
 #if defined GBUFFERS_TERRAIN || defined VOXY_OPAQUE
 void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout vec2 lightmap, in float NoU, inout float emission, inout float smoothness2, inout float metalness, inout float subsurface, in int mat) {
     int material = max(mat - 10000, 0);
     int material2 = max(mat - 20000, 0);
     float lAlbedo = clamp(length(albedo.rgb), 0.0, 1.0);
-    vec3 albedo3 = pow3(albedo.rgb);
-    float lAlbedo3 = clamp(length(albedo3), 0.0, 1.0);
     float smoothness = 0.0;
+    float surfacePolish = generatedTextureResponse(albedo.rgb);
 
     // Base reflectance for all materials
     #ifdef GENERATED_SPECULAR_ON_ALL_BLOCKS
-    smoothness += 0.03 * lAlbedo * (1.0 - float(subsurface > 0.0));
+    smoothness += mix(0.01, 0.045, surfacePolish) * (1.0 - float(subsurface > 0.0));
     #endif
 
-    if ((material >= 3 && material <= 150) || (material >= 305 && material <= 312) || (material2 >= 298 && material2 <= 324)) {
+    if ((material >= 3 && material <= 150) || (material >= 305 && material <= 312) || (material2 >= 298 && material2 <= 326)) {
     #include "/lib/pbr/blocks/amethyst_block.glsl"
     #include "/lib/pbr/blocks/amethyst.glsl"
     #include "/lib/pbr/blocks/anvil.glsl"
@@ -149,7 +149,7 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
     #endif
 
     #ifdef GENERATED_SPECULAR
-    metalness = clamp(smoothness, 0.0, 1.0);
+    metalness = clamp(metalness, 0.0, 1.0);
     #else
     smoothness = 0.0;
     metalness = 0.0;
@@ -197,7 +197,7 @@ void generateIPBR(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, inout ve
     #include "/lib/pbr/items/torch_lantern.glsl"
 
     #ifdef GENERATED_SPECULAR
-    metalness = clamp(smoothness, 0.0, 1.0);
+    metalness = clamp(metalness, 0.0, 1.0);
     #else
     smoothness = 0.0;
     metalness = 0.0;

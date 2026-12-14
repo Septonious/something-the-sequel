@@ -64,18 +64,21 @@ const uint giDenseCells = 64u / uint(giDenseLanes);
 
 uniform mat4 shadowProjection;
 uniform mat4 shadowModelView;
+#ifdef END
+uniform mat4 gbufferModelViewInverse;
+#endif
 
 const vec2 sunRotationData = vec2(cos(sunPathRotation * 0.01745329251994), -sin(sunPathRotation * 0.01745329251994));
 float fractTimeAngle = fract(timeAngle - 0.25);
 float ang = (fractTimeAngle + (cos(fractTimeAngle * 3.14159265358979) * -0.5 + 0.5 - fractTimeAngle) / 3.0) * 6.28318530717959;
 #ifdef END
-const vec3 sunDirection = endLightDirection;
+vec3 sunDirection = mat3(gbufferModelViewInverse) * getEndFlashViewDirection();
 #else
 vec3 sunDirection = normalize(vec3(-sin(ang), cos(ang) * sunRotationData));
 #endif
 float sunVisibility = clamp((sunDirection.y + 0.15) * 3.0, 0.0, 1.0);
 #ifdef END
-const vec3 lightDirection = endLightDirection;
+vec3 lightDirection = sunDirection;
 #else
 vec3 lightDirection = sunDirection * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.0);
 #endif
@@ -110,6 +113,7 @@ float giCacheEditConfidence(vec3 position) {
 
 #ifdef GI_CACHE_TRACE
 #include "/lib/vx/giWanted.glsl"
+bool giCacheEvent = false;
 #endif
 
 vec4 giCacheFetch(ivec3 cell) {
@@ -123,7 +127,17 @@ vec4 giCacheFetch(ivec3 cell) {
     // Read the completed phase bank, never a bank being traced in this dispatch.
     return texelFetch(giCacheSampler, giCacheAddressAt(cell, frameCounter - 1), 0);
     #else
-    return texelFetch(giCacheSampler, giCacheAddressAt(previousCell, frameCounter - 1), 0);
+    vec4 cache = texelFetch(giCacheSampler, giCacheAddressAt(previousCell, frameCounter - 1), 0);
+    #ifdef GI_EDIT_RECOVERY
+    // Non-ring recursive reads still address the previous-frame bank. Remove
+    // edited RGB there as well as in this frame's copied destination bank.
+    ivec3 gridSize = textureSize(giReactiveSampler, 0) / ivec3(3, 1, 1);
+    ivec3 grid = clamp(cell >> 4, ivec3(0), gridSize - 1);
+
+    if (texelFetch(giReactiveSampler, grid, 0).r > 0.08) cache.rgb = vec3(0.0);
+    #endif
+
+    return cache;
     #endif
 }
 
@@ -207,15 +221,11 @@ bool giCacheDense(ivec3 pos) {
 }
 
 int giNthFace(uint faces, int n) {
-    for (int i = 0; i < 6; i++) {
-        if ((faces & (1u << uint(i))) == 0u) continue;
+    faces &= 63u;
 
-        if (n == 0) return i;
+    for (int i = 0; i < n && faces != 0u; i++) faces &= faces - 1u;
 
-        n--;
-    }
-
-    return 0;
+    return n < 0 ? 0 : max(findLSB(faces), 0);
 }
 
 vec4 giCacheRead(ivec3 pos) {
@@ -224,6 +234,12 @@ vec4 giCacheRead(ivec3 pos) {
     if (any(isnan(cache)) || any(isinf(cache))) cache = vec4(0.0, 0.0, 0.0, -1.0);
 
     cache = clamp(cache, vec4(0.0, 0.0, 0.0, -1.0), vec4(64.0, 64.0, 64.0, 1.0));
+
+    #if defined GI_EDIT_RECOVERY && defined GI_CACHE_TRACE
+    // Do not rely on a sampler seeing an imageStore from this same dispatch.
+    // The scheduler already fetched the shared edit region for these cells.
+    if (giCacheEvent) cache.rgb = vec3(0.0);
+    #endif
 
     return cache;
 }
@@ -472,26 +488,46 @@ void main() {
     giLoadCacheBricks();
     #endif
     ivec3 base = ivec3(gl_GlobalInvocationID);
+    ivec3 first = ivec3(base.x * 4, base.yz);
+    bool edited = false;
+    #ifdef GI_EDIT_RECOVERY
+    // All four x cells belong to the same aligned 16^3 edit region. Retire
+    // both history banks once on the event, including cells not traced today.
+    ivec3 editGrid = clamp(first >> 4, ivec3(0), textureSize(giReactiveSampler, 0) / ivec3(3, 1, 1) - 1);
+    edited = texelFetch(giReactiveSampler, editGrid, 0).r > 0.08;
+    #endif
+    giCacheEvent = edited;
     #ifdef GI_CACHE_RING_ACTIVE
     ivec3 shift = ivec3(floor(cameraPosition) - floor(previousCameraPosition));
-    ivec3 first = ivec3(base.x * 4, base.yz);
     int phase = (- (giCachePhase(giCacheSlot(first)) + frameCounter)) & 3;
+    bool resetHistory = frameCounter <= 1;
 
     // Invalidate both banks on newly exposed world cells. Only the scheduler
     // owns these slots; no tracing runs until this dispatch has completed.
-    if (frameCounter <= 1 || shift != ivec3(0)) {
+    // A real source/occluder edit retires RGB immediately. Keep its measured
+    // sky visibility so removing one lamp does not also clear ambient light.
+    if (resetHistory || shift != ivec3(0) || edited) {
         for (int i = 0; i < 4; ++i) {
             ivec3 p = first + ivec3(i, 0, 0);
             ivec3 old = p + shift;
 
-            if (frameCounter <= 1 || !isInsideVoxelVolume(vec3(old))) {
+            bool exposed = resetHistory || !isInsideVoxelVolume(vec3(old));
+
+            if (exposed || edited) {
+                vec4 retired = vec4(0.0, 0.0, 0.0, -1.0);
+
+                if (!exposed) {
+                    float sky = texelFetch(giCacheSampler, giCacheAddressAt(p, frameCounter - 1), 0).a;
+
+                    if (!isnan(sky) && !isinf(sky)) retired.a = clamp(sky, -1.0, 1.0);
+                }
                 // Active cells write their current bank later in this dispatch
                 // or in the ray dispatch. Avoid two stores to that address.
                 if (i != phase) {
-                    imageStore(gi_cache_img, giCacheAddressAt(p, frameCounter), vec4(0.0, 0.0, 0.0, -1.0));
-                    imageStore(gi_cache_img, giCacheAddressAt(p, frameCounter + 4), vec4(0.0, 0.0, 0.0, -1.0));
+                    imageStore(gi_cache_img, giCacheAddressAt(p, frameCounter), retired);
+                    imageStore(gi_cache_img, giCacheAddressAt(p, frameCounter + 4), retired);
                 } else {
-                    imageStore(gi_cache_img, giCacheAddressAt(p, frameCounter - 1), vec4(0.0, 0.0, 0.0, -1.0));
+                    imageStore(gi_cache_img, giCacheAddressAt(p, frameCounter - 1), retired);
                 }
             }
         }

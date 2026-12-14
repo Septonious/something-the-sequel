@@ -21,7 +21,7 @@ vec3 giSourceReference(int id) {
 }
 
 bool giCalibratedSource(int id) {
-    return giSourceReference(id).r > 0.0;
+    return id == 80 || giSourceReference(id).r > 0.0;
 }
 
 float giSourceGain(int id) {
@@ -29,10 +29,21 @@ float giSourceGain(int id) {
 }
 
 vec3 giSourceMean(int id, vec3 configured) {
-    return configured * (FLOODFILL_BRIGHTNESS * giSourceGain(id));
+    // Apply chorus excitation on read, keeping the emitter grid stable during
+    // the pulse instead of marking every flower as an edited block each frame.
+    float flash = id == 80 ? chorusFlashBoost() : 1.0;
+    return configured * (FLOODFILL_BRIGHTNESS * giSourceGain(id) * flash);
 }
 
 vec3 giSourcePixel(int id, vec3 configured, vec3 raw) {
+    if (id == 80) {
+        // Keep the per-texel bright-center mask and its texture variations,
+        // but never tint the emitted light with the flower's purple shell.
+        float center = dot(max(raw, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722)) / 0.125;
+        // The visible emission mask already contains chorusFlashBoost().
+        // Do not multiply it twice when encoding the same source for GI.
+        return configured * FLOODFILL_BRIGHTNESS * clamp(center, 0.0, 2.0 * chorusFlashBoost());
+    }
     vec3 reference = giSourceReference(id);
 
     if (reference.r <= 0.0) return raw * EMISSION_STRENGTH;

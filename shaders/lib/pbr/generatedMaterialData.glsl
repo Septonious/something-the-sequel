@@ -10,13 +10,14 @@ vec3 pbrFresnel(vec3 f0, vec3 normal, vec3 viewPos) {
     return mix(f0, vec3(1.0), pow5(clamp(1.0 + dot(normal, normalize(viewPos)), 0.0, 1.0)));
 }
 
-// Smoothness selects the lobe width; F0 controls its energy. Very matte
-// generated materials use only the analytic highlight, not expensive world rays.
+// Smoothness is one minus perceptual roughness; the GGX alpha is its square.
+// Generated matte materials retain a restrained environment lobe. Authored
+// LabPBR materials keep their existing override behavior and conductor response.
 float pbrLobe(float smoothness, bool metal) {
     #ifdef LABPBR_SPECULAR
     return metal ? 1.0 : smoothstep(0.34, 0.37, smoothness);
     #else
-    return smoothstep(0.10, 0.35, smoothness);
+    return metal ? mix(0.35, 1.0, smoothstep(0.14, 0.60, smoothness)) : smoothstep(0.10, 0.55, smoothness);
     #endif
 }
 
@@ -26,6 +27,42 @@ vec3 pbrReflectionWeight(vec3 f0, vec3 normal, vec3 viewPos, float smoothness, b
     float bias = min(r.x * r.x, exp2(-9.28 * NoV)) * r.x + r.y;
     vec2 scale = vec2(-1.04, 1.04) * bias + r.zw;
     return clamp((f0 * scale.x + scale.y) * pbrLobe(smoothness, metal) * SPECULAR_STRENGTH, 0.0, 1.0);
+}
+
+// A visible-normal GGX sample has BRDF/pdf = Fresnel(V.H) * G1(L).
+// Divide this response by pbrReflectionWeight only when storing demodulated
+// radiance; the resolve multiplies it back once. Ignoring visibility turns
+// below-horizon samples into extra mirror energy; applying it on top of the
+// integrated split-sum weight instead would count masking twice.
+vec3 pbrSampleResponse(vec3 f0, vec3 incident, vec3 direction, float visibility, float smoothness, bool metal) {
+    float voH = sqrt(clamp(0.5 - 0.5 * dot(incident, direction), 0.0, 1.0));
+    vec3 fresnel = mix(f0, vec3(1.0), pow5(1.0 - voH));
+    return clamp(fresnel * visibility * pbrLobe(smoothness, metal) * SPECULAR_STRENGTH, 0.0, 1.0);
+}
+
+// Independently scrambled low-discrepancy sequences avoid the old Bayer
+// checkerboard becoming visible when only one staggered ray is evaluated.
+vec2 pbrSampleNoise(ivec2 pixel, int sampleIndex) {
+    uvec2 h = uvec2(pixel) * uvec2(1597334677u, 3812015801u);
+    uint seed = h.x ^ h.y ^ 0x9e3779b9u;
+    seed ^= seed >> 16u;
+    seed *= 2246822519u;
+    seed ^= seed >> 13u;
+    uvec2 bits = uvec2(seed, seed ^ 0x68bc21ebu) * uvec2(3266489917u, 668265263u);
+    bits ^= bits >> 16u;
+    vec2 shift = vec2(bits & 0x00ffffffu) * (1.0 / 16777216.0);
+    return fract(shift + vec2(0.7548776662, 0.5698402910) * float(sampleIndex & 4095));
+}
+
+// Blue-noise spatial proposals make a compact reconstruction neighborhood
+// cover the lobe more evenly than independent white-noise pixels. Keep the
+// two-argument hash for stable kernel orientation and non-textured callers.
+vec2 pbrSampleNoise(ivec2 pixel, int sampleIndex, sampler2D noiseTexture) {
+    ivec2 size = textureSize(noiseTexture, 0);
+    ivec2 a = ivec2(mod(vec2(pixel), vec2(size)));
+    ivec2 b = ivec2(mod(vec2(pixel.yx + ivec2(173, 79)), vec2(size)));
+    vec2 shift = vec2(texelFetch(noiseTexture, a, 0).b, texelFetch(noiseTexture, b, 0).b);
+    return fract(shift + vec2(0.7548776662, 0.5698402910) * float(sampleIndex & 4095));
 }
 
 vec4 pbrEncode(vec3 normal, float smoothness, float sky, vec3 f0, float puddle, bool terrain, bool metal) {
@@ -107,8 +144,23 @@ vec3 pbrReflectionDirection(vec3 incident, vec3 shading, vec3 geometry) {
     return normalize(direction);
 }
 
-// GGX visible-normal sampling in the shading frame. A fixed quadrature
-// avoids adding a second noisy temporal estimator to the diffuse denoiser.
+// Density of the reflected visible-normal GGX proposal. This is separate
+// from its Fresnel/visibility response so another proposal can share one ray
+// with the correct mixture weight instead of adding specular light twice.
+float pbrRoughPdf(vec3 incident, vec3 normal, vec3 direction, float smoothness) {
+    float noV = max(-dot(normal, incident), 0.001);
+    vec3 halfVector = direction - incident;
+    float halfLength2 = dot(halfVector, halfVector);
+    if (halfLength2 < 0.000001 || dot(normal, direction) <= 0.001) return 0.0;
+    float noH = max(dot(normal, halfVector) * inversesqrt(halfLength2), 0.0);
+    float alpha2 = pow2(max(pow2(1.0 - smoothness), 0.002));
+    float denominator = 1.0 - noH * noH * (1.0 - alpha2);
+    float distribution = alpha2 / (3.14159265359 * denominator * denominator);
+    return distribution / (2.0 * (noV + sqrt(alpha2 + (1.0 - alpha2) * noV * noV)));
+}
+
+// GGX visible-normal sampling in the shading frame. The complete unit disk
+// is required; truncating it narrows rough lobes and introduces mirror bias.
 vec3 pbrRoughDirection(vec3 incident, vec3 normal, vec3 geometry, float smoothness, vec2 u, out float visibility) {
     vec3 mirror = pbrReflectionDirection(incident, normal, geometry);
     float alpha = max(pow2(1.0 - smoothness), 0.002);

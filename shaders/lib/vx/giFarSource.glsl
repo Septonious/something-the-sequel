@@ -11,10 +11,12 @@ bool giFarVanillaSource(float marker) {
     return (uint(marker * 65535.0 + 0.5) & 3u) == 2u;
 }
 
-// IDs containing only mapped vanilla emitting states. They also cover
-// renderers that advertise the emission attribute but return zero for them.
+// Known vanilla emitting states and always-on light materials. The latter
+// must still seed the far field when a renderer advertises the attribute but
+// reports zero. Switchable mixed groups keep their real zero below.
 bool giFarKnownVanillaSource(int id) {
-    return id == 3 || id == 13 || id == 15 || id == 16 || id == 42 || id == 60 ||
+    return id == 3 || (id >= 7 && id <= 9) || id == 11 || id == 12 ||
+           id == 13 || id == 15 || id == 16 || id == 42 || id == 60 ||
            id == 83 || id == 84 || (id >= 95 && id <= 102) ||
            (id >= 105 && id <= 107) || id == 109 ||
            (id >= 125 && id <= 150);
@@ -29,10 +31,17 @@ bool giFarMappedVanillaSource(int id) {
 }
 
 bool giFarTerrainSource(int id, float blockEmission) {
+    // Iris' reconstructed terrain attribute contains integer light levels
+    // 0..15. Generic draws can instead carry -1 or a missing vec4's W=127.
+    // Accepting every positive value makes that default seed all terrain.
+    bool validEmission = !isnan(blockEmission) && !isinf(blockEmission)
+                      && blockEmission >= 0.0 && blockEmission <= 15.01
+                      && abs(blockEmission - floor(blockEmission + 0.5)) < 0.01;
+    bool emits = validEmission && blockEmission > 0.5;
 #if defined IRIS_FEATURE_BLOCK_EMISSION_ATTRIBUTE && !defined GI_FAR_MAPPED_SOURCES
-    return blockEmission > 0.0 || giFarKnownVanillaSource(id);
+    return emits || (validEmission ? giFarKnownVanillaSource(id) : giFarMappedVanillaSource(id));
 #else
-    return blockEmission > 0.0 || giFarMappedVanillaSource(id);
+    return emits || giFarMappedVanillaSource(id);
 #endif
 }
 #endif

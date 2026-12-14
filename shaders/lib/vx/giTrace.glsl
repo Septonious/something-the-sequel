@@ -8,6 +8,13 @@ float giTraceLimit = float(giTraceSteps);
 uint giSeed = 0u;
 float giHitBlockLuminance = 0.0;
 vec3 giHitEmission = vec3(0.0);
+#if defined END && !defined GENERATED_REFLECTION_TRACE
+// The persistent diffuse estimator never stores the flash envelope. Gather
+// accumulates this normalized first-bounce response separately and applies the
+// current pulse at display time; the irradiance cache keeps static light only.
+#define GI_SEPARATE_END_FLASH
+vec3 giHitFlashRadiance = vec3(0.0);
+#endif
 bool giHitLamp = false;
 vec3 giPassLight = vec3(0.0);
 vec3 giPassTint = vec3(1.0);
@@ -78,6 +85,9 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
     giHitOwner = cell;
     giPassLight = vec3(0.0);
     giPassTint = vec3(1.0);
+    #ifdef GI_SEPARATE_END_FLASH
+    giHitFlashRadiance = vec3(0.0);
+    #endif
 
     vec3 local = vec3(0.0);
     int i = 0;
@@ -598,6 +608,8 @@ float giReflectionEmission(int id, vec3 albedo) {
 
     if (id == 3) return float(l > 0.99) * 0.25;
 
+    if (id == 80) return l * float(c.r - c.b > 0.0 && c.g > 0.4) * 0.125 * chorusFlashBoost();
+
     if (id >= 90 && id <= 94) return pow8(l) * 0.0125;
 
     // Unknown emissive texture: a conservative bright-texel mask, not the
@@ -634,7 +646,12 @@ vec3 giSurfaceRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, 
     float sunFacing = clamp(dot(faceNormal, lightDirection) * 1.01 - 0.01, 0.0, 1.0);
     float sunLight = 0.0;
 
-    if (sunFacing > 0.0 && shadowFade > 0.0) {
+    #if !defined END || (!defined GI_CACHE_TRACE && !defined GI_CACHE_SURFACE)
+    if (sunFacing > 0.0 && shadowFade > 0.0
+        #ifdef END
+        && getEndFlashStrength() > 0.0
+        #endif
+        ) {
         vec3 hitWorld = voxelToWorld(hitPos);
         vec3 shadowClip = projMAD(shadowProjection, mat3(shadowModelView) * hitWorld + shadowModelView[3].xyz);
         vec3 shadowPos = ToShadow(hitWorld + faceNormal * (2.0 * shadowDistance / float(shadowMapResolution) * (length(shadowClip.xy) * shadowMapBias + (1.0 - shadowMapBias))));
@@ -653,6 +670,7 @@ vec3 giSurfaceRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, 
         if (sunLight > 0.0) sunLight *= getCloudShadow(hitWorld + cameraPosition, lightDirection);
 		#endif
     }
+    #endif
 
     float vanillaDiffuse = (0.25 * faceNormal.y + 0.75) + (0.667 - abs(faceNormal.x)) * (1.0 - abs(faceNormal.y)) * 0.15;
           vanillaDiffuse *= vanillaDiffuse;
@@ -664,25 +682,44 @@ vec3 giSurfaceRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, 
 	#ifdef GENERATED_REFLECTION_TRACE
     vec3 hitView = mat3(gbufferModelView) * voxelToWorld(hitPos) + gbufferModelView[3].xyz;
     float ambientWeight = vanillaDiffuse * skyLight;
+    #ifdef END
+    vec3 ambient = cached.a < 0.0 ? vec3(0.0) : giAmbientDelta(cached, ambientWeight, 1.0, hitView) + ambientCol * ambientWeight;
+    #else
     vec3 bounce = cached.a < 0.0 ? vec3(0.0) : cached.rgb * GI_STRENGTH;
     vec3 ambient = cached.a < 0.0 ? vec3(0.0) : giAmbientDelta(cached, ambientWeight, 1.0, hitView) + ambientCol * (1.0 - clamp(dot(normalize(hitView), lightVec), 0.0, 1.0) * 0.5) * ambientWeight;
+    #endif
     #else
     #if defined GI_CACHE_SURFACE && defined GI_EDIT_RECOVERY
     cached.rgb *= giCacheBounceScale;
     #endif
+    #ifdef END
+    // Do not turn the base visibility ambient into an emitter on every End
+    // surface. Recursive energy comes only from lamps and real light bounces.
+    vec3 ambient = cached.a < 0.0 ? vec3(0.0) : cached.rgb * GI_MULTI_BOUNCE;
+    #else
     vec3 ambient = cached.a < 0.0 ? vec3(0.0) : ambientCol * cached.a * clamp(skyLight * 8.0, 0.0, 1.0) + cached.rgb * GI_MULTI_BOUNCE;
+    #endif
     #endif
 	#ifdef GENERATED_REFLECTION_TRACE
     float emission = giReflectionTextureValid && maxOf(blockLight) > 0.0 ? giReflectionEmission(int(floodfill.a + 0.5) + 1, albedo) : 0.0;
-    vec3 lighting = vanillaDiffuse * (lightCol * (0.15 + skyLight * 0.85) * sunBounce * sunLight + minLightCol * (1.0 - skyLight)) + ambient * (1.0 - sunLight) + bounce * sunLight;
     #ifdef END
-    // Match the visible surface floor in reflections, without injecting it into GI.
-    lighting += vanillaDiffuse * endMinLightCol;
+    // The flash adds directional light; ambient and cached bounce remain present.
+    // Match the visible floor without feeding it back into the irradiance cache.
+    vec3 lighting = ambient + vanillaDiffuse * (lightCol * sunBounce * sunLight + endMinLightCol);
+    #else
+    vec3 lighting = vanillaDiffuse * (lightCol * (0.15 + skyLight * 0.85) * sunBounce * sunLight + minLightCol * (1.0 - skyLight)) + ambient * (1.0 - sunLight) + bounce * sunLight;
     #endif
+    #else
+    #ifdef END
+    vec3 lighting = ambient + blockLight;
     #else
     vec3 lighting = mix(ambient, lightCol * (0.15 + skyLight * 0.85) * sunBounce, sunLight) + blockLight;
     #endif
+    #endif
     vec3 surface = albedo * vanillaDiffuse;
+    #if defined GI_SEPARATE_END_FLASH && !defined GI_CACHE_TRACE && !defined GI_CACHE_SURFACE
+    giHitFlashRadiance = surface * (endFlashCol * (0.25 * sunBounce * sunLight)) * giPassTint;
+    #endif
 
     int sourceId = int(floodfill.a + 0.5) + 1;
     vec3 source = surface * blockLight;
@@ -697,11 +734,11 @@ vec3 giSurfaceRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, 
     #ifndef GENERATED_REFLECTION_TRACE
     // In a sealed dark cell, recursive cached radiance is predominantly block
     // light, not sky. Track it separately from the directly emissive hit.
-    vec3 bouncedBlock = cached.a < 0.0 ? vec3(0.0) : surface * cached.rgb * GI_MULTI_BOUNCE * giPassTint * (1.0 - sunLight) *
+    vec3 bouncedBlock = cached.a < 0.0 ? vec3(0.0) : surface * cached.rgb * GI_MULTI_BOUNCE * giPassTint *
     #ifdef END
     (1.0 - clamp(cached.a, 0.0, 1.0));
     #else
-    (1.0 - smoothstep(0.0, 0.27, skyLight));
+    (1.0 - sunLight) * (1.0 - smoothstep(0.0, 0.27, skyLight));
     #endif
     giHitBlockLuminance += dot(bouncedBlock, vec3(0.2126, 0.7152, 0.0722));
     #endif

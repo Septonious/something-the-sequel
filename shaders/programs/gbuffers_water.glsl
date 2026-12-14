@@ -57,7 +57,7 @@ uniform sampler2D colortex5, colortex6;
 #ifdef GI
 uniform sampler2D colortex14;
 
-#ifdef GI_REUSE
+#if defined GI_REUSE || defined END
 uniform sampler2D giFarSampler;
 #endif
 #endif
@@ -105,6 +105,7 @@ uniform sampler2D shadowtex1;
 
 #ifdef GI
 #include "/lib/vx/giApply.glsl"
+#include "/lib/vx/giFlashHistory.glsl"
 #endif
 
 #ifdef OVERWORLD
@@ -192,6 +193,10 @@ void main() {
     float water = float(mat == 10001);
     float glass = float(mat >= 10201 && mat <= 10216);
     float emission = portal * lAlbedo * lAlbedo * 2.0;
+    #ifndef VANILLA_WATER
+    vec3 waterBackground = vec3(0.0);
+    vec3 waterTransmittance = vec3(1.0);
+    #endif
 
 	//Water Normals
     float fresnel = clamp(1.0 + dot(normalize(normal), nViewPos), 0.0, 1.0);
@@ -216,19 +221,39 @@ void main() {
 
     if (water < 0.5 && giFade > 0.0) {
 
+        #if defined GI_REUSE || defined END
         #ifdef GI_REUSE
         ivec2 giShownSize = textureSize(giFarSampler, 0) / ivec2(4, 3);
         ivec2 giShownAtlasOffset = giShownSize * ivec2(3, 2);
+        #else
+        ivec2 giShownSize = textureSize(colortex14, 0);
+        #endif
         vec2 giShownPos = screenPos.xy * vec2(giShownSize) - 0.5;
         ivec2 giShownBase = ivec2(floor(giShownPos));
         vec2 giShownBlend = giShownPos - vec2(giShownBase);
         vec4 gi = vec4(0.0);
+        #ifdef END
+        float giFlashStrength = getEndFlashStrength();
+        #endif
 
         for (int i = 0; i < 4; i++) {
             ivec2 giShownOffset = ivec2(i & 1, i >> 1);
             vec2 giShownWeight = mix(1.0 - giShownBlend, giShownBlend, vec2(giShownOffset));
+            ivec2 giPixel = clamp(giShownBase + giShownOffset, ivec2(0), giShownSize - 1);
+            float giWeight = giShownWeight.x * giShownWeight.y;
 
-            gi += texelFetch(giFarSampler, clamp(giShownBase + giShownOffset, ivec2(0), giShownSize - 1) + giShownAtlasOffset, 0) * (giShownWeight.x * giShownWeight.y);
+            #ifdef GI_REUSE
+            gi += texelFetch(giFarSampler, giPixel + giShownAtlasOffset, 0) * giWeight;
+            #else
+            gi += texelFetch(colortex14, giPixel, 0) * giWeight;
+            #endif
+            #ifdef END
+            if (giFlashStrength > 0.0) {
+                vec4 flash = texelFetch(giFarSampler, giFlashDisplayAddress(giPixel, giShownSize, frameCounter), 0);
+
+                if (flash.a > 0.0 && !any(isnan(flash)) && !any(isinf(flash))) gi.rgb += flash.rgb * (giFlashStrength * giWeight);
+            }
+            #endif
         }
         #else
         vec4 gi = texture2D(colortex14, screenPos.xy);
@@ -253,25 +278,30 @@ void main() {
         albedo.rgb *= albedoTexture.rgb;
         albedo.a = WATER_A;
 		#else
-		//Water Light Absorption & Scattering
-        vec4 waterFog = vec4(0.0);
+        ivec2 waterPixel = ivec2(gl_FragCoord.xy);
+        float oDepth = texelFetch(depthtex1, waterPixel, 0).r;
+        vec3 oViewPos = ToNDC(vec3(screenPos.xy, oDepth));
+        waterBackground = max(texelFetch(gaux1, waterPixel, 0).rgb, vec3(0.0));
 
-        float oDepth = texture2D(depthtex1, screenPos.xy).r;
-        vec3 oScreenPos = vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), oDepth);
-        vec3 oViewPos = ToNDC(oScreenPos);
+        vec3 waterIllumination = getWaterAmbientLight(lightmap);
+        #if defined OVERWORLD
+        vec3 waterVisibility = clamp(shadow / max(clamp(NoL * 1.01 - 0.01, 0.0, 1.0), 0.01), 0.0, 1.35);
+        waterIllumination += getWaterDirectionalLight(lightCol, dot(nViewPos, lightVec))
+                           * waterVisibility * (shadowFade * (1.0 - wetness * 0.5))
+                           * getWaterDirectionalTimeResponse(sunVisibility, timeBrightness);
+        #elif defined END
+        vec3 waterVisibility = clamp(shadow / max(clamp(NoL * 1.01 - 0.01, 0.0, 1.0), 0.01), 0.0, 1.35);
+        waterIllumination += getWaterDirectionalLight(lightCol, dot(nViewPos, lightVec)) * waterVisibility;
+        #endif
 
-        vec3 colorMult = vec3(1.0);
-        waterFog = getWaterFog(colorMult, viewPos - oViewPos);
-
-		// A water surface is not an emissive blue layer. Keep its scattering
-        // source bounded in linear space before the existing gamma conversion.
-        float waterAmbient = 0.10 + lightmap.y * lightmap.y * (0.08 + 0.42 * timeBrightness);
-        albedo.rgb = pow(max(waterFog.rgb * waterAmbient, vec3(0.0)), vec3(1.0 / 2.2));
-
-        // Ordinary alpha blending cannot transmit RGB independently. Approximate
-        // extinction by luminance; the underwater composite uses full RGB.
-        float transmission = dot(colorMult, vec3(0.2126, 0.7152, 0.0722)) * (1.0 - waterFog.a);
-        albedo.a = clamp(1.0 - transmission, 0.02, 0.98) * min(2.0 * WATER_A, 1.0);
+        // From below the surface, composite resolves the camera-to-surface
+        // water segment. The segment on the far side is air, not more water.
+        float waterDepth = isEyeInWater == 1 ? 0.0 : length(oViewPos - viewPos);
+        WaterOptics optics = getWaterOptics(waterDepth, getWaterTint(color.rgb), waterIllumination);
+        waterTransmittance = optics.transmittance;
+        vec3 transmitted = pow(waterBackground, vec3(2.2)) * waterTransmittance + optics.scattering;
+        albedo.rgb = pow(max(transmitted, vec3(0.0)), vec3(1.0 / 2.2));
+        albedo.a = 1.0;
 		#endif
     } else if (portal > 0.5) {
         vec2 noisePos = worldPos.xy + cameraPosition.xy;
@@ -301,7 +331,12 @@ void main() {
             refraction = vec2(0.0);
         }
 
-        getReflection(albedo, worldPos, viewPos, nViewPos, newNormal, reflectionWeight, lightmap.y);
+        #ifndef VANILLA_WATER
+        getReflection(albedo, worldPos, viewPos, nViewPos, newNormal, reflectionWeight, lightmap.y, water > 0.5);
+        if (water > 0.5) waterTransmittance *= 1.0 - fresnel;
+        #else
+        getReflection(albedo, worldPos, viewPos, nViewPos, newNormal, reflectionWeight, lightmap.y, false);
+        #endif
         albedo.a = mix(albedo.a, 1.0, fresnel);
     }
 	#endif
@@ -327,6 +362,12 @@ void main() {
         albedo.rgb += specularHighlight * mix(0.6, 1.0, clamp(albedo.a, 0.0, 1.0));
     }
 	#endif
+
+    #ifndef VANILLA_WATER
+    if (water > 0.5 && isEyeInWater != 1) {
+        albedo = getWaterBlendLayer(albedo.rgb, waterBackground, waterTransmittance);
+    }
+    #endif
 
     //Fog
     Fog(albedo.rgb, viewPos, atmosphereColor, 0.0);

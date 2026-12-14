@@ -1,3 +1,3 @@
 else if (material2 == 305) { //Endstone
-    smoothness = lAlbedo * lAlbedo * 0.075;
+    smoothness = mix(0.015, 0.06, surfacePolish * surfacePolish);
 }

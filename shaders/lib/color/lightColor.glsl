@@ -33,8 +33,8 @@ vec3 caveBiomeColor = vec3(0.125, 0.145, 0.035) * isLushCaves + vec3(0.025, 0.09
 float isSpecificBiome = isDesert + isCherryGrove + isSwamp + isMushroom + isJungle;
 float isCaveBiome = isLushCaves + isDeepDark;
 #elif defined END
-const vec3 lightColSqrt = endLightColSqrt * 0.5;
-const vec3 lightCol = endLightCol * 0.25;
+vec3 lightColSqrt = endFlashColSqrt * (getEndFlashStrength() * 0.5);
+vec3 lightCol = endLightCol * 0.25;
 const vec3 ambientCol = endAmbientCol * 0.25;
 #elif defined NETHER
 vec3 netherColSqrt = pow(normalize(fogColor + 0.00000001), vec3(0.125));

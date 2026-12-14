@@ -17,7 +17,6 @@ flat in int mat;
 #ifdef WATER_CAUSTICS
 uniform float frameTimeCounter;
 
-uniform ivec2 eyeBrightnessSmooth;
 uniform vec3 cameraPosition;
 
 uniform sampler2D noisetex;
@@ -25,10 +24,9 @@ uniform sampler2D noisetex;
 
 uniform sampler2D tex;
 
-// Global Variables //
-#ifdef WATER_CAUSTICS
-float eBS = eyeBrightnessSmooth.y / 240.0;
-#endif
+// Clear RGB keeps empty-map transmission neutral. Alpha is a focusing field,
+// so empty texels must not interpolate a caustic at water-map boundaries.
+const vec4 shadowcolor0ClearColor = vec4(1.0, 1.0, 1.0, 0.0);
 
 // Includes //
 #ifdef WATER_CAUSTICS
@@ -50,17 +48,25 @@ void main() {
     albedo.rgb *= albedo.rgb;
     albedo.rgb *= 1.0 - pow32(albedo.a);
 
+    // RGB remains the material transmission used by terrain lighting.
+    // Alpha carries water caustics only; ordinary translucent materials must
+    // never become underwater shaft emitters. No other consumer reads alpha.
+    float causticLight = 0.0;
+
 	#if defined WATER_CAUSTICS && !defined SHADOW_TERRAIN_OPAQUE
-    if (mat == 10001 && lmCoord.y >= 0.99) {
+    if (mat == 10001) {
         float caustics = getWaterCaustics(worldPos + cameraPosition);
-        albedo.rgb = mix(vec3(1.0), pow(waterColorSqrt, vec3(0.75)), 0.25 + 0.75 * caustics);
-        albedo.rgb *= 0.75 + caustics * WATER_CAUSTICS_STRENGTH;
+        causticLight = clamp(caustics * (0.7 * WATER_CAUSTICS_STRENGTH) * lmCoord.y, 0.0, 1.0);
+        // Retain a neutral 0.75^2 direct-light floor between caustics. Water
+        // absorption/recoloring belongs to the shared RGB medium, not here.
+        albedo.rgb = vec3(min(0.75 + causticLight, 1.0));
     }
 	#endif
 
 	#ifndef SHADOW_TERRAIN_OPAQUE
     if (tintedGlass > 0.5 && albedo.a < 0.35) discard;
 	#endif
+    albedo.a = causticLight;
 	#endif
 
     gl_FragData[0] = albedo;

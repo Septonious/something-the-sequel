@@ -207,7 +207,9 @@ void main() {
     vec3 emitted = opaqueEmission(albedo.rgb, emission);
     int sourceId = mat - 10000;
 
-    if (emission > 0.0 && isInsideVoxelVolume(worldToVoxel(worldPos)) && giCalibratedSource(sourceId))
+    // The persistent far tint reads this same radiance. Keep configured lamp
+    // colours on both sides of the voxel boundary, including the fallback.
+    if (emission > 0.0 && giCalibratedSource(sourceId))
         emitted = giSourcePixel(sourceId, getBlocklightColor(sourceId), emitted / EMISSION_STRENGTH);
     packedEmission = giPackEmission(emitted);
     marker = min(max(max(foliage, 0.25 * float(saplings > 0.5 || mat == 10013)), 0.0625 * leaves), 0.99);

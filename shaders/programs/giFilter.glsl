@@ -49,19 +49,27 @@ void main() {
 
     if (any(greaterThanEqual(center, giPixels))) return;
 
-    vec2 texCoord = (vec2(center) + 0.5) / vec2(giPixels);
-    vec2 viewSize = vec2(textureSize(depthtex0, 0));
-    vec2 coord = (floor(texCoord * viewSize - 0.5) + 0.5) / viewSize;
-    float z0 = texture2D(depthtex2, coord).r;
     int centerIndex = (center.x + center.y * giPixels.x) * 2;
     vec4 gi = giGatherOut[centerIndex];
     vec4 surface = giGatherOut[centerIndex + 1];
 
+    if (GI_FILTER <= 0.0) {
+        imageStore(colorimg14, center, gi);
+        imageStore(colorimg15, center, surface);
+
+        return;
+    }
+
+    vec2 texCoord = (vec2(center) + 0.5) / vec2(giPixels);
+    vec2 viewSize = vec2(textureSize(depthtex0, 0));
+    vec2 coord = (floor(texCoord * viewSize - 0.5) + 0.5) / viewSize;
     #if GI_DEBUG == 12
-    z0 = 1.0;
+    float z0 = 1.0;
+    #else
+    float z0 = texture2D(depthtex2, coord).r;
     #endif
 
-    if (GI_FILTER <= 0.0 || z0 <= 0.56 || z0 >= 1.0) {
+    if (!(z0 > 0.56 && z0 < 1.0)) {
         /* Same unfiltered outputs as the ordinary path. */
         imageStore(colorimg14, center, gi);
         imageStore(colorimg15, center, surface);
@@ -72,7 +80,7 @@ void main() {
     vec4 meta = texture2D(depthtex0, coord).r < z0 ? vec4(0.0) : texture2D(colortex11, coord);
     float marker = meta.r;
 
-    if (GI_FILTER > 0.0 && z0 > 0.56 && z0 < 1.0 && !giIsTransientSurface(marker)) {
+    if (!giIsTransientSurface(marker)) {
         vec3 viewPos = giToView(vec3(coord, z0));
         bool thin;
         #if defined GI_MATERIAL_NORMALS && defined GI_REUSE_FILTER_NORMAL
@@ -110,14 +118,14 @@ void main() {
         float inverseHitDistance = abs(surface.a);
         float weightSum = 1.0;
         int taps = foliage ? 24 : 12;
-
+        vec2 jitter = giJitterUV(frameCounter);
 
         for (int i = 0; i < taps; i++) {
             vec2 direction = giSpiralDirection(i);
             vec3 tapView = viewPos + (tangent * direction.x + bitangent * direction.y) * (sqrt((float(i) + 0.5) / float(taps)) * radius);
 
             if (tapView.z >= -0.05) continue;
-            vec2 tapUV = tapView.xy / (-tapView.z * viewScale) * 0.5 + 0.5 + giJitterUV(frameCounter) + texCoord - coord;
+            vec2 tapUV = tapView.xy / (-tapView.z * viewScale) * 0.5 + 0.5 + jitter + texCoord - coord;
 
             if (any(lessThan(tapUV, vec2(0.0))) || any(greaterThanEqual(tapUV, vec2(1.0)))) continue;
             ivec2 tapPixel = ivec2(floor(tapUV * giSize));
@@ -127,7 +135,7 @@ void main() {
 
             if (abs(tapSurface.g) < 0.5 || giStoredFace(tapSurface) != face || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;
 
-            vec3 tapPos = vec3(((giDepthCoord(tapCoord) - giJitterUV(frameCounter)) * 2.0 - 1.0) * viewScale * abs(tapSurface.r), -abs(tapSurface.r));
+            vec3 tapPos = vec3(((giDepthCoord(tapCoord) - jitter) * 2.0 - 1.0) * viewScale * abs(tapSurface.r), -abs(tapSurface.r));
             float offset = foliage ? distance(tapPos, viewPos) / (0.75 + abs(tapSurface.r) * 0.025) : abs(dot(tapPos - viewPos, normal)) / (0.005 + abs(tapSurface.r) * 0.002);
             float weight = clamp(1.0 - offset, 0.0, 1.0) * blur * min(abs(tapSurface.g) / max(abs(surface.g), 1.0), 1.0);
 

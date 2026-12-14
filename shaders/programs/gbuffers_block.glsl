@@ -19,6 +19,7 @@ in vec3 tangent, binormal;
 // Uniforms //
 uniform int isEyeInWater;
 uniform int frameCounter;
+uniform int blockEntityId;
 
 uniform float viewWidth, viewHeight;
 uniform float blindFactor, nightVision;
@@ -38,7 +39,7 @@ uniform ivec2 eyeBrightnessSmooth;
 uniform vec3 cameraPosition;
 uniform vec4 lightningBoltPosition;
 
-uniform sampler2D texture, noisetex;
+uniform sampler2D gtexture, noisetex;
 #ifdef GI_LABPBR_EMISSION
 uniform sampler2D specular;
 #endif
@@ -53,9 +54,6 @@ uniform usampler3D voxelSampler;
 
 #if defined GENERATED_EMISSION && defined IS_IRIS
 #include "/lib/pbr/vanillaEmission.glsl"
-#endif
-#if defined GI || (defined GENERATED_EMISSION && defined IS_IRIS)
-uniform int blockEntityId;
 #endif
 #ifdef GI
 
@@ -101,10 +99,39 @@ uniform mat4 shadowModelView;
 #ifdef LABPBR_NORMALS
 #include "/lib/pbr/labPBR.glsl"
 #endif
+#include "/lib/atmosphere/endPortal.glsl"
 
 // Main //
 void main() {
-    vec4 albedo = texture2D(texture, texCoord) * color;
+    vec3 screenPos = vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), gl_FragCoord.z);
+    vec3 viewPos = ToNDC(screenPos);
+    vec3 worldPos = ToWorld(viewPos);
+
+    // Keep the GI material ID: remapping to v3's 9999 would lose the emitter.
+    // Portals are already lit, so they bypass deferred material lighting and
+    // overwrite every staging tag beneath them, including reflection data.
+    if (blockEntityId == 10141) {
+        vec3 portal = getEndPortalColor(viewPos, worldPos, normal);
+        gl_FragData[0] = vec4(portal, 1.0);
+        #ifndef SOLAS_FORWARD_TRANSLUCENT
+        gl_FragData[1] = vec4(0.0);
+        gl_FragData[2] = vec4(0.0);
+        #ifdef GI
+        gl_FragData[3] = vec4(0.0, 0.0, 0.0, giPackEmission(pow(portal, vec3(2.2))));
+        #else
+        gl_FragData[3] = vec4(0.0);
+        #endif
+        gl_FragData[4] = vec4(0.0);
+        gl_FragData[5] = vec4(0.0);
+        #ifdef GENERATED_MATERIAL_DATA
+        gl_FragData[6] = vec4(0.0);
+        #endif
+        #endif
+
+        return;
+    }
+
+    vec4 albedo = texture2D(gtexture, texCoord) * color;
 
     if (albedo.a <= 0.0001) discard;
 
@@ -113,10 +140,6 @@ void main() {
     #ifdef LABPBR_NORMALS
     newNormal = labPBRNormal(texture2D(normals, texCoord), normal, tangent, binormal);
     #endif
-    vec3 screenPos = vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), gl_FragCoord.z);
-    vec3 viewPos = ToNDC(screenPos);
-    vec3 worldPos = ToWorld(viewPos);
-
     float subsurface = 0.0;
     float emission = 0.0;
     #if defined GENERATED_EMISSION && defined IS_IRIS

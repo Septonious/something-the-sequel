@@ -183,15 +183,18 @@ void main() {
         for (int i = 0; i < rays; i++) {
             float rayVisibility = 1.0;
 
-            // Low-cost cone-footprint approximation.
-            vec3 ray = rays == 1 ? pbrReflectionDirection(incident, shading, geometry) : pbrRoughDirection(incident, shading, geometry, smoothness, vec2((float(i) + 0.5) / float(rays), float(i) * 0.381966011), rayVisibility);
+            // Stable quadrature for the forward hand path. Even the one-ray
+            // preset uses the rough lobe and its atlas footprint; sample count
+            // must not silently turn every held material into a mirror.
+            vec3 ray = pbrRoughDirection(incident, shading, geometry, smoothness,
+                vec2((float(i) + 0.5) / float(rays), fract((float(i) + 0.5) * 0.381966011)), rayVisibility);
 
-            if (rayVisibility > 0.0) reflection += pbrWorldRay(worldPos, geometry, ray, lightmap.y, 1.0 - smoothness) * rayVisibility;
+            if (rayVisibility > 0.0) reflection += pbrWorldRay(worldPos, geometry, ray, lightmap.y, 1.0 - smoothness) *
+                pbrSampleResponse(reflectance, incident, ray, rayVisibility, smoothness, metalness > 0.5);
         }
 
         reflection /= float(rays);
-        weight *= traceFade;
-        albedo.rgb = pow(max(pow(albedo.rgb, vec3(2.2)) + reflection * weight, vec3(0.0)), vec3(1.0 / 2.2));
+        albedo.rgb = pow(max(pow(albedo.rgb, vec3(2.2)) + reflection * traceFade, vec3(0.0)), vec3(1.0 / 2.2));
     }
     #endif
     #ifdef GENERATED_MATERIAL_DATA

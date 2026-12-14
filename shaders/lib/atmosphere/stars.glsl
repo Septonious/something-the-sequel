@@ -1,5 +1,7 @@
 #ifndef SOLAS_STARS
 #define SOLAS_STARS
+
+#include "/lib/atmosphere/brightStar.glsl"
 float getStarNoise(vec2 pos) {
     vec3 p3 = fract(vec3(pos.xyx) * vec3(0.1031, 0.1030, 0.0973));
     p3 += dot(p3, p3.yzx + 33.33);
@@ -73,20 +75,9 @@ void drawStars(inout vec3 color, in vec3 worldPos, in vec3 sunVec, in float VoU,
     if (getStarNoise(cell + vec2(17.0, 53.0)) > 0.984) {
         float rank = getStarNoise(cell + vec2(233.0, 71.0));
         float tint = getStarNoise(cell + vec2(359.0, 131.0));
-        float radius = mix(0.025, 0.045, rank);
         float aa = clamp(angularFootprint * rows * 0.60, 0.003, 0.18);
-        vec2 q = abs(local);
-        float dist = length(local);
-        float axial = max(q.x, q.y), crossWidth = min(q.x, q.y);
-        float armLength = 0.15 + 0.50 * rank * rank;
-        float width = 0.0045 + 0.011 * (1.0 - clamp(axial / armLength, 0.0, 1.0));
-        float spike = (1.0 - smoothstep(width, width + aa, crossWidth)) * pow(max(1.0 - axial / armLength, 0.0), 1.15);
-        spike *= min(1.0, width / max(aa, 0.001));
-        float core = 1.0 - smoothstep(max(0.0, radius - aa), radius + aa, dist);
-        float coverage = min(1.0, pow(radius / max(aa, 0.001), 2.0));
-        float glow = exp2(-dist * dist * 105.0) * 0.20 + exp2(-dist * dist * 550.0) * 0.11;
-        float edge = 1.0 - smoothstep(0.44, 0.50, axial);
-        color += (core * coverage + spike + glow) * edge * mix(getStarColor(tint), vec3(1.0), 0.35) * intensity;
+        float profile = brightStarProfile(local, aa, rank);
+        color += profile * mix(getStarColor(tint), vec3(1.0), 0.35) * intensity;
     }
 }
 #endif

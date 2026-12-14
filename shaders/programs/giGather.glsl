@@ -73,7 +73,7 @@ const vec2 sunRotationData = vec2(cos(sunPathRotation * 0.01745329251994), -sin(
 float fractTimeAngle = fract(timeAngle - 0.25);
 float ang = (fractTimeAngle + (cos(fractTimeAngle * 3.14159265358979) * -0.5 + 0.5 - fractTimeAngle) / 3.0) * 6.28318530717959;
 #ifdef END
-vec3 sunVec = normalize(mat3(gbufferModelView) * endLightDirection);
+vec3 sunVec = getEndFlashViewDirection();
 #else
 vec3 sunVec = normalize((gbufferModelView * vec4(vec3(-sin(ang), cos(ang) * sunRotationData) * 2000.0, 1.0)).xyz);
 #endif
@@ -115,6 +115,7 @@ uniform float frameTimeCounter;
 #include "/lib/vx/giSpiral.glsl"
 #include "/lib/vx/giHistoryReconstruct.glsl"
 #include "/lib/vx/giWorldHistory.glsl"
+#include "/lib/vx/giFlashHistory.glsl"
 #ifdef GI_REUSE
 #include "/lib/vx/giVariance.glsl"
 #endif
@@ -447,6 +448,8 @@ vec4 giSceneRadiance(vec3 viewPos, vec3 worldNormal, vec3 origin, vec3 direction
     giPassTint = vec3(1.0);
     giHitLamp = false;
     giHitBlockLuminance = 0.0;
+    // A tilted shading hemisphere must never see through its geometric face.
+    if (dot(worldNormal, direction) <= 0.0) return vec4(0.0);
     bool farRay = fade < 1.0 && giRandom() >= fade;
     vec3 viewNormal = mat3(gbufferModelView) * worldNormal, viewDirection = mat3(gbufferModelView) * direction;
     vec4 screenHit = farRay ? giFarScreenTrace(viewPos, viewNormal, viewDirection) : giScreenTrace(viewPos, viewNormal, viewDirection);
@@ -462,6 +465,30 @@ vec4 giSceneRadiance(vec3 viewPos, vec3 worldNormal, vec3 origin, vec3 direction
     vec3 point = origin + direction * d;
     vec3 radiance = giHitRadiance(cell, face, point, word, mat3(gbufferModelViewInverse) * lightVec, GI_SUN_BOUNCE);
     return vec4(giVisibleEmission(point, face, radiance) + giPassLight, 0.0);
+}
+
+// Reuse evaluates each proposal at its own receiver normal. Reproject the
+// receiver to the existing staging attachment; do not generate normals again
+// or assume that every bump on one voxel face has the center's orientation.
+vec3 giReceiverShadingNormal(vec3 receiver, vec3 geometryNormal) {
+    #ifdef GI_MATERIAL_NORMALS
+    vec3 view = (gbufferModelView * vec4(voxelToWorld(receiver - geometryNormal * 0.05), 1.0)).xyz;
+    vec3 plane = mat3(gbufferModelView) * geometryNormal;
+
+    if (view.z < -0.05) {
+        vec2 uv = view.xy / (-view.z * vec2(gbufferProjectionInverse[0].x, gbufferProjectionInverse[1].y)) * 0.5 + 0.5 + giJitterUV(frameCounter);
+
+        if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) {
+            ivec2 size = textureSize(depthtex2, 0), pixel = ivec2(uv * vec2(size));
+            float depth = texelFetch(depthtex2, pixel, 0).r;
+            vec3 surface = giToView(vec3((vec2(pixel) + 0.5) / vec2(size), depth));
+
+            if (depth > 0.56 && depth < 1.0 && abs(dot(surface - view, plane)) < 0.01 - view.z * 0.002)
+                return mat3(gbufferModelViewInverse) * giShadingNormal(texelFetch(colortex9, pixel, 0), plane);
+        }
+    }
+    #endif
+    return geometryNormal;
 }
 
 vec3 giGuideFaces(vec3 origin, vec3 low, vec3 high) {
@@ -659,14 +686,18 @@ void giSpreadHistory(ivec2 historyBase, vec2 historyBlend, ivec2 historySize, iv
 
         if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, historySize))) continue;
         vec4 tapSurface = texelFetch(colortex15, tap, 0);
+        #ifndef END
         vec4 tapFar = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead);
+        #endif
         float tapCheck = checkBase > 0.0 ? imageLoad(gi_far_img, min(tap, farSize - 1) + farRead + trackColumn).b : 0.0;
         vec2 tapCoord = giDepthCoord((vec2(tap) + 0.5) / vec2(historySize)) - giJitterUV(frameCounter - 1);
         vec3 tapPos = vec3((tapCoord * 2.0 - 1.0) * previousScale * abs(tapSurface.r), -abs(tapSurface.r));
 
         if (abs(tapSurface.g) < 0.5 || giStoredFace(tapSurface) != face || (foliage ? distance(tapPos, previousView) : abs(dot(tapPos - previousView, previousNormal))) >= historyTolerance || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;
 
+        #ifndef END
         if (!(any(isnan(tapFar)) || any(isinf(tapFar)))) farSpread += vec4(tapFar.rgb, 1.0);
+        #endif
 
         if (checkBase > 0.0) {
             if (tapCheck >= checkBase && tapCheck <= checkBase + 2.0) {
@@ -694,7 +725,7 @@ void main() {
 
     vec2 fragCoord = vec2(pixel) + 0.5;
     vec2 texCoord = fragCoord / vec2(textureSize(colortex14, 0));
-    const bool rawFrame = GI_ACCUMULATION <= 0.0;
+    bool rawFrame = GI_ACCUMULATION <= 0.0 || frameCounter < 2;
     #ifdef GI_REUSE
     ivec2 variancePixel = ivec2(fragCoord.xy);
     #endif
@@ -749,7 +780,14 @@ void main() {
     traced = traced && inVolume;
     #endif
 
-    if (traced && !handCovered && giIsTransientSurface(texture2D(colortex11, coord).r)) {
+    // Both paths use the same staged metadata; do not fetch it twice for terrain.
+    vec4 surfaceMeta = traced && !handCovered ? texture2D(colortex11, coord) : vec4(0.0);
+    bool transientSurface = traced && !handCovered && giIsTransientSurface(surfaceMeta.r);
+
+    if (traced && transientSurface) {
+        // A particle occludes the background for this frame; it is never a new
+        // persistent GI receiver. Keep the previous background's geometry and
+        // test edits at that geometry, not at the moving particle's depth.
         ivec2 carrySize = textureSize(colortex15, 0);
         ivec2 carried = min(ivec2(fragCoord.xy), carrySize - 1);
         vec4 carriedSurface = texelFetch(colortex15, carried, 0);
@@ -757,52 +795,70 @@ void main() {
         vec2 carriedCoord = carriedClip.xy / max(carriedClip.w, 0.00001) * 0.5 + 0.5 + giJitterUV(frameCounter - 1) + texCoord - coord;
 
         if (abs(carriedSurface.g) >= 0.5 && carriedClip.w > 0.0 && clamp(carriedCoord, 0.0, 1.0) == carriedCoord) carried = min(ivec2(carriedCoord * vec2(carrySize)), carrySize - 1);
+        carriedSurface = texelFetch(colortex15, carried, 0);
+        vec4 carriedLight = texelFetch(colortex14, carried, 0);
+        bool carryValid = !rawFrame && abs(carriedSurface.g) >= 0.5 && abs(carriedSurface.r) > 0.0 && !any(isnan(carriedSurface)) && !any(isinf(carriedSurface)) && !any(isnan(carriedLight)) && !any(isinf(carriedLight));
+
+        if (carryValid) {
+            vec2 uv = giDepthCoord((vec2(carried) + 0.5) / vec2(carrySize)) - giJitterUV(frameCounter - 1);
+            vec2 scale = 1.0 / vec2(gbufferPreviousProjection[0].x, gbufferPreviousProjection[1].y);
+            vec3 backgroundView = vec3((uv * 2.0 - 1.0) * scale * abs(carriedSurface.r), -abs(carriedSurface.r));
+            vec3 backgroundWorld = transpose(mat3(gbufferPreviousModelView)) * (backgroundView - gbufferPreviousModelView[3].xyz) + previousCameraPosition - cameraPosition;
+            vec3 backgroundVoxel = worldToVoxel(backgroundWorld);
+            vec2 backgroundEdit = isInsideVoxelVolume(backgroundVoxel) ? giEditState(backgroundVoxel) : vec2(0.0);
+            carryValid = backgroundEdit.r <= 0.08 && backgroundEdit.g < float(frameCounter);
+
+            // Preserve face signs while moving the stored background depth into
+            // the current view. Do not write a particle depth with terrain light.
+            float currentDepth = -(gbufferModelView * vec4(backgroundWorld, 1.0)).z;
+            carriedSurface.r = currentDepth * (carriedSurface.r < 0.0 ? -1.0 : 1.0);
+            carryValid = carryValid && currentDepth > 0.0;
+        }
 
         ivec2 carryTarget = min(ivec2(fragCoord.xy), farSize - 1) + farWrite;
         ivec2 carrySource = min(carried, farSize - 1) + farRead;
         ivec2 guideSize = imageSize(gi_guide_img) / ivec2(1, 2);
         ivec3 cellShift = ivec3(floor(previousCameraPosition) - floor(cameraPosition));
-        uvec4 guide = imageLoad(gi_guide_img, min(carried, guideSize - 1) + ivec2(0,(1 - (frameCounter & 1)) * guideSize.y));
+        uvec4 guide = carryValid ? imageLoad(gi_guide_img, min(carried, guideSize - 1) + ivec2(0, (1 - (frameCounter & 1)) * guideSize.y)) : uvec4(0u);
 
         for (int i = 0; i < 3; i++) guide[i] = giGuidePack(giGuideCell(guide[i]) + cellShift, giGuideWeight(guide[i]), 0.5);
 
-        imageStore(gi_guide_img, min(ivec2(fragCoord.xy), guideSize - 1) + ivec2(0,(frameCounter & 1) * guideSize.y), guide);
-        imageStore(gi_far_img, carryTarget, imageLoad(gi_far_img, carrySource));
-        imageStore(gi_far_img, carryTarget + trackColumn, imageLoad(gi_far_img, carrySource + trackColumn));
+        imageStore(gi_guide_img, min(ivec2(fragCoord.xy), guideSize - 1) + ivec2(0, (frameCounter & 1) * guideSize.y), guide);
+        vec4 carriedFar = carryValid ? imageLoad(gi_far_img, carrySource) : vec4(0.0);
+        #ifdef END
+        carriedFar = giFlashAccumulate(carriedFar, vec3(0.0), 0.0, 250.0);
+        #endif
+        imageStore(gi_far_img, carryTarget, carriedFar);
+        imageStore(gi_far_img, carryTarget + trackColumn, carryValid ? imageLoad(gi_far_img, carrySource + trackColumn) : vec4(0.0, 0.0, 0.0, -1.0));
 
         #ifdef GI_REUSE
-        vec4 carriedPoint = imageLoad(gi_far_img, carrySource + ivec2(farSize.x, 0));
+        vec4 carriedPoint = carryValid ? imageLoad(gi_far_img, carrySource + ivec2(farSize.x, 0)) : vec4(0.0);
 
         if (carriedPoint.a < 6.5) carriedPoint.xyz += vec3(cellShift);
 
         imageStore(gi_far_img, carryTarget + ivec2(farSize.x, 0), carriedPoint);
-        imageStore(gi_far_img, carryTarget + ivec2(farSize.x * 2, 0), imageLoad(gi_far_img, carrySource + ivec2(farSize.x * 2, 0)));
+        imageStore(gi_far_img, carryTarget + ivec2(farSize.x * 2, 0), carryValid ? imageLoad(gi_far_img, carrySource + ivec2(farSize.x * 2, 0)) : vec4(0.0));
+        giVarianceWrite(variancePixel, frameCounter, carryValid ? giVarianceRead(carried, frameCounter - 1) : vec2(0.0));
         #endif
-
-        #ifdef GI_REUSE
-        giVarianceWrite(variancePixel, frameCounter, giVarianceRead(carried, frameCounter - 1));
-        #endif
-        vec4 carriedOutput = texelFetch(colortex15, carried, 0);
-
-        if (giSkyHistoryMarker(carriedOutput)) carriedOutput.b = 0.0;
-        giGatherStore(pixel, texelFetch(colortex14, carried, 0), carriedOutput);
+        giGatherStore(pixel, carryValid ? carriedLight : vec4(0.0, 0.0, 0.0, 1.0), carryValid ? carriedSurface : vec4(0.0));
 
         return;
     }
 
     if (traced) {
         bool thin;
-        vec4 meta = handCovered ? vec4(0.0) : texture2D(colortex11, coord);
+        vec4 meta = surfaceMeta;
         #ifdef GI_MATERIAL_NORMALS
+        vec4 stagedNormals = texelFetch(colortex9, ivec2(coord * viewSize), 0);
         #ifdef GI_REUSE_FILTER_NORMAL
         vec3 viewNormal;
-        cachedNormal = giStagedTerrainNormal(texture2D(colortex9, coord), meta, viewPos, viewNormal);
+        cachedNormal = giStagedTerrainNormal(stagedNormals, meta, viewPos, viewNormal);
 
         if (cachedNormal) thin = false;
         else viewNormal = giViewNormal(coord, viewPos, thin);
         vec3 worldNormal = mat3(gbufferModelViewInverse) * viewNormal;
         #else
-        vec3 worldNormal = mat3(gbufferModelViewInverse) * giSurfaceNormal(coord, viewPos, texture2D(colortex9, coord), meta, thin);
+        vec3 worldNormal = mat3(gbufferModelViewInverse) * giSurfaceNormal(coord, viewPos, stagedNormals, meta, thin);
         #endif
         #else
         vec3 worldNormal = mat3(gbufferModelViewInverse) * giViewNormal(coord, viewPos, thin);
@@ -813,6 +869,11 @@ void main() {
         cachedNormal = cachedNormal && !foliage && !canopy;
 
         if (foliage || any(isnan(worldNormal))) worldNormal = vec3(0.0, 1.0, 0.0);
+
+        vec3 worldShadingNormal = worldNormal;
+        #ifdef GI_MATERIAL_NORMALS
+        if (!foliage && !canopy) worldShadingNormal = mat3(gbufferModelViewInverse) * giShadingNormal(stagedNormals, mat3(gbufferModelView) * worldNormal);
+        #endif
 
         giSeed = uint(fragCoord.x) * 1973u + uint(fragCoord.y) * 9277u;
         giRandom();
@@ -841,6 +902,13 @@ void main() {
         const bool farRay = false;
         #endif
         vec3 luminance = vec3(0.2126, 0.7152, 0.0722);
+        #ifdef END
+        // Visibility alone carries no radiance in the End. Do not spend
+        // guided samples or temporal weights on a nonexistent sky source.
+        const float skyLuminance = 0.0;
+        #else
+        float skyLuminance = dot(ambientCol, luminance);
+        #endif
 
         vec4 previousView = gbufferPreviousModelView * vec4(worldPos + (cameraPosition - previousCameraPosition), 1.0);
         vec4 previousClip = gbufferPreviousProjection * previousView;
@@ -872,7 +940,9 @@ void main() {
         float historyTolerance = foliage ? 0.5 - previousView.z * 0.02 : 0.005 - previousView.z * 0.002;
 
         face = foliage ? 6 : giFace(worldNormal);
-        float temporalChange = inVolume ? giEditConfidence(voxelPos) * 0.65 : 0.0;
+        vec2 editState = inVolume ? giEditState(voxelPos) : vec2(0.0);
+        bool edited = editState.r > 0.08 || editState.g >= float(frameCounter);
+        float temporalChange = editState.r * 0.65;
 
         #ifdef GI_REUSE
         // Preserve the established path RNG sequence; the cache no longer jitters keys.
@@ -907,7 +977,7 @@ void main() {
         vec4 historyLine0 = vec4(0.0), historyLine1 = vec4(0.0);
         vec4 historyLow = vec4(1e30), historyHigh = vec4(-1e30);
 
-        if (!rawFrame && previousClip.w > 0.0 && clamp(previousCoord, 0.0, 1.0) == previousCoord) {
+        if (!rawFrame && !edited && previousClip.w > 0.0 && clamp(previousCoord, 0.0, 1.0) == previousCoord) {
             for (int i = 0; i < 29; i++) {
                 if ((i == 4 || i == 13) && historyWeight > 0.0) break;
 
@@ -923,7 +993,11 @@ void main() {
                 if (weight <= 0.0) continue;
                 vec4 tapSurface = texelFetch(colortex15, tap, 0);
                 vec4 tapGi = texelFetch(colortex14, tap, 0);
+                #ifdef END
+                vec4 tapFar = getEndFlashStrength() > 0.0 && previousEndFlashIntensity > 0.0 ? imageLoad(gi_far_img, giFlashHistoryAddress(tap, farSize, frameCounter - 1)) : vec4(0.0);
+                #else
                 vec4 tapFar = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead);
+                #endif
                 vec4 tapTrack = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead + trackColumn);
                 vec2 tapCoord = giDepthCoord((vec2(tap) + 0.5) / vec2(historySize)) - giJitterUV(frameCounter - 1);
                 vec3 tapPos = vec3((tapCoord * 2.0 - 1.0) * previousScale * abs(tapSurface.r), -abs(tapSurface.r));
@@ -999,8 +1073,13 @@ void main() {
         if (reprojected) sampleKeep = giFootprintKeep(worldNormal, viewPos, foliage ? vec3(0.0, 0.0, 1.0) : mat3(gbufferModelView) * worldNormal, previousView.xyz, previousNormal, gbufferProjectionInverse[1].y / previousScale.y);
 
         #ifdef GI_REUSE
-        vec4 reuseOwnPoint = imageLoad(gi_far_img, min(reuseTap, farSize - 1) + farRead + ivec2(farSize.x, 0));
-        vec4 reuseOwnState = imageLoad(gi_far_img, min(reuseTap, farSize - 1) + farRead + ivec2(farSize.x * 2, 0));
+        vec4 reuseOwnPoint = vec4(0.0), reuseOwnState = vec4(0.0);
+
+        if (reprojected) {
+            ivec2 reuseAddress = min(reuseTap, farSize - 1) + farRead;
+            reuseOwnPoint = imageLoad(gi_far_img, reuseAddress + ivec2(farSize.x, 0));
+            reuseOwnState = imageLoad(gi_far_img, reuseAddress + ivec2(farSize.x * 2, 0));
+        }
         bool stretched = reprojected && reuseOwnState.a < -0.5 && keepDraw >= sampleKeep;
 
         if (stretched) {
@@ -1091,7 +1170,9 @@ void main() {
                     float blockShare = clamp(history.b / max(dot(historyGi.rgb, luminance), 0.000001), 0.0, 1.0);
                     historyGi.rgb *= 1.0 - blockShare * (1.0 - ratio);
                     history.b *= ratio;
+                    #ifndef END
                     historyFar.rgb *= ratio;
+                    #endif
                     historyCut = max(historyCut, 1.0 - ratio);
                     history.g = min(history.g, 8.0);
                 } else if (temporalChange > 0.15) {
@@ -1129,7 +1210,9 @@ void main() {
 
                     historyGi.rgb *= lightScale;
                     history.b *= blockScale;
+                    #ifndef END
                     historyFar.rgb *= blockScale;
+                    #endif
                     historyCut = 1.0 - lightScale;
                     historyTrack.r = floodNow / giFloodBand;
 
@@ -1153,7 +1236,7 @@ void main() {
             vec4 storedGi = vec4(0.0), storedSurface = vec4(0.0), storedTag = vec4(0.0);
             bool stored = false;
 
-            if (!rawFrame && !foliage && !canopy && temporalChange < 0.08 && frameCounter > 0) {
+            if (!rawFrame && !edited && !foliage && !canopy && temporalChange < 0.08 && frameCounter > 1) {
                 float pitch = length(viewPos) * gbufferProjectionInverse[1].y * 2.0 / float(textureSize(colortex14, 0).y);
                 vec3 storeJitter = vec3(giRandom(), giRandom(), giRandom());
 
@@ -1168,7 +1251,7 @@ void main() {
                         storedSurface = imageLoad(gi_far_img, storeTexel + ivec2(1, 0));
                         stored = storedSurface.x == storeCheck && giWorldHistoryFinite(storedGi) && giWorldHistoryFinite(storedSurface) && giWorldHistoryFinite(storedTag) &&
                             storedTag.y == giWorldHistoryChecksum(storedGi, storedSurface, storedTag.z, storedTag.w) &&
-                            (!inVolume || giEditConfidenceBank(voxelPos, 1 + (frameCounter & 1)) < 0.10) &&
+                            (!inVolume || (giEditConfidenceBank(voxelPos, 1 + (frameCounter & 1)) < 0.10 && storedTag.z >= editState.g)) &&
                             (floodNow < 0.0 ? storedSurface.a < 0.0 : storedSurface.a >= 0.0 && floodNow >= storedSurface.a * giFloodBand - giFloodFloor && floodNow <= storedSurface.a / giFloodBand + giFloodFloor);
                     }
                 }
@@ -1181,17 +1264,19 @@ void main() {
 
             for (int i = 0; i < seeds; i++) {
                 vec3 seedDirection, seedLampDirection;
-                vec2 seedWeights = giLampedDirections(origin, worldNormal, seedDirection, seedLampDirection);
+                vec2 seedWeights = giLampedDirections(origin, worldShadingNormal, seedDirection, seedLampDirection);
 
                 giPassLight = vec3(0.0);
                 giHitBlockLuminance = 0.0;
 
                 vec4 seedRadiance = giSceneRadiance(viewPos, worldNormal, origin, seedDirection, giFade) * (seedWeights.x / float(seeds));
 
+                #ifndef END
                 if (seedWeights.x == 1.0 && giHitBlockLuminance + dot(giPassLight, luminance) > 0.0) {
                     historyFar.rgb += seedRadiance.rgb / 31.0;
                     seedRadiance.rgb = vec3(0.0);
                 }
+                #endif
 
                 historyGi += seedRadiance;
 
@@ -1223,7 +1308,7 @@ void main() {
                 vec4 seenLight;
                 float seenCount;
 
-                if (!stretched && !rawFrame && previousClip.w > 0.0 && clamp(seenCoord, 0.0, 1.0) == seenCoord && giSeenFetch(seenCoord, previousView.xyz, previousNormal, face, seenLight, seenCount) && seenCount >= 1.0) {
+                if (!stretched && !rawFrame && !edited && (!inVolume || giEditConfidenceBank(voxelPos, 1 + (frameCounter & 1)) < 0.10) && previousClip.w > 0.0 && clamp(seenCoord, 0.0, 1.0) == seenCoord && giSeenFetch(seenCoord, previousView.xyz, previousNormal, face, seenLight, seenCount) && seenCount >= 1.0) {
                     historyGi = seenLight;
                     history.g = min(seenCount, 32.0);
                     history.b = dot(seenLight.rgb, luminance);
@@ -1232,7 +1317,7 @@ void main() {
                 #endif
             }
             #endif
-            historyTrack.g = 0.5 * (dot(historyGi.rgb, luminance) * GI_STRENGTH + historyGi.a * dot(ambientCol, luminance));
+            historyTrack.g = 0.5 * (dot(historyGi.rgb, luminance) * GI_STRENGTH + historyGi.a * skyLuminance);
             giPassLight = vec3(0.0);
             giHitBlockLuminance = 0.0;
         }
@@ -1247,7 +1332,7 @@ void main() {
         float accumulationLength = clamp(0.75 / max(frameTime, 0.001), 31.0, 250.0) * (GI_ACCUMULATION / 0.75);
 
         if (!reprojected && inVolume) {
-            uvec3 seeded = giLampSeed(origin, worldNormal);
+            uvec3 seeded = giLampSeed(origin, worldShadingNormal);
 
             for (int i = 0; i < 3; i++) {
                 guide[i] = giGuidePack(giGuideCell(seeded[i]) - cellShift, giGuideWeight(seeded[i]), 0.5);
@@ -1279,7 +1364,9 @@ void main() {
 
                 historyGi.rgb *= 1.0 - blockShare * (1.0 - blockScale);
                 history.b *= blockScale;
+                #ifndef END
                 historyFar.rgb *= blockScale;
+                #endif
 
                 if (history.g > 16.0) {
                     historyCut = max(historyCut, 1.0 - 16.0 / history.g);
@@ -1296,12 +1383,18 @@ void main() {
             float oldAge = max(history.g, 0.0);
             float alpha = mix(1.0 / (oldAge + 1.0), 1.0, temporalChange);
             history.g = min(oldAge, max(1.0 / alpha - 1.0, 0.0));
+            #ifdef END
+            // Geometry edits invalidate transport; brightness changes do not.
+            if (edited) historyFar = vec4(0.0);
+            else historyFar.a *= 1.0 - temporalChange;
+            #else
             historyFar *= 1.0 - temporalChange;
             farSpread *= 1.0 - temporalChange;
             historyFar.a = min(historyFar.a, history.g * 2.0);
+            #endif
 
             if (temporalChange > 0.35 && inVolume) {
-                uvec3 seeded = giLampSeed(origin, worldNormal);
+                uvec3 seeded = giLampSeed(origin, worldShadingNormal);
                 guide = uvec4(0u);
 
                 for (int i = 0; i < 3; i++) {
@@ -1329,6 +1422,7 @@ void main() {
         vec4 ownState = vec4(0.0);
         vec3 ownDirection = vec3(0.0);
         float ownShare = 0.0;
+        // A fresh candidate can add one to the retained count below.
         float reuseCap = clamp(accumulationLength * 0.5, 8.0, 40.0) - 1.0;
 
         if (reprojected) {
@@ -1393,13 +1487,13 @@ void main() {
 
             ownState.b = min(ownState.b, reuseCap);
             ownState.b = max(ownState.b * (1.0 - historyCut) * sampleKeep, min(ownState.b, 1.0));
-            ownDirection = ownState.b > 0.0 ? giReuseDirection(ownPoint, origin) : worldNormal;
-            ownShare = ownState.b > 0.0 ? giCosinePdf(worldNormal, ownDirection) : 0.0;
+            ownDirection = ownState.b > 0.0 ? giReuseDirection(ownPoint, origin) : worldShadingNormal;
+            ownShare = ownState.b > 0.0 ? giCosinePdf(worldShadingNormal, ownDirection) : 0.0;
         } else if (restoreLight > 0.0) {
             ownPoint = restorePoint;
             ownState = vec4(restoreLight, 1.0, 1.0, -2.0);
             ownDirection = giReuseDirection(ownPoint, origin);
-            ownShare = giCosinePdf(worldNormal, ownDirection);
+            ownShare = giCosinePdf(worldShadingNormal, ownDirection);
         }
 
         float ownGain = 1.0 + 2.5 * fract(-ownState.a);
@@ -1446,7 +1540,11 @@ void main() {
             }
 
             imageStore(gi_guide_img, guidePixel + guideWrite, inVolume ? keptGuide : uvec4(0u));
+            #ifdef END
+            imageStore(gi_far_img, giFlashHistoryAddress(ivec2(fragCoord.xy), farSize, frameCounter), giFlashAccumulate(historyFar, vec3(0.0), 0.0, accumulationLength));
+            #else
             imageStore(gi_far_img, min(ivec2(fragCoord.xy), farSize - 1) + farWrite, vec4(historyFar.rgb, min(historyFar.a, accumulationLength * 2.0)));
+            #endif
             imageStore(gi_far_img, min(ivec2(fragCoord.xy), farSize - 1) + farWrite + trackColumn, historyTrack.a >= 0.0 ? vec4(historyTrack.r, historyTrack.g, historyTrack.b, 1.0 + reactiveHistory) : vec4(floodNow, 0.0, 0.0, floodNow >= 0.0 ? 1.0 : -1.0));
 
             #ifdef GI_REUSE
@@ -1463,7 +1561,8 @@ void main() {
         }
         #endif
 
-        if (checkBase <= 0.0 && !rawFrame && previousClip.w > 0.0 && clamp(previousCoord, 0.0, 1.0) == previousCoord) {
+        #ifndef END
+        if (checkBase <= 0.0 && !rawFrame && !edited && previousClip.w > 0.0 && clamp(previousCoord, 0.0, 1.0) == previousCoord) {
             #ifdef GI_REUSE
             if (warm != 1)
             #endif
@@ -1472,6 +1571,8 @@ void main() {
                 farSpread *= 1.0 - temporalChange;
             }
         }
+
+        #endif
 
         #ifdef GI_REUSE
         vec4 reusePoint = ownPoint;
@@ -1504,6 +1605,7 @@ void main() {
             vec4 tapPoints[giReuseTaps + 1];
             vec4 tapStates[giReuseTaps + 1];
             vec3 tapReceivers[giReuseTaps + 1];
+            vec3 tapNormals[giReuseTaps + 1];
             bool tapValid[giReuseTaps + 1];
             float reusePixelSize = -viewPos.z * gbufferProjectionInverse[1].y * 2.0 / float(historySize.y);
             float reuseReach = clamp(giReuseSpread / (clamp(history.a, 1.0 / 32.25, 4.0) * reusePixelSize), 1.5, giReuseRadius);
@@ -1512,6 +1614,7 @@ void main() {
             tapStates[0] = ownState;
             tapStates[0].b *= giReuseOwn;
             tapReceivers[0] = origin;
+            tapNormals[0] = worldShadingNormal;
             tapValid[0] = true;
 
             float tapGain = 0.0;
@@ -1539,6 +1642,7 @@ void main() {
                 tapPoints[i] = tapPoint;
                 tapStates[i] = tapState;
                 tapReceivers[i] = worldToVoxel(transpose(mat3(gbufferPreviousModelView)) * (tapPos - gbufferPreviousModelView[3].xyz) + (previousCameraPosition - cameraPosition)) + worldNormal * 0.05;
+                tapNormals[i] = giReceiverShadingNormal(tapReceivers[i], worldNormal);
                 tapValid[i] = true;
                 tapGain += 1.0 + 2.5 * fract(-tapState.a);
                 gainTaps += 1.0;
@@ -1557,7 +1661,7 @@ void main() {
 
                 for (int j = 0; j <= giReuseTaps; j++) {
                     if (!tapValid[j]) continue;
-                    float density = giReuseDensity(tapPoints[i], tapReceivers[j], worldNormal);
+                    float density = giReuseDensity(tapPoints[i], tapReceivers[j], tapNormals[j]);
 
                     densitySum += tapStates[j].b * density;
 
@@ -1566,7 +1670,7 @@ void main() {
                     if (j == i) tapDensity = density;
                 }
 
-                float tapWeight = densitySum > 0.0 ? tapStates[i].r * tapStates[i].g * giCosinePdf(worldNormal, giReuseDirection(tapPoints[i], tapReceivers[i])) * tapStates[i].b * min(ownDensity, tapDensity * giReuseStretch) / densitySum : 0.0;
+                float tapWeight = densitySum > 0.0 ? tapStates[i].r * tapStates[i].g * giCosinePdf(tapNormals[i], giReuseDirection(tapPoints[i], tapReceivers[i])) * tapStates[i].b * min(ownDensity, tapDensity * giReuseStretch) / densitySum : 0.0;
 
                 reuseSum += tapWeight;
                 reuseCount += tapStates[i].b;
@@ -1591,14 +1695,16 @@ void main() {
 
         float offsetY = giRandom();
         ivec2 neighbourPixel = clamp(guidePixel + ivec2((vec2(offsetX, offsetY) - 0.5) * (history.g > 24.0 ? 24.0 : 96.0)), ivec2(0), guideSize - 1);
-        uvec4 neighbour = rawFrame ? uvec4(0u) : imageLoad(gi_guide_img, neighbourPixel + guideRead);
+        uvec4 neighbour = rawFrame || edited ? uvec4(0u) : imageLoad(gi_guide_img, neighbourPixel + guideRead);
 
-        if (!rawFrame && !reprojected && !fresh && temporalChange < 0.15) {
+        #ifndef END
+        if (!rawFrame && !edited && !reprojected && !fresh && temporalChange < 0.15) {
             vec4 nearFar = imageLoad(gi_far_img, min(neighbourPixel, farSize - 1) + farRead);
 
             if (nearFar.a > 8.0 && !any(isnan(nearFar))) historyFar.rgb += historyGi.rgb * clamp(dot(nearFar.rgb, luminance) / max(dot(texelFetch(colortex14, min(neighbourPixel, textureSize(colortex14, 0) - 1), 0).rgb, luminance), 0.000001), 0.0, 0.5);
         }
 
+        #endif
         float guideLuminance = uintBitsToFloat(guide.a);
         #ifdef GI_REUSE
         float slotScale = reuseTurn ? 1.0 : 0.98;
@@ -1685,7 +1791,7 @@ void main() {
             vec3 slotLow, slotHigh;
             uint boxWord;
             vec4 slotLight = lampSearch ? giLampLight(slotCell) : vec4(0.0);
-            float slotTotal = giGuideBox(slotCell, origin, worldNormal, slotLow, slotHigh, boxWord);
+            float slotTotal = giGuideBox(slotCell, origin, worldShadingNormal, slotLow, slotHigh, boxWord);
             float slotTarget = lampSearch && slotWeight > 0.0 ? giLampTarget(slotCell, origin, slotTotal, boxWord, slotLight) * mix(4.0, 1.0, localFactor) : 0.0;
             float slotBoxWeight = slotWeight > 0.0 && slotTotal > 0.0 && slotTarget <= 0.0 ? slotWeight : 0.0;
 
@@ -1825,13 +1931,13 @@ void main() {
                         vec3 drawnLow, drawnHigh;
                         uint drawnWord;
                         vec4 drawnLight = giLampLight(drawnCell);
-                        float drawnTotal = giGuideBox(drawnCell, origin, worldNormal, drawnLow, drawnHigh, drawnWord);
+                        float drawnTotal = giGuideBox(drawnCell, origin, worldShadingNormal, drawnLow, drawnHigh, drawnWord);
                         float drawnTarget = giLampTarget(drawnCell, origin, drawnTotal, drawnWord, drawnLight);
 
                         // Stable order, weighted by receiver cosine. A positive floor
                         // keeps support for partially visible/grazing emitter faces.
                         if (exactKeep && drawnTarget > 0.0) {
-                            float targetWeight = drawnTarget * max(dot(worldNormal, normalize(vec3(drawnCell) + 0.5 - origin)), 0.10);
+                            float targetWeight = drawnTarget * max(dot(worldShadingNormal, normalize(vec3(drawnCell) + 0.5 - origin)), 0.10);
                             exactCells[exactCount] = data & 0x3fffffffu;
                             exactWeights[exactCount] = targetWeight;
                             exactCount++;
@@ -1900,7 +2006,7 @@ void main() {
                     lampTarget = exactWeights[selected];
                     lampSum = exactSum;
                     uint word;
-                    lampBoxTotal = giGuideBox(lampCell, origin, worldNormal, lampLow, lampHigh, word);
+                    lampBoxTotal = giGuideBox(lampCell, origin, worldShadingNormal, lampLow, lampHigh, word);
                     point = sparsePoint.xy;
                 }
             }
@@ -1917,7 +2023,7 @@ void main() {
                 vec3 drawnLow, drawnHigh;
                 uint drawnWord;
                 vec4 drawnLight = giLampLight(drawnCell);
-                float drawnTotal = giGuideBox(drawnCell, origin, worldNormal, drawnLow, drawnHigh, drawnWord);
+                float drawnTotal = giGuideBox(drawnCell, origin, worldShadingNormal, drawnLow, drawnHigh, drawnWord);
                 float drawnTarget = giLampTarget(drawnCell, origin, drawnTotal, drawnWord, drawnLight);
                 float drawnWeight = drawnTarget * cellTotal * drawnShare.y / (drawnShare.x * float(giLampDraws));
 
@@ -1933,7 +2039,7 @@ void main() {
             }
         }
 
-        float historyRadiance = dot(historyGi.rgb, luminance) * GI_STRENGTH + historyGi.a * dot(ambientCol, luminance);
+        float historyRadiance = dot(historyGi.rgb, luminance) * GI_STRENGTH + historyGi.a * skyLuminance;
 
         if (inVolume && !farRay && boxTotal > 0.0) guideProbability = clamp(guideLuminance / max(historyRadiance, 0.000001), reprojected && history.g > 32.0 ? 0.015625 : 0.5, 0.5);
 
@@ -1971,7 +2077,7 @@ void main() {
         } else
         #endif
         {
-        direction = giCosineDirection(worldNormal, point);
+        direction = giCosineDirection(worldShadingNormal, point);
         float lampPickRandom = lampSum > 0.0 ? giRandom() : 0.0;
 
         if (exactSparse) {
@@ -1988,7 +2094,7 @@ void main() {
         if (lampTurn) {
             float lampDensity = giGuideAim(origin, lampLow, lampHigh, lampBoxTotal, point, direction);
 
-            float cosinePdf = giCosinePdf(worldNormal, direction);
+            float cosinePdf = giCosinePdf(worldShadingNormal, direction);
             sampleWeight = cosinePdf * lampSum / (lampDensity * lampTarget * lampChance);
 
             if (exactSparse && cosinePdf > 0.0) {
@@ -2033,8 +2139,8 @@ void main() {
                 chosenDensity = giGuideAim(origin, chosenLow, chosenHigh, chosenTotal, point, direction);
             }
 
-            float facing = max(dot(worldNormal, direction), 0.0);
-            float cosinePdf = giCosinePdf(worldNormal, direction);
+            float facing = max(dot(worldShadingNormal, direction), 0.0);
+            float cosinePdf = giCosinePdf(worldShadingNormal, direction);
             float boxDensity = 0.0;
 
             for (int i = 0; i < 3; i++) {
@@ -2050,7 +2156,7 @@ void main() {
         if (!lampTurn) sampleWeight /= 1.0 - lampChance;
         }
 
-        if (isnan(sampleWeight) || isinf(sampleWeight) || sampleWeight < 0.0) sampleWeight = 0.0;
+        if (isnan(sampleWeight) || isinf(sampleWeight) || sampleWeight < 0.0 || (!foliage && dot(worldNormal, direction) <= 0.0)) sampleWeight = 0.0;
         ivec3 hitCell, hitFace = ivec3(0);
         float hitDistance;
         uint hitWord;
@@ -2058,6 +2164,9 @@ void main() {
         giPassTint = vec3(1.0);
         giHitLamp = false;
         giHitBlockLuminance = 0.0;
+        #ifdef END
+        giHitFlashRadiance = vec3(0.0);
+        #endif
         vec3 rayViewNormal = mat3(gbufferModelView) * worldNormal, rayViewDirection = mat3(gbufferModelView) * direction;
         vec4 screenHit = sampleWeight <= 0.0 || (foliage && giFade > 0.99) ? vec4(0.0, 0.0, 0.0, -1.0) : farRay ? giFarScreenTrace(viewPos, rayViewNormal, rayViewDirection) : giScreenTrace(viewPos, rayViewNormal, rayViewDirection);
         bool hit = screenHit.a >= 0.0;
@@ -2083,12 +2192,15 @@ void main() {
 
                 uint ownerWord;
                 vec4 ownerLight = giLampLight(giHitOwner);
-                float ownerTotal = giGuideBox(giHitOwner, origin, worldNormal, ownerLow, ownerHigh, ownerWord);
+                float ownerTotal = giGuideBox(giHitOwner, origin, worldShadingNormal, ownerLow, ownerHigh, ownerWord);
                 ownerLamp = giLampTarget(giHitOwner, origin, ownerTotal, ownerWord, ownerLight) > 0.0;
             }
         }
 
         giLeafAimed = false;
+        #ifdef END
+        vec3 flashSample = hit ? giHitFlashRadiance : vec3(0.0);
+        #endif
 
         #if AO_TYPE == 3
         // The visibility proxy must not be driven by high-importance lamp or reused paths.
@@ -2109,8 +2221,8 @@ void main() {
             for (int j = 0; j < exactCount; ++j) if (exactCells[j] == ownerKey) {
                 vec3 lo, hi;
                 uint word;
-                float total = giGuideBox(giHitOwner, origin, worldNormal, lo, hi, word);
-                float cosPdf = giCosinePdf(worldNormal, direction);
+                float total = giGuideBox(giHitOwner, origin, worldShadingNormal, lo, hi, word);
+                float cosPdf = giCosinePdf(worldShadingNormal, direction);
 
                 if (total > 0.0 && cosPdf > 0.0) {
                     float pdf = giGuideDensity(origin, direction, lo, hi, total);
@@ -2126,6 +2238,9 @@ void main() {
             blockLuminance = 0.0;
             inverseHitDistance = 0.0;
             giPassLight = vec3(0.0);
+            #ifdef END
+            flashSample = vec3(0.0);
+            #endif
         }
 
         gi.rgb += giPassLight;
@@ -2134,16 +2249,22 @@ void main() {
         if (any(isnan(gi)) || any(isinf(gi))) {
             gi = vec4(0.0, 0.0, 0.0, 1.0);
             blockLuminance = 0.0;
+            #ifdef END
+            flashSample = vec3(0.0);
+            #endif
         }
 
         #ifdef GI_REUSE
         if (reuseTurn && (reusePoint.a > 6.5 ? hit : !hit || abs(hitDistance - distance(reusePoint.xyz, origin)) > (reusePoint.a > 5.5 ? 0.15 + 0.1 * hitDistance : 0.02 + 0.01 * hitDistance) || (reusePoint.a < 5.5 && (hitFace == ivec3(0) || giFace(vec3(hitFace)) != int(reusePoint.a + 0.5))))) {
             gi = vec4(0.0);
             blockLuminance = 0.0;
+            #ifdef END
+            flashSample = vec3(0.0);
+            #endif
         }
         #endif
 
-        float radiance = dot(gi.rgb, luminance) * GI_STRENGTH + gi.a * dot(ambientCol, luminance);
+        float radiance = dot(gi.rgb, luminance) * GI_STRENGTH + gi.a * skyLuminance;
         float candidateWeight = min(radiance * radiance * sampleWeight, 256.0);
         ivec3 candidateCell = clamp(hit ? ivec3(floor(origin + direction * hitDistance - vec3(hitFace) * 0.01)) : ivec3(origin + direction * 32.0), ivec3(0), ivec3(voxelVolumeSize) - 1);
 
@@ -2157,7 +2278,7 @@ void main() {
         vec4 keptPoint = hit ? vec4(origin + direction * hitDistance, hitFace == ivec3(0) ? 6.0 : float(giFace(vec3(hitFace)))) : vec4(direction, 7.0);
         vec4 keptState = vec4(0.0);
         vec4 tracedPoint = keptPoint;
-        float tracedShare = giCosinePdf(worldNormal, direction);
+        float tracedShare = giCosinePdf(worldShadingNormal, direction);
         float checkValue = checkPhase == 1 && checkCount > 0.0 ? 4.0 + checkSum / checkCount : 0.0;
 
         if (checkTurn && screenHit.a < 0.0 && !(hit && giVoxelLeaves(hitWord)) && !(restoreTurn && hit && (ownPoint.a > 6.5 || hitDistance < distance(ownPoint.xyz, origin) - 0.02 - 0.01 * hitDistance))) checkValue = (restoreTurn ? 7.0 : 1.0) + clamp(radiance / ownState.r, 0.0, restoreTurn ? 1.0 : 2.0);
@@ -2237,9 +2358,9 @@ void main() {
                 bool nearSeen = tracedPoint.a > 6.5 ? !nearHit : nearHit && abs(nearDistance - distance(tracedPoint.xyz, nearOrigin)) <= 0.02 + 0.01 * nearDistance && nearFace != ivec3(0) && giFace(vec3(nearFace)) == int(tracedPoint.a + 0.5);
 
                 if (!nearSeen) {
-                    float ownDensity = giReuseOwn * giReuseDensity(tracedPoint, origin, worldNormal);
+                    float ownDensity = giReuseOwn * giReuseDensity(tracedPoint, origin, worldShadingNormal);
 
-                    freshScale = ownDensity / max(ownDensity + float(giReuseTaps) * giReuseDensity(tracedPoint, nearOrigin, worldNormal), 0.000000000001);
+                    freshScale = ownDensity / max(ownDensity + float(giReuseTaps) * giReuseDensity(tracedPoint, nearOrigin, giReceiverShadingNormal(nearOrigin, worldNormal)), 0.000000000001);
                 }
             }
         }
@@ -2289,6 +2410,16 @@ void main() {
         inverseHitDistance = clamp(inverseHitDistance * sampleWeight, 0.0, 4.0);
         #endif
 
+        #ifdef END
+        // The same current path estimates normalized flash transport. Applying
+        // its envelope later keeps every persistent block-light sample valid.
+        float flashStep = 1.0;
+        #ifdef GI_REUSE
+        flashStep = checkTurn || restoreTurn ? 0.0 : (warm == 2 ? 1.0 : blendStep);
+        #endif
+        vec4 flashHistory = giFlashAccumulate(historyFar, flashSample * sampleWeight * freshScale, flashStep, rawFrame ? 0.0 : accumulationLength);
+        imageStore(gi_far_img, giFlashHistoryAddress(ivec2(fragCoord.xy), farSize, frameCounter), flashHistory);
+        #else
         float farLength = min(historyFar.a, accumulationLength * 2.0);
         bool stray = !rawFrame && !fresh && reactiveHistory < 0.05 && history.g > accumulationLength && blockLuminance > 0.0 && dot(gi.rgb, luminance) > 16.0 * dot(historyGi.rgb, luminance);
         vec3 farLight = mix(historyFar.rgb, stray ? gi.rgb : vec3(0.0), min(blendStep / (history.g < accumulationLength ? min(farLength + 8.0, max(history.g, 0.0) + 1.0) : farLength + 8.0), 1.0));
@@ -2304,6 +2435,7 @@ void main() {
 
         gi.rgb += farShown;
         blockLuminance += dot(farShown, luminance);
+        #endif
 
         float guideSample = insideBox ? radiance * sampleWeight * freshScale : 0.0;
         float lampSample = lampTurn ? radiance * sampleWeight * freshScale : 0.0;

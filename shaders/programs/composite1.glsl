@@ -59,7 +59,7 @@ uniform sampler2D colortex13;
 #ifdef WATER_FOG
 uniform float timeAngle, shadowFade;
 uniform mat4 gbufferModelView;
-uniform float eyeAltitude;
+uniform vec3 fogColor;
 #endif
 
 // Global Variables //
@@ -70,8 +70,7 @@ float ang = (fractTimeAngle + (cos(fractTimeAngle * 3.14159265358979) * -0.5 + 0
 vec3 sunVec = normalize((gbufferModelView * vec4(vec3(-sin(ang), cos(ang) * sunRotationData) * 2000.0, 1.0)).xyz);
 vec3 upVec = normalize(gbufferModelView[1].xyz);
 float waterEyeBrightness = eyeBrightnessSmooth.y / 240.0;
-float waterCaveFactor = mix(clamp((eyeAltitude - 56.0) / 16.0, float(sign(isEyeInWater)), 1.0), 1.0, sqrt(waterEyeBrightness));
-float waterSunVisibility = clamp(dot(sunVec, upVec) + 0.1, 0.0, 0.25) * 4.0;
+float waterSunVisibility = clamp((dot(sunVec, upVec) + 0.15) * 3.0, 0.0, 1.0);
 #endif
 
 // Includes //
@@ -84,12 +83,9 @@ float waterSunVisibility = clamp(dot(sunVec, upVec) + 0.1, 0.0, 0.25) * 4.0;
 #endif
 
 #ifdef WATER_FOG
-#define eBS waterEyeBrightness
-#define caveFactor waterCaveFactor
 #define sunVisibility waterSunVisibility
+#include "/lib/color/lightColor.glsl"
 #include "/lib/water/waterFog.glsl"
-#undef eBS
-#undef caveFactor
 #undef sunVisibility
 #endif
 
@@ -101,6 +97,9 @@ float waterSunVisibility = clamp(dot(sunVec, upVec) + 0.1, 0.0, 0.25) * 4.0;
 #include "/lib/util/ToWorld.glsl"
 #include "/lib/vx/voxelization.glsl"
 #include "/lib/vx/giNormal.glsl"
+#if defined GI_MATERIAL_NORMALS && defined GENERATED_MATERIAL_DATA
+#include "/lib/pbr/generatedMaterialData.glsl"
+#endif
 #include "/lib/vx/giMovingEmission.glsl"
 #include "/lib/vx/giMovingPT.glsl"
 #endif
@@ -159,7 +158,20 @@ void main() {
                 vec3 n = giViewNormal(sceneCoord, view);
 
                 if (!any(isnan(n))) {
-                    transientLight = material * material * giMovingPathLight(view, n);
+                    vec3 shading = n;
+                    #if defined GI_MATERIAL_NORMALS && defined GENERATED_MATERIAL_DATA
+                    // The opaque staging buffer has been reused by this point,
+                    // but the reflection material still holds its shading normal.
+                    ivec2 materialSize = textureSize(colortex7, 0);
+                    vec4 data = texelFetch(colortex7, clamp(ivec2(sceneCoord * vec2(materialSize)), ivec2(0), materialSize - 1), 0);
+                    // Packed terrain's upper normal/face word is below 0.5;
+                    // translucent water/glass use a separate ~0.8 marker here.
+                    if (!any(isnan(data)) && !any(isinf(data)) && all(greaterThanEqual(data, vec4(0.0))) && all(lessThanEqual(data, vec4(1.0))) && data.b < 0.5 && pbrTerrain(data)) {
+                        vec3 candidate = pbrDecodeNormal(data);
+                        if (dot(candidate, n) > 0.02) shading = candidate;
+                    }
+                    #endif
+                    transientLight = material * material * giMovingPathLight(view, n, shading);
                 }
             }
         }
@@ -168,15 +180,27 @@ void main() {
 
     #ifdef WATER_FOG
     if (isEyeInWater == 1) {
-        float z0 = texture2D(depthtex0, texCoord).r;
-        vec3 viewPos = ToView(vec3(texCoord, z0));
-
-        vec3 colorMult = vec3(1.0);
-        vec4 waterFog = getWaterFog(colorMult, viewPos);
-        #if defined GI && defined GI_DYNAMIC_LIGHTS
-        transientLight *= colorMult * (1.0 - waterFog.a);
+        float z0 = texture2D(depthtex0, sceneCoord).r;
+        vec3 viewPos = ToView(vec3(sceneCoord, z0));
+        vec2 eyeLightmap = vec2(eyeBrightnessSmooth) / 240.0;
+        vec3 waterIllumination = getWaterAmbientLight(eyeLightmap);
+        #ifndef VL
+        // With the shadowed volume disabled, keep the same medium and source
+        // energy. Skylight supplies the visibility approximation in this path.
+        #ifdef OVERWORLD
+        vec3 waterLightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.0);
+        waterIllumination += getWaterDirectionalLight(lightCol, dot(normalize(viewPos), waterLightVec))
+                           * (shadowFade * (1.0 - wetness * 0.5) * clamp(eyeLightmap.y * eyeLightmap.y, 0.0, 1.0))
+                           * getWaterDirectionalTimeResponse(waterSunVisibility, timeBrightness);
+        #elif defined END
+        waterIllumination += getWaterDirectionalLight(lightCol, dot(normalize(viewPos), getEndFlashViewDirection()));
         #endif
-        color = mix(color * colorMult, waterFog.rgb, waterFog.a);
+        #endif
+        WaterOptics optics = getWaterOptics(length(viewPos), getWaterTint(fogColor), waterIllumination);
+        #if defined GI && defined GI_DYNAMIC_LIGHTS
+        transientLight *= optics.transmittance;
+        #endif
+        color = color * optics.transmittance + optics.scattering;
     }
     #endif
 

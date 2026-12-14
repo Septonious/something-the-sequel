@@ -9,6 +9,25 @@
 #endif
 
 #ifdef VL
+#ifdef END
+float getEndVolumetricPhase(float viewLightCosine) {
+    // Keep flash scattering local to its source. A molecular/isotropic floor
+    // lifts the whole dark sky purple after integrating the full sky column.
+    // A narrow forward lobe and a weaker broad shoulder preserve the peak
+    // while extending the visible haze. The soft envelope spans 20 to 85
+    // degrees, avoiding the old fast 40-degree cutoff around the source.
+    // The compact angular envelope is an artistic localization, not a
+    // globally energy-normalized atmospheric phase function.
+    float mu = clamp(viewLightCosine, -1.0, 1.0);
+    float inverseRoot = inversesqrt(max(1.64 - 1.60 * mu, 0.04));
+    float forwardLobe = 0.008 * inverseRoot * inverseRoot * inverseRoot;
+    float shoulderRoot = inversesqrt(max(1.25 - mu, 0.25));
+    float shoulder = 0.125 * shoulderRoot * shoulderRoot * shoulderRoot;
+    float sourceEnvelope = smoothstep(0.08715574, 0.93969262, mu);
+    return 9.87857143 * mix(forwardLobe, shoulder, 0.20) * sourceEnvelope;
+}
+#endif
+
 vec3 getVolumetricShadowPosition(vec3 shadowRayStart, vec3 shadowRayDirection, float sampleDistance) {
     vec3 shadowPos = shadowRayStart + shadowRayDirection * sampleDistance;
     float dist = length(shadowPos.xy);
@@ -22,82 +41,32 @@ vec3 getVolumetricShadowPosition(vec3 shadowRayStart, vec3 shadowRayDirection, f
     return shadowPos;
 }
 
-// Visible terrain can shadow a fog point even when the blocker is outside the shadow map.
-// A front-to-back depth crossing is required; hidden/offscreen geometry remains unknown.
-#ifdef VL_SCREEN_OCCLUSION
-#ifdef TAA
-#include "/lib/antialiasing/jitterPattern.glsl"
-#endif
-vec2 volumetricJitterUV() {
-    #ifdef TAA
-    return jitterOffsets8[0] * 0.5 / vec2(textureSize(depthtex0, 0));
-    #else
-    return vec2(0.0);
-    #endif
-}
-
-float volumetricScreenVisibility(vec3 position, vec3 direction) {
-    vec3 start = (gbufferModelView * vec4(position, 1.0)).xyz;
-    vec3 ray = mat3(gbufferModelView) * direction;
-    bool front = false;
-
-    for (int i = 0; i < 6; i++) {
-        float t = float(i + 1) / 6.0;
-        vec3 p = start + ray * (0.25 + t * t * shadowDistance * 2.0);
-        vec4 clip = gbufferProjection * vec4(p, 1.0);
-
-        if (clip.w <= 0.0) break;
-        vec2 uv = clip.xy / clip.w * 0.5 + 0.5 + volumetricJitterUV();
-
-        if (any(lessThanEqual(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) break;
-        float d = texture2D(depthtex0, uv).r;
-
-        if (d <= 0.56) {
-            front = false;
-
-            continue;
-        }
-
-        if (d >= 1.0) {
-            front = true;
-
-            continue;
-        }
-
-        vec3 surface = ToView(vec3(uv - volumetricJitterUV(), d));
-        float behind = surface.z - p.z;
-
-        if (behind < -0.05) front = true;
-        else if (front && behind < max(0.5, -p.z * 0.025)) return 0.0;
-    }
-
-    return 1.0;
-}
-#endif
-
 float getVolumetricShadow(vec3 shadowPos) {
     if (shadowPos.x <= 0.0 || shadowPos.x >= 1.0 || shadowPos.y <= 0.0 || shadowPos.y >= 1.0 || shadowPos.z <= 0.0 || shadowPos.z >= 1.0) return 0.0;
     return shadow2D(shadowtex0, shadowPos).r;
 }
 
 float getUnderwaterVolumetricShadow(vec3 shadowPos, float allVisibility) {
+    #if defined SHADOW_COLOR && defined WATER_CAUSTICS
     if (any(lessThanEqual(shadowPos, vec3(0.0))) || any(greaterThanEqual(shadowPos, vec3(1.0)))) return 0.0;
-
-    if (allVisibility >= 0.999) return allVisibility;
+    if (allVisibility >= 0.999) return 0.0;
 
     // shadowtex1 excludes translucent surfaces. Recover light behind water,
     // but do not recover light behind an opaque terrain blocker.
     float opaqueVisibility = clamp((texture2D(shadowtex1, shadowPos.xy).r - shadowPos.z) * 65536.0, 0.0, 1.0);
-    float transmission = 0.75;
-    #if defined SHADOW_COLOR && defined WATER_CAUSTICS
-    if (opaqueVisibility > allVisibility) {
-        // Reuse the caustic modulation already rendered into the shadow map.
-        // The modulation stays bounded; no additional water noise evaluation.
-        vec3 transmitted = texture2D(shadowcolor0, shadowPos.xy).rgb;
-        transmission = clamp(0.20 + maxOf(transmitted) * 0.85, 0.20, 1.35);
-    }
+    float waterVisibility = max(opaqueVisibility - allVisibility, 0.0);
+    if (waterVisibility <= 0.0) return 0.0;
+
+    // The shadow pass separates focused water light from the nonzero RGB
+    // seafloor baseline. Squaring its bounded scalar strengthens the bright
+    // caustic cores without integrating that baseline into a uniform veil.
+    // This is the magnitude of the neutral focusing field, without its floor;
+    // glass/leaves carry zero alpha and cannot masquerade as water caustics.
+    float causticLight = texture2D(shadowcolor0, shadowPos.xy).a;
+    return waterVisibility * (8.0 * causticLight * causticLight);
+    #else
+    return 0.0;
     #endif
-    return allVisibility + max(opaqueVisibility - allVisibility, 0.0) * transmission;
 }
 #endif
 
@@ -128,43 +97,59 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
     #ifdef END
     float lpvFogIntensity = LPV_FOG_STRENGTH;
     #else
-    float lpvFogIntensity = LPV_FOG_STRENGTH * mix(1.0, clamp(3.0 - eBS * sqrt(timeBrightness) - caveFactor * 2.0 + wetness * eBS, 0.75, 2.0), closedSpaceFactor);
+    // Keep the existing cave/eye-light response without probing screen geometry.
+    float skyOcclusion = 1.0 - smoothstep(0.25, 0.85, eBS);
+    float lpvEnclosure = max((1.0 - caveFactor) * (0.50 + 0.50 * skyOcclusion), skyOcclusion * 0.35);
+    float lpvFogIntensity = LPV_FOG_STRENGTH * mix(1.0, clamp(3.0 - eBS * sqrt(timeBrightness) - caveFactor * 2.0 + wetness * eBS, 0.75, 2.0), lpvEnclosure);
     #endif
     #endif
 
     #ifdef VL
+    #if defined VC_SHADOWS && defined VOLUMETRIC_CLOUDS
     vec3 worldLightVec = normalize(mat3(gbufferModelViewInverse) * lightVec);
-    float VoL = clamp(dot(nViewPos, lightVec), 0.0, 1.0);
+    #endif
+    float viewLightCosine = dot(nViewPos, lightVec);
+    float VoL = clamp(viewLightCosine, 0.0, 1.0);
     #ifdef END
-    // End directional light has no sunrise/sunset, weather or Overworld sky tint.
-    float vlIntensity = VL_STRENGTH * shadowFade * (1.0 + closedSpaceFactor * 0.60)
-                      * pow(VoL,1.5) * (1.0 + pow8(VoL) * (2.0 + pow16(VoL) * 3.0));
-    vec3 vlColor = endLightCol * (vlIntensity * 0.025);
+    // endLightCol already contains the current pulse exactly once. The phase
+    // keeps shadow-map shafts around the source without a full-sky purple veil.
+    float vlIntensity = VL_STRENGTH * shadowFade
+                      * getEndVolumetricPhase(viewLightCosine);
+    vec3 vlColor = endLightCol * (vlIntensity * 0.10);
     #else
     float vlIntensity = fmix((VoL * VoL * VL_STRENGTH_RATIO + (1.0 - VL_STRENGTH_RATIO)) * (1.0 - timeBrightness), 1.0 + sunVisibility, wetness);
           vlIntensity += pow(VoL, 1.5) * timeBrightness;
           vlIntensity *= 1.0 + pow8(VoL) * (2.0 + pow16(VoL) * 3.0);
           vlIntensity *= fmix(VL_NIGHT * 4.0, fmix(VL_MORNING_EVENING, VL_DAY, timeBrightness), sunVisibility);
-          vlIntensity *= VL_STRENGTH * shadowFade * caveFactor * (1.0 + closedSpaceFactor * 0.60);
+          vlIntensity *= VL_STRENGTH * shadowFade * caveFactor;
 
     vec3 nSkyColor = normalize(skyColor + vec3(0.000001)) * fmix(vec3(1.0), biomeColor, sunVisibility * isSpecificBiome);
     vec3 vlColor = fmix(lightCol, nSkyColor, timeBrightness * 0.75) * vlIntensity * 0.10;
     #endif
-    // Water is a denser scattering medium. Keep the same raymarch and
-    // shadow lookups, but integrate its scattering over a shorter interval.
+    // Water uses the same RGB extinction and source term as its surface and
+    // underwater resolve. Only the visibility is integrated by this raymarch.
     bool underwater = isEyeInWater == 1;
-    float vlDensity = underwater ? 0.060 : 0.0075;
+    #ifdef END
+    // The local End haze gives nearby pillar shadows a useful optical depth.
+    // Its source is still exactly current-pulse weighted; it has no emission
+    // or stored radiance after the flash has finished.
+    float vlDensity = 0.012;
+    #else
+    float vlDensity = 0.0075;
+    #endif
+    WaterMedium waterMedium = getWaterMedium(getWaterTint(fogColor));
+    vec3 waterTransmittance = vec3(1.0);
 
     if (underwater) {
-        // Do not inherit the air-only VoL^1.5 and cave-factor gates: underwater
-        // shafts remain visible when looking across or away from the sun.
-        float phase = 0.55 + 0.95 * pow4(VoL);
         #ifdef END
-        vlColor = endLightCol * (VL_STRENGTH * shadowFade * phase * 0.0875);
+        vlColor = getWaterDirectionalLight(lightCol, viewLightCosine);
         #else
-        float waterIntensity = VL_STRENGTH * shadowFade * mix(VL_NIGHT * 0.18,
-            mix(VL_MORNING_EVENING, VL_DAY, timeBrightness), sunVisibility);
-        vlColor = lightCol * vec3(0.35, 0.78, 1.0) * (waterIntensity * phase * 0.35);
+        vlColor = getWaterDirectionalLight(lightCol, viewLightCosine) * (shadowFade * (1.0 - wetness * 0.5))
+                * getWaterDirectionalTimeResponse(sunVisibility, timeBrightness);
+        #endif
+        if (maxOf(waterMedium.scatteringAlbedo) <= 0.0) vlColor = vec3(0.0);
+        #if !defined SHADOW_COLOR || !defined WATER_CAUSTICS || WATER_NORMALS == 0
+        vlColor = vec3(0.0);
         #endif
     }
 
@@ -183,6 +168,7 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
 
     vec3 shadowRayStart = diagonal3(shadowProjection) * shadowModelView[3].xyz + shadowProjection[3].xyz;
     vec3 shadowRayDirection = diagonal3(shadowProjection) * (mat3(shadowModelView) * nWorldPos);
+    float shadowDistanceScale = maxOf(abs(nWorldPos) / vec3(shadowDistance, shadowDistance + 64.0, shadowDistance));
 
     #if defined VC_SHADOWS && defined VOLUMETRIC_CLOUDS
     float cloudHeight = VC_CLOUD_HEIGHT + VC_CLOUD_THICKNESS * VC_CLOUD_BODY_SCALE * 0.35;
@@ -195,7 +181,7 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
     #endif
     #endif
 
-    //The same eight iterations cover the full local voxel box and the distant rays.
+    //The same fixed iteration budget covers the voxel box and directional light.
     //There is no geometry-dependent remapping and no second LPV march.
     for (int i = 0; i < VL_STEPS; i++) {
         float sampleJitter = clamp(fract(dither + float(i) * 0.61803398875), 0.05, 0.95);
@@ -208,15 +194,25 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
         if (doVolumetricLight && vlStepLength > 0.0) {
             float sampleDistance = mix(vlSegmentStart, vlEnd, sampleJitter);
             vec3 sampleWorldPos = nWorldPos * sampleDistance;
+            #if defined VC_SHADOWS && defined VOLUMETRIC_CLOUDS
             vec3 samplePosition = sampleWorldPos + cameraPosition;
-            float vlStepTransmittance = exp(-vlDensity * vlStepLength);
-            float vlStepWeight = vlTransmittance * (1.0 - vlStepTransmittance);
-                  vlTransmittance *= vlStepTransmittance;
+            #endif
+            vec3 vlStepWeight;
+            if (underwater) {
+                vlStepWeight = getWaterScatteringWeight(waterMedium, waterTransmittance, vlStepLength);
+            } else {
+                float vlStepTransmittance = exp(-vlDensity * vlStepLength);
+                vlStepWeight = vec3(vlTransmittance * (1.0 - vlStepTransmittance));
+                vlTransmittance *= vlStepTransmittance;
+            }
 
             #if defined VC_SHADOWS && defined VOLUMETRIC_CLOUDS
-            if (samplePosition.y < cloudHeight) {
+            if (underwater || samplePosition.y < cloudHeight) {
             #endif
-                float shadowDistanceFade = maxOf(abs(sampleWorldPos) / vec3(shadowDistance, shadowDistance + 64.0, shadowDistance));
+                // This smooth range envelope belongs to the integration cell,
+                // not its random shadow lookup. Jittering it made a uniformly
+                // lit column pulse even when neither the scene nor light moved.
+                float shadowDistanceFade = shadowDistanceScale * (vlSegmentStart + vlEnd) * 0.5;
                       shadowDistanceFade = 1.0 - smoothstep(0.75, 1.0, shadowDistanceFade);
                 vec3 directVisibility = vec3(0.0);
                 #if defined SHADOW_COLOR && defined VL_COLOR_SHADOWS
@@ -252,9 +248,6 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
                 #if defined SHADOW_COLOR && defined VL_COLOR_SHADOWS
                       vlSample += coloredLight;
                 #endif
-                #ifdef VL_SCREEN_OCCLUSION
-                if (!underwater && maxOf(vlSample) > 0.0001 && worldLightVec.y < 0.35) vlSample *= volumetricScreenVisibility(sampleWorldPos, worldLightVec);
-                #endif
 
                 #if defined VC_SHADOWS && defined VOLUMETRIC_CLOUDS
                 if (shadowFade > 0.0) {
@@ -262,7 +255,7 @@ vec4 computeVolumetricLight(vec2 coord, float depth, float dither) {
                     vlSample *= 1.0 - pow4(cloudShadow) * shadowFade;
                 }
 
-                vlSample *= 1.0 - clamp(samplePosition.y / cloudHeight, 0.0, 1.0);
+                if (!underwater) vlSample *= 1.0 - clamp(samplePosition.y / cloudHeight, 0.0, 1.0);
                 #endif
 
                 scatteredLight += vlSample * vlStepWeight;

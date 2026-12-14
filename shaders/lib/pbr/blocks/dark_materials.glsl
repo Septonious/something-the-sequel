@@ -1,3 +1,3 @@
 else if (material2 == 303) { //Dark blocks (deepslate, basalt, etc)
-    smoothness = lAlbedo * lAlbedo * 0.1;
+    smoothness = mix(0.015, 0.09, surfacePolish * surfacePolish);
 }

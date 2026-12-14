@@ -121,6 +121,11 @@ vec4 TemporalAA(inout vec3 color, float tempData, float z1) {
     );
     blendFactor *= exp(-length(velocity)) * 0.5 + 0.4;
 
+    #ifdef END
+    // React to an actual lighting step, not to the full 5-19 second event.
+    // The normalized diffuse history already follows the pulse at display.
+    blendFactor *= 1.0 - clamp(endFlashLightingChange() * 8.0, 0.0, 1.0);
+    #endif
     color = mix(color, tempColor, blendFactor);
 
     return vec4(tempData, color);

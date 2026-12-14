@@ -98,15 +98,17 @@ float giMovingVisibility(vec3 a, vec3 b, vec3 receiver, vec3 normal) {
     return 1.0 - clamp(occlusion, 0.0, 1.0);
 }
 
-vec3 giMovingConnect(vec3 p, vec3 n, vec3 source, vec3 flux) {
+vec3 giMovingConnect(vec3 p, vec3 geometryNormal, vec3 shadingNormal, vec3 source, vec3 flux) {
     vec3 d = source - p;
     float r2 = dot(d, d);
 
     if (r2 >= 144.0 || r2 < 0.0025) return vec3(0.0);
-    float cosine = max(dot(n, d * inversesqrt(r2)), 0.0);
+    vec3 direction = d * inversesqrt(r2);
+    if (dot(geometryNormal, direction) <= 0.0) return vec3(0.0);
+    float cosine = max(dot(shadingNormal, direction), 0.0);
 
     if (cosine <= 0.0) return vec3(0.0);
-    float visibility = giMovingVisibility(p + n * 0.035, source, p, n);
+    float visibility = giMovingVisibility(p + geometryNormal * 0.035, source, p, geometryNormal);
 
     if (visibility <= 0.0) return vec3(0.0);
 
@@ -115,7 +117,7 @@ vec3 giMovingConnect(vec3 p, vec3 n, vec3 source, vec3 flux) {
 }
 
 // Direct current-frame emissive-pixel paths. No fixed secondary direction or history.
-vec3 giMovingPathLight(vec3 p, vec3 n) {
+vec3 giMovingPathLight(vec3 p, vec3 geometryNormal, vec3 shadingNormal) {
     if (!isInsideVoxelVolume(worldToVoxel(ToWorld(p)))) return vec3(0.0);
     vec3 result = vec3(0.0);
 
@@ -135,13 +137,13 @@ vec3 giMovingPathLight(vec3 p, vec3 n) {
             continue;
         }
 
-        if (pending) result += giMovingConnect(p, n, lastSource, lastFlux);
+        if (pending) result += giMovingConnect(p, geometryNormal, shadingNormal, lastSource, lastFlux);
         lastSource = source;
         lastFlux = flux;
         pending = true;
     }
 
-    if (pending) result += giMovingConnect(p, n, lastSource, lastFlux);
+    if (pending) result += giMovingConnect(p, geometryNormal, shadingNormal, lastSource, lastFlux);
     return min(result * (GI_STRENGTH / float(giMovingSamples)), vec3(32.0));
 }
 #endif

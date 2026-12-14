@@ -121,7 +121,11 @@ vec3 pbrWorldRay(vec3 worldPos, vec3 geometryNormal, vec3 direction, float sky, 
         float screenWeight = !giVoxelReflective(hitWord) && !giVoxelSeeThrough(hitWord) ? voxelHitScreen(depthtex0, hitPos, hitFace, screenUV) * 0.85 : 0.0;
         vec3 screenVisible = screenWeight > 0.0 ? pow(max(texture2D(colortex0, screenUV).rgb, vec3(0.0)), vec3(2.2)) : vec3(0.0);
 #endif
-        vec3 albedo = reflectionHitAlbedo(reflectionAtlas, hitFace, hitPos, hitWord, traveled * 2.0 / max(gbufferProjection[1][1] * viewHeight, 1.0));
+        // Each ray already samples the GGX roughness lobe. Filter its raster
+        // footprint only: a second roughness cone on every sampled hit blurs
+        // textures twice and loses detail before temporal reconstruction.
+        float pixelFootprint = traveled * 2.0 / max(gbufferProjection[1][1] * viewHeight, 1.0);
+        vec3 albedo = reflectionHitAlbedo(reflectionAtlas, hitFace, hitPos, hitWord, pixelFootprint);
         vec3 radiance = giHitRadianceWithAlbedo(hitCell, hitFace, hitPos, hitWord, mat3(gbufferModelViewInverse) * lightVec, 1.0, albedo);
 
         if (giVoxelSeeThrough(hitWord)) {
@@ -149,8 +153,8 @@ vec3 pbrWorldRay(vec3 worldPos, vec3 geometryNormal, vec3 direction, float sky, 
         }
 
         vec3 n = giHitNormal;
-        float lum = clamp(length(pow(max(albedo, vec3(0.0)), vec3(1.0 / 2.2))), 0.0, 1.0);
-        vec3 f0 = mix(vec3(0.04), clamp(albedo * 0.86, vec3(0.0), vec3(0.88)), mix(0.72, 0.90, lum));
+        float lum = smoothstep(0.08, 0.92, dot(pow(max(albedo, vec3(0.0)), vec3(1.0 / 2.2)), vec3(0.2126, 0.7152, 0.0722)));
+        vec3 f0 = mix(vec3(0.04), clamp(albedo * 0.86, vec3(0.0), vec3(0.88)), mix(0.62, 0.80, lum));
         vec3 fresnel = mix(f0, vec3(1.0), pow5(clamp(1.0 + dot(n, direction), 0.0, 1.0))) * 0.82;
         accumulated += throughput * (radiance * (1.0 - fresnel) + giPassLight);
         throughput *= fresnel * giPassTint;

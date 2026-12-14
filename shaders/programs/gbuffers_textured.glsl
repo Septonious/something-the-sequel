@@ -41,7 +41,10 @@ uniform ivec2 eyeBrightnessSmooth;
 uniform vec3 cameraPosition;
 uniform vec4 lightningBoltPosition;
 
-uniform sampler2D texture, noisetex;
+// Use the atlas sampler's canonical name on both the legacy textured fallback
+// and Iris' dedicated particle programs. It always follows the current draw's
+// atlas (block debris and particle sprites do not share one fixed texture).
+uniform sampler2D gtexture, noisetex;
 #if defined GI && defined GI_PARTICLE_PASS && defined GI_PARTICLE_LIGHTING
 uniform sampler3D floodfillSampler, floodfillSamplerCopy, giCacheSampler;
 #endif
@@ -88,7 +91,7 @@ uniform mat4 shadowModelView;
 
 // Main //
 void main() {
-    vec4 rawParticle = texture2D(texture, texCoord);
+    vec4 rawParticle = texture2D(gtexture, texCoord);
     vec4 albedo = rawParticle * color;
 
     if (albedo.a <= 0.02) discard;
@@ -110,7 +113,7 @@ void main() {
     float subsurface = 0.0;
     float emission = 0.0;
     #if defined GI && defined GI_FIREWORK_LIGHTS && defined GI_PARTICLE_LATE
-    float particleEmission = giParticleEmission(rawParticle, color, lightmap, textureSize(texture, 0).x);
+    float particleEmission = giParticleEmission(rawParticle, color, lightmap, textureSize(gtexture, 0).x);
 
     if (particleEmission > 0.0) {
         emission = particleEmission;
@@ -143,21 +146,11 @@ void main() {
     Fog(albedo.rgb, viewPos, atmosphereColor, 0.0);
 
     gl_FragData[0] = albedo;
-    #ifdef GI_PARTICLE_LATE
-    #ifdef GI
-    /* RENDERTARGETS: 0,11 */
-    #if defined GI_DYNAMIC_LIGHTS && defined GI_FIREWORK_LIGHTS
-    float movingEmission = giPackMovingEmission(giEmission * albedo.a);
-
-    if (movingEmission > 0.0 && giMovingSeen == 0u) giMovingSeen = 1u;
-    gl_FragData[1] = vec4(1.0, giPackMovingDepth(gl_FragCoord.z), movingEmission);
-    #else
-    gl_FragData[1] = vec4(1.0, 0.0, 0.0, 0.0);
-    #endif
-    #else
-    /* RENDERTARGETS: 0 */
-    #endif
-    #else
+    // Opaque particles can be submitted before deferred even with
+    // particles.ordering=after (the current Iris 26.3 feature renderer does so).
+    // Every covered sprite owns both the forward colour and the material tag:
+    // leaving the floor's negative normal tag would light this RGB a second
+    // time as terrain. Clearing the staging records is safe after deferred too.
     #ifdef GENERATED_MATERIAL_DATA
     /* RENDERTARGETS: 0,9,10,11,13,7,4 */
     gl_FragData[5] = vec4(0.0);
@@ -166,13 +159,25 @@ void main() {
     #endif
     gl_FragData[1] = vec4(0.0);
     gl_FragData[2] = vec4(0.0);
-    gl_FragData[3] = vec4(0.0);
+    #ifdef GI_PARTICLE_LATE
+    #if defined GI && defined GI_DYNAMIC_LIGHTS && defined GI_FIREWORK_LIGHTS
+    float movingEmission = giPackMovingEmission(giEmission * albedo.a);
+
+    if (movingEmission > 0.0 && giMovingSeen == 0u) giMovingSeen = 1u;
+    gl_FragData[3] = vec4(1.0, giPackMovingDepth(gl_FragCoord.z), movingEmission);
+    #else
+    gl_FragData[3] = vec4(1.0, 0.0, 0.0, 0.0);
+    #endif
+    #else
+    // Textured fallback draws can include early opaque particles. Preserve the
+    // transient tag even when the dedicated late particle program is bypassed.
+    gl_FragData[3] = vec4(0.45, 0.0, 0.0, 0.0);
+    #endif
     gl_FragData[4] = vec4(0.0);
     #ifdef GENERATED_MATERIAL_DATA
     gl_FragData[6] = vec4(0.0);
     #else
     gl_FragData[5] = vec4(0.0);
-    #endif
     #endif
 }
 

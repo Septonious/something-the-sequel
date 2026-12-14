@@ -128,8 +128,35 @@ vec3 giViewNormal(vec2 coord, vec3 viewPos, out bool thin) {
     return normal;
 }
 
-#if defined GI_MATERIAL_NORMALS && defined GI_VOXEL_NORMALS
+#ifdef GI_MATERIAL_NORMALS
 #include "/lib/util/octNormal.glsl"
+#endif
+
+// Opaque staging already contains the generated/LabPBR shading normal in rg.
+// ba is its separate geometric normal; keep that for depth planes and bias.
+// Forward/particle records have no negative staging tag and fall back safely.
+vec3 giShadingNormal(vec4 encoded, vec3 geometryNormal) {
+    #ifdef GI_MATERIAL_NORMALS
+    if (encoded.a >= -2.0 && encoded.a <= -1.0 && all(greaterThanEqual(encoded.rgb, vec3(0.0))) && all(lessThanEqual(encoded.rgb, vec3(1.0))) && !any(isnan(encoded)) && !any(isinf(encoded))) {
+        vec3 shading = pbrOctDecode(encoded.rg);
+
+        if (dot(shading, geometryNormal) > 0.02) return shading;
+    }
+    #endif
+    return geometryNormal;
+}
+
+// Display filtering may share samples on the same geometric plane without
+// flattening differently oriented material details. This does not reject or
+// shorten the raw temporal history/reservoir of that surface.
+float giShadingAgreement(vec4 encoded, vec3 geometryNormal, vec3 shadingNormal) {
+    float alignment = clamp(dot(giShadingNormal(encoded, geometryNormal), shadingNormal), 0.0, 1.0);
+    float a2 = alignment * alignment;
+    float a4 = a2 * a2;
+    return a4 * a4;
+}
+
+#if defined GI_MATERIAL_NORMALS && defined GI_VOXEL_NORMALS
 bool giStagedTerrainNormal(vec4 encoded, vec4 meta, vec3 viewPos, out vec3 n) {
     if (encoded.a > -1.0 || encoded.a < -2.0 || meta.r > 0.03) return false;
     int flags = int(uint(meta.b * 65535.0 + 0.5) & 31u);
@@ -192,9 +219,11 @@ bool giIsCanopy(float marker) {
     return marker > 0.03 && marker < 0.125;
 }
 
+#include "/lib/vx/giParticleReactive.glsl"
+
 bool giIsTransientSurface(float marker) {
     // Moving item geometry shares the transient-history path with particles.
-    return (marker > 0.4 && marker < 0.5)
+    return giParticleReactive(marker)
         #ifdef GI_DYNAMIC_LIGHTS
         || abs(marker - 1.0 / 65535.0) < 0.5 / 65535.0
         #endif

@@ -1,5 +1,7 @@
 #ifndef SOLAS_SURFACE_LIGHTING
 #define SOLAS_SURFACE_LIGHTING
+#include "/lib/lighting/blockLightmap.glsl"
+
 #ifdef VC_SHADOWS
 #if defined OVERWORLD && defined VOLUMETRIC_CLOUDS && (defined GBUFFERS_TERRAIN || defined GBUFFERS_BLOCK || defined GBUFFERS_ENTITIES || defined GBUFFERS_TEXTURED || defined GBUFFERS_WATER || defined SOLAS_DEFERRED_LIGHTING)
 #include "/lib/lighting/cloudShadows.glsl"
@@ -54,8 +56,8 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
     if (surfaceKind == 1) NoL = pow(NoL, 1.0 + float(subsurface > 0.5) * 0.5);
 
     //Block Lighting
-    float blockLightMap = pow6(lightmap.x * lightmap.x) * 2.0 + max(lightmap.x - 0.05, 0.0);
-          blockLightMap *= blockLightMap * 0.5;
+    float blockLightFalloff = vanillaBlockLightFalloff(lightmap.x);
+    float blockLightMap = 1.15 * blockLightFalloff;
 
     vec3 blockLighting = blockLightCol * blockLightMap;
     #ifdef OVERWORLD
@@ -105,11 +107,14 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
     #endif
 
     #ifdef GI
-    result.farIntensity = sqrt(clamp(0.25 * pow2(min(lightmap.x * (15.0 / 14.0), 1.0)) * vanillaDiffuse
+    // Keep the far fallback's lower calibration while sharing the same
+    // falloff as forward receivers. Square-root encoding preserves dim light
+    // in the existing UNORM8 field; the resolve only squares it back to linear.
+    result.farIntensity = sqrt(clamp(0.20 * blockLightFalloff * vanillaDiffuse
     #if AO_TYPE == 3
         * ambientAO
     #endif
-        / 4.5, 0.0, 1.0));
+        , 0.0, 1.0));
     #ifdef GBUFFERS_HAND
     blockLighting *= 0.2;
     #elif defined GI_PARTICLE_PASS
@@ -117,7 +122,7 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
     blockLighting = giParticleBlockLight(worldPos, screenPos.xy, -viewPos.z, blockLighting);
     #endif
     // If particle GI is disabled, retain vanilla lightmap rather than blacking out sprites.
-    #elif defined SOLAS_FORWARD_TRANSLUCENT
+    #elif defined SOLAS_FORWARD_TRANSLUCENT || defined GBUFFERS_TEXTURED
     // These surfaces are shaded after the opaque resolve. Retain vanilla light.
     #elif defined GBUFFERS_WATER
     float farWeight = 1.0 - giVolumeWeight(worldToVoxel(worldPos));
@@ -144,9 +149,17 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
 
     //Subsurface scattering
     float VoL = clamp(dot(normalize(viewPos), lightVec), 0.0, 1.0);
+    #ifdef END
+    // No shadow or subsurface work is needed between flashes.
+    if (getEndFlashStrength() <= 0.0) NoL = 0.0;
+    #endif
     float sss = 0.0;
 
-    if (subsurface > 0.0) {
+    if (subsurface > 0.0
+    #ifdef END
+        && getEndFlashStrength() > 0.0
+    #endif
+    ) {
         sss = pow8(VoL) * shadowFade * (1.0 - wetness * 0.5);
         NoL += subsurface * shadowVisibility * (1.0 + sss) * 0.5;
     }
@@ -249,18 +262,18 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
         , clamp(maxOf(shadow * rainFactor * shadowFade), 0.0, 1.0));
     #endif
     #elif defined END
-    vec3 endAmbient = ambientCol * (1.0 - VoL * 0.5);
+    vec3 endAmbient = ambientCol;
     #if AO_TYPE == 3
     endAmbient *= ambientAO;
     #endif
-    vec3 sceneLighting = mix(endAmbient, lightCol, shadow);
-    vec3 directSceneLighting = sceneLighting - endAmbient;
+    vec3 directSceneLighting = lightCol * shadow;
+    vec3 sceneLighting = endAmbient + directSceneLighting;
     #ifdef GI
     result.surface = vec2(vanillaDiffuse
     #if AO_TYPE == 3
         * ambientAO
     #endif
-        , clamp(maxOf(shadow), 0.0, 1.0));
+        , 0.0); // End GI is additive; flash visibility belongs to direct lighting only.
     #endif
     #elif defined NETHER
     vec3 sceneLighting = pow(netherColSqrt, vec3(0.75)) * 0.035;
@@ -293,7 +306,7 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
         #else
         specularHighlight = getSpecularHighlight(
             newNormal, viewPos, smoothnessF, metalness, albedo,
-            effectiveF0, endLightColSqrt * 0.125, shadow / max(NoL + 0.001, 0.001), vertexAlpha
+            effectiveF0, endFlashColSqrt * (getEndFlashStrength() * 0.125), shadow / max(NoL + 0.001, 0.001), vertexAlpha
         );
         #endif
 
@@ -313,7 +326,7 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
 
     //Vanilla AO
     #if AO_TYPE == 0
-    float aoMixer = (1.0 - vanillaAo) * (1.0 - blockLightMap) * (1.0 - emissionMask) * (1.0 - subsurface);
+    float aoMixer = (1.0 - vanillaAo) * (1.0 - clamp(blockLightMap, 0.0, 1.0)) * (1.0 - emissionMask) * (1.0 - subsurface);
     #if defined OVERWORLD || defined END
           aoMixer *= 1.0 - clamp(maxOf(shadow), 0.0, 1.0) * 0.5;
     #endif

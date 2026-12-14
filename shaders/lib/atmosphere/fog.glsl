@@ -130,7 +130,8 @@ float getNormalFog(inout vec3 color, in vec3 atmosphereColor, in vec3 viewPos, i
     float fog = 1.0 - exp(-0.0001 * length(wpos));
           fog = clamp(fog * density * 0.1, 0.0, 1.0);
 
-    vec3 fogCol = endLightColSqrt;
+    // Flash haze comes from the localized, shadowed volumetric pass.
+    vec3 fogCol = endAmbientColSqrt * 0.175;
 	#endif
 
     //Mixing Colors depending on depth

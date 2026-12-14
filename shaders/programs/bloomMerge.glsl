@@ -1,40 +1,32 @@
 #include "/lib/common.glsl"
+#include "/lib/post/bloomAtlas.glsl"
+
+uniform float viewWidth, viewHeight;
 
 #ifdef FSH
-
-in vec2 texCoord;
 
 uniform sampler2D colortex0;
 
 void main() {
-    float x = min(texCoord.x, 1.0 - 1e-7);
-    int tileIndex = int(-log2(1.0 - x));
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    int tile = bloomTileAt(pixel, ivec2(viewWidth, viewHeight));
+    if (tile < 0 || (tile & 1) == 0) discard;
 
-    if ((tileIndex & 1) == 1) {
-        vec3 bloom = texelFetch(
-            colortex0,
-            ivec2(gl_FragCoord.xy),
-            0
-        ).rgb;
-
-        /* DRAWBUFFERS:0 */
-        gl_FragData[0] = vec4(bloom, 1.0);
-    } else {
-        discard;
-    }
+    // The flip target already holds even levels. Complete the atlas with the
+    // odd levels from the other side without touching unwritten padding.
+    /* DRAWBUFFERS:0 */
+    gl_FragData[0] = vec4(texelFetch(colortex0, pixel, 0).rgb, 1.0);
 }
 
 #endif
 
-//**//**//**//**//**//**//**//**//**//**//**//**//**//**//
-
 #ifdef VSH
 
-out vec2 texCoord;
-
 void main() {
-    texCoord = gl_Vertex.xy * vec2(0.5, 0.25) + vec2(0.5, 0.75);
-    gl_Position = vec4(texCoord * 2.0 - 1.0, 0.0, 1.0);
+    vec2 size = vec2(viewWidth, viewHeight);
+    ivec4 bounds = bloomTileBounds(1, ivec2(size));
+    vec2 position = mix(vec2(bounds.xy), size, gl_Vertex.xy) / size;
+    gl_Position = vec4(position * 2.0 - 1.0, 0.0, 1.0);
 }
 
 #endif

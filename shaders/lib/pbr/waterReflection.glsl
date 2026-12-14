@@ -1,7 +1,7 @@
 vec3 getUnderwaterReflectionFog(vec3 colour, vec3 direction, float pathLength) {
-    vec3 colorMult = vec3(1.0);
-    vec4 waterFog = getWaterFog(colorMult, direction * pathLength);
-    vec3 fogged = mix(pow(max(colour, vec3(0.0)), vec3(2.2)) * colorMult, waterFog.rgb, waterFog.a);
+    vec2 eyeLightmap = vec2(eyeBrightnessSmooth) / 240.0;
+    WaterOptics optics = getWaterOptics(pathLength, getWaterTint(fogColor), getWaterAmbientLight(eyeLightmap));
+    vec3 fogged = pow(max(colour, vec3(0.0)), vec3(2.2)) * optics.transmittance + optics.scattering;
     return pow(max(fogged, vec3(0.0)), vec3(1.0 / 2.2));
 }
 
@@ -28,7 +28,7 @@ vec3 getSnellWindow(vec3 worldPos, vec3 viewPos, vec3 nViewPos, vec3 newNormal, 
     bool farGeometry;
     vec3 farHit = farReflectionTrace(depthtex1, viewPos, viewRefraction, max(traceDistance, 4.0), dither, farGeometry);
 
-    if (farGeometry) transmitted = mix(transmitted, pow8(texture2D(gaux1, farHit.xy).rgb) * 256.0, farHit.z);
+    if (farGeometry) transmitted = mix(transmitted, texture2D(gaux1, farHit.xy).rgb, farHit.z);
 
     if (farHit.z == 0.0 || !farGeometry) {
         vec4 probeHit = farProbeTrace(worldPos, worldRefraction, max(traceDistance, 4.0), dither);
@@ -41,7 +41,7 @@ vec3 getSnellWindow(vec3 worldPos, vec3 viewPos, vec3 nViewPos, vec3 newNormal, 
     return transmitted;
 }
 
-void getReflection(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, in vec3 nViewPos, in vec3 newNormal, in float fresnel, in float skyLightMap) {
+void getReflection(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, in vec3 nViewPos, in vec3 newNormal, in float fresnel, in float skyLightMap, bool linearBlend) {
     float border = 0.0;
     float dither = Bayer8(gl_FragCoord.xy);
 
@@ -51,20 +51,12 @@ void getReflection(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, in vec3
 
     border = clamp(13.333 * (1.0 - border), 0.0, 1.0);
 
-    vec4 reflection = texture2D(gaux1, reflectPos.xy);
-         reflection.rgb = pow8(reflection.rgb) * 256.0;
-         reflection.rgb *= float(reflection.a > 0.0);
-         reflection.a *= border;
-
-	#ifdef WORLD_SPACE_REFLECTIONS
-    if (reflection.a > 0.0) {
-        float reflectDepth = texture2D(depthtex1, reflectPos.xy).r;
-        vec3 reflectEnd = ToView(reflectPos.xyz);
-        float reflectBehind = ToView(vec3(reflectPos.xy, reflectDepth)).z - reflectEnd.z;
-
-        reflection.a *= float(reflectDepth < 1.0 && reflectBehind > -0.25 && reflectBehind < 0.25 + 0.5 * length(reflectEnd - viewPos));
+    // colortex4/gaux1 is R11F_G11F_B10F: its sampled alpha is always one,
+    // including after a ray miss. Only a converged geometry hit owns SSR.
+    vec4 reflection = vec4(0.0);
+    if (reflectPos.w > 0.5 && border > 0.0) {
+        reflection = vec4(texture2D(gaux1, reflectPos.xy).rgb, border);
     }
-	#endif
 
 	#ifdef OVERWORLD
     vec3 falloff = albedo.rgb;
@@ -118,7 +110,9 @@ void getReflection(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, in vec3
             bool farGeometry;
             vec3 farHit = farReflectionTrace(depthtex1, viewPos, viewReflection, max(traceDistance, 4.0), dither, farGeometry);
 
-            if (farHit.z > 0.0) falloff = mix(falloff, pow8(texture2D(gaux1, farHit.xy).rgb) * 256.0, farHit.z);
+            // Screen-space sky is not a geometry hit. Keep the full-direction
+            // capture on a miss, including directions outside the current view.
+            if (farGeometry && farHit.z > 0.0) falloff = mix(falloff, texture2D(gaux1, farHit.xy).rgb, farHit.z);
 
             if (farHit.z == 0.0 || !farGeometry) {
                 vec4 probeHit = farProbeTrace(worldPos, worldReflection, max(traceDistance, 4.0), dither);
@@ -145,5 +139,9 @@ void getReflection(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, in vec3
 
     vec3 finalReflection = max(mix(falloff, reflection.rgb, reflection.a), vec3(0.0));
 
-    albedo.rgb = mix(albedo.rgb, finalReflection, fresnel);
+    if (linearBlend) {
+        albedo.rgb = pow(mix(pow(max(albedo.rgb, vec3(0.0)), vec3(2.2)), pow(finalReflection, vec3(2.2)), fresnel), vec3(1.0 / 2.2));
+    } else {
+        albedo.rgb = mix(albedo.rgb, finalReflection, fresnel);
+    }
 }

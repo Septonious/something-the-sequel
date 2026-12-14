@@ -436,7 +436,7 @@ void main() {
 
         if (z0 > 0.56 && maxOf(receptor) > 0.0 && giFade < 1.0) {
             float level = resolvedReceptor.a;
-            vec3 farLight = blockLightCol * (level * level * (4.5 * GI_FALLBACK_STRENGTH));
+            vec3 farLight = blockLightCol * (level * level * GI_FALLBACK_STRENGTH);
             #ifdef GI_FAR_COLOR_BLUR
             farLight = giFarTint(farLight, texCoord, -surfaceView.z);
             #endif
@@ -536,7 +536,9 @@ void main() {
     gl_FragData[4] = vec4(0.0);
     #endif
     gl_FragData[0].rgb = color;
-    gl_FragData[1].rgb = pow(color.rgb, vec3(0.125)) * 0.5;
+    // The opaque capture is floating-point HDR. Keep display-space radiance
+    // directly; the legacy eighth-root packing wastes its colour precision.
+    gl_FragData[1].rgb = max(color.rgb, vec3(0.0));
     gl_FragData[2] = vc;
     gl_FragData[3].rg = cloudRange;
 }

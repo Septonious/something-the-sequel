@@ -230,8 +230,13 @@ vec3 getBlocklightColor(int id) {
     else if (id == 79) color = normalize(vec3(1.00, 0.70, 0.05)) * 0.20;
 	#endif
 
-    //Chorus
-    else if (id == 80) color = vec3(0.12, 0.1, 0.1);
+    // Chorus flower: faint ivory from its bright center, not the purple shell.
+    else if (id == 80) {
+        color = vec3(1.0, 0.96, 0.80) * 0.08;
+        #ifndef GI
+        color *= chorusFlashBoost();
+        #endif
+    }
 
 	//Crimson Fungus
     else if (id == 81) color = vec3(1.1, 0.3, 0.1) * 0.25;

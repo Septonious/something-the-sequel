@@ -7,7 +7,7 @@ float ang = (fractTimeAngle + (cos(fractTimeAngle * 3.14159265358979) * -0.5 + 0
 vec3 sunVec = normalize((gbufferModelView * vec4(vec3(-sin(ang), cos(ang) * sunRotationData) * 2000.0, 1.0)).xyz);
 #elif defined END
 const vec2 sunRotationData = vec2(cos(sunPathRotation * 0.01745329251994), -sin(sunPathRotation * 0.01745329251994));
-vec3 sunVec = normalize(mat3(gbufferModelView) * endLightDirection);
+vec3 sunVec = getEndFlashViewDirection();
 #else
 vec3 sunVec = vec3(0.0);
 #endif

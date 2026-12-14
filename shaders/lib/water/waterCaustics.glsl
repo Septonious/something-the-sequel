@@ -1,14 +1,16 @@
-// World-space UVs are shared by the five height probes; only the offset varies.
+// Solas V3's five-probe focusing pattern, adapted to the coherent channels
+// of the current packed noise. B is sampling noise and must not shape water.
+// UVs are shared by all probes; only their texel offset varies.
 float getWaterHeightMap(vec2 uvA, vec2 uvB, vec2 offset) {
     float noise = 0.0;
     offset /= 256.0;
 
     #if WATER_NORMALS == 1
-    float noiseA = texture2D(noisetex, uvA + offset).g;
-    float noiseB = texture2D(noisetex, uvB + offset).g;
+    float noiseA = 0.280 + (texture2D(noisetex, uvA + offset).g - 0.4145) * 0.850;
+    float noiseB = 0.280 + (texture2D(noisetex, uvB + offset).g - 0.4145) * 0.850;
     #elif WATER_NORMALS == 2
-    float noiseA = texture2D(noisetex, uvA + offset).r;
-    float noiseB = texture2D(noisetex, uvB + offset).r;
+    float noiseA = (0.456 + (texture2D(noisetex, uvA + offset).r - 0.5) * 1.275) * 1.25;
+    float noiseB = 0.456 + (texture2D(noisetex, uvB + offset).r - 0.5) * 1.275;
     noiseA *= noiseA;
     noiseB *= noiseB;
     #endif
@@ -17,7 +19,9 @@ float getWaterHeightMap(vec2 uvA, vec2 uvB, vec2 offset) {
     noise = mix(noiseA, noiseB, WATER_NORMAL_DETAIL);
     #endif
 
-    return noise * WATER_NORMAL_BUMP;
+    // The original focusing field is independent of the surface-normal
+    // artistic bump setting; multiplying here squares that setting later.
+    return noise;
 }
 
 float getWaterCaustics(vec3 waterPos) {

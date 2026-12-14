@@ -518,8 +518,6 @@ option.PBR_REFLECTION_SAMPLES.comment=Rays traced for rougher reflective surface
 
 option.GI_LABPBR_EMISSION=LabPBR Emission
 option.GI_LABPBR_EMISSION.comment=Make surfaces glow where the resource pack's specular maps mark them as emissive (LabPBR). Combines with Generated Emission.
-option.VL_SCREEN_OCCLUSION=Screen-Space Godray Occlusion
-option.VL_SCREEN_OCCLUSION.comment=Use visible depth to reject some low-sun light shafts missed by the shadow map. Offscreen blockers cannot be detected.
 
 
 option.GI_SKY_INTENSITY=Skylight GI Intensity
@@ -550,7 +548,7 @@ screen.GI_DIAGNOSTICS.comment=Debug views and a fallback for unsupported emitter
 
 # End and nebula color options
 screen.END_LIGHT_COLORS=End Lighting
-screen.END_DIRECT_COLOR=Direct Light
+screen.END_FLASH_COLOR=Flash Light
 screen.END_AMBIENT_COLOR=Ambient Light
 screen.END_NEBULA_COLORS=End Nebula
 screen.OVERWORLD_NEBULA_COLORS=Overworld Nebula
@@ -562,10 +560,11 @@ screen.END_NEBULA_GOLD_COLOR=Gold Color
 screen.END_NEBULA_GREEN_COLOR=Green Color
 screen.END_NEBULA_OLIVE_COLOR=Olive Color
 screen.END_NEBULA_RIM_COLOR=Rim Color
-option.END_DIRECT_R=Red
-option.END_DIRECT_G=Green
-option.END_DIRECT_B=Blue
-option.END_DIRECT_INTENSITY=Intensity
+option.END_FLASH_R=Red
+option.END_FLASH_G=Green
+option.END_FLASH_B=Blue
+option.END_FLASH_INTENSITY=Flash Light Intensity
+option.END_FLASH_INTENSITY.comment=Peak intensity of the purple End flash light. Its bright ignition and gradual fade control diffuse light, highlights, GI bounce and light rays; there is no steady directional End light.
 option.END_AMBIENT_R=Red
 option.END_AMBIENT_G=Green
 option.END_AMBIENT_B=Blue
@@ -600,3 +599,9 @@ option.OVERWORLD_NEBULA_COOL_R=Red
 option.OVERWORLD_NEBULA_COOL_G=Green
 option.OVERWORLD_NEBULA_COOL_B=Blue
 option.OVERWORLD_NEBULA_COOL_INTENSITY=Intensity
+
+# End flash sky and lighting
+option.END_FLASH_SKY=End Flash Supernova
+option.END_FLASH_SKY.comment=Draws the bright star and expanding gas at the Iris End flash position. Cooled remnants fade for about three minutes. Flash lighting and shadows remain active when this visual effect is disabled.
+option.END_FLASH_BRIGHTNESS=Supernova Brightness
+option.END_FLASH_BRIGHTNESS.comment=Peak brightness of the star and excited gas. The opening flash is brightest; cooled gas returns to the background palette and brightness.

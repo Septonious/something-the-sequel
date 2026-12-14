@@ -1,5 +1,21 @@
 #ifndef SOLAS_GI_UPSAMPLE
 #define SOLAS_GI_UPSAMPLE
+#include "/lib/vx/giFlashHistory.glsl"
+
+vec3 giUpsampleFlash = vec3(0.0);
+#ifdef END
+vec4 giFlashDisplayFetch(ivec2 pixel) {
+    if (!(getEndFlashStrength() > 0.0)) return vec4(0.0);
+    #ifdef GI_REUSE
+    ivec2 size = textureSize(giFarSampler, 0) / ivec2(4, 3);
+    #else
+    ivec2 size = textureSize(giFarSampler, 0) / ivec2(2, 2);
+    #endif
+    vec4 light = texelFetch(giFarSampler, giFlashDisplayAddress(pixel, size, frameCounter), 0);
+    return light.a > 0.0 && !any(isnan(light)) && !any(isinf(light)) ? light : vec4(0.0);
+}
+#endif
+
 // Reconstruction operates on the display radiance, never on reservoir history.
 vec4 giDisplayFetchRaw(ivec2 pixel) {
     #ifdef GI_REUSE
@@ -15,8 +31,12 @@ vec3 giUpsampleTapView(ivec2 pixel, vec4 surface, vec2 giSize, vec2 viewScale) {
     return vec3((tapUV * 2.0 - 1.0) * viewScale * abs(surface.r), -abs(surface.r));
 }
 
+bool giUpsampleSurfaceValid(vec4 surface) {
+    return abs(surface.g) >= 0.5 && !any(isnan(surface)) && !any(isinf(surface));
+}
+
 int giUpsampleTapFace(vec4 surface, vec4 light) {
-    if (abs(surface.g) < 0.5 || any(isnan(surface)) || any(isinf(surface)) || any(isnan(light)) || any(isinf(light))) return -1;
+    if (!giUpsampleSurfaceValid(surface) || any(isnan(light)) || any(isinf(light))) return -1;
     #ifdef GI_FAST_UPSAMPLE
     return giStoredFace(surface) | (abs(surface.g) >= 32.0 ? 8 : 0) | (int(min(abs(surface.g), 31.0)) << 4);
     #else
@@ -28,6 +48,12 @@ const int giTileSize = (16 + GI_RESOLUTION - 1) / GI_RESOLUTION + 4;
 shared vec4 giUpsampleLight[giTileSize * giTileSize];
 shared vec4 giUpsampleView[giTileSize * giTileSize];
 shared int giUpsampleFace[giTileSize * giTileSize];
+#ifdef GI_MATERIAL_NORMALS
+shared vec4 giUpsampleMaterialNormals[giTileSize * giTileSize];
+#endif
+#ifdef END
+shared vec4 giUpsampleFlashLight[giTileSize * giTileSize];
+#endif
 ivec2 giTileBase;
 
 int giUpsampleTileIndex(ivec2 p) {
@@ -46,31 +72,75 @@ void giUpsampleLoadTile(ivec2 screenSize, ivec2 size) {
 
     for (int i = int(gl_LocalInvocationIndex); i < giTileSize * giTileSize; i += 256) {
         ivec2 p = clamp(giTileBase + ivec2(i % giTileSize, i / giTileSize), ivec2(0), size - 1);
-        vec4 light = giDisplayFetchRaw(p);
         vec4 surface = texelFetch(colortex15, p, 0);
+        // Rejected surfaces never contribute to reconstruction. Avoid their
+        // radiance fetch and view reconstruction, including sky/history holes.
+        vec4 light = vec4(0.0);
+        vec4 view = vec4(0.0);
+        int face = -1;
+
+        if (giUpsampleSurfaceValid(surface)) {
+            light = giDisplayFetchRaw(p);
+            face = giUpsampleTapFace(surface, light);
+
+            if (face >= 0) view = vec4(giUpsampleTapView(p, surface, vec2(size), viewScale), abs(surface.a));
+        }
+
         giUpsampleLight[i] = light;
-        giUpsampleView[i] = vec4(giUpsampleTapView(p, surface, vec2(size), viewScale), abs(surface.a));
-        giUpsampleFace[i] = giUpsampleTapFace(surface, light);
+        giUpsampleView[i] = view;
+        giUpsampleFace[i] = face;
+        #ifdef GI_MATERIAL_NORMALS
+        vec2 normalUV = giDepthCoord((vec2(p) + 0.5) / vec2(size));
+        ivec2 normalPixel = clamp(ivec2(normalUV * vec2(screenSize)), ivec2(0), screenSize - 1);
+        giUpsampleMaterialNormals[i] = face >= 0 ? texelFetch(colortex9, normalPixel, 0) : vec4(0.0);
+        #endif
+        #ifdef END
+        giUpsampleFlashLight[i] = face >= 0 ? giFlashDisplayFetch(p) : vec4(0.0);
+        #endif
     }
 
     barrier();
 }
 #endif
-vec4 giUpsampleTap(ivec2 pixel, vec2 giSize, vec2 viewScale, out vec4 view, out int face) {
+vec4 giUpsampleTap(ivec2 pixel, vec2 giSize, vec2 viewScale, out vec4 view, out int face, out vec4 flash, out vec4 materialNormals) {
+    flash = vec4(0.0);
+    materialNormals = vec4(0.0);
     #ifdef GI_UPSAMPLE_TILE
     int i = giUpsampleTileIndex(pixel);
 
     if (i >= 0) {
         view = giUpsampleView[i];
         face = giUpsampleFace[i];
+        #ifdef GI_MATERIAL_NORMALS
+        materialNormals = giUpsampleMaterialNormals[i];
+        #endif
+        #ifdef END
+        flash = giUpsampleFlashLight[i];
+        #endif
 
         return giUpsampleLight[i];
     }
     #endif
-    vec4 light = giDisplayFetchRaw(pixel);
     vec4 surface = texelFetch(colortex15, pixel, 0);
-    view = vec4(giUpsampleTapView(pixel, surface, giSize, viewScale), abs(surface.a));
+    view = vec4(0.0);
+    face = -1;
+
+    if (!giUpsampleSurfaceValid(surface)) return vec4(0.0);
+
+    vec4 light = giDisplayFetchRaw(pixel);
     face = giUpsampleTapFace(surface, light);
+
+    if (face >= 0) {
+        view = vec4(giUpsampleTapView(pixel, surface, giSize, viewScale), abs(surface.a));
+        #ifdef GI_MATERIAL_NORMALS
+        vec2 normalUV = giDepthCoord((vec2(pixel) + 0.5) / giSize);
+        ivec2 normalPixel = clamp(ivec2(normalUV * vec2(textureSize(colortex9, 0))), ivec2(0), textureSize(colortex9, 0) - 1);
+        materialNormals = texelFetch(colortex9, normalPixel, 0);
+        #endif
+        #ifdef END
+        flash = giFlashDisplayFetch(pixel);
+        #endif
+    }
 
     return light;
 }
@@ -83,10 +153,13 @@ vec4 giReconstructLighting(vec2 uv, vec3 view, vec3 plane, int face, bool foliag
 
     if (GI_FILTER <= 0.0 && GI_RESOLUTION == 1) {
         ivec2 p = clamp(ivec2(uv * fullSize), ivec2(0), size - 1);
-        vec4 pointView;
-        int pointFace;
-        vec4 pointLight = giUpsampleTap(p, giSize, viewScale, pointView, pointFace);
-        contact = pointView.w;
+        // Point display preserves the raw sample even when its history marker
+        // is invalid. No shared tile, face decode or view position is needed.
+        vec4 pointLight = giDisplayFetchRaw(p);
+        contact = abs(texelFetch(colortex15, p, 0).a);
+        #ifdef END
+        giUpsampleFlash = giFlashDisplayFetch(p).rgb;
+        #endif
 
         return pointLight;
     }
@@ -99,20 +172,29 @@ vec4 giReconstructLighting(vec2 uv, vec3 view, vec3 plane, int face, bool foliag
     vec4 result = vec4(0.0), fallback = vec4(0.0);
     float resultWeight = 0.0, fallbackWeight = 0.0, resultContact = 0.0, fallbackContact = 0.0, nearest = 0.0;
     float resultTrust = 0.0;
+    vec3 resultFlash = vec3(0.0), fallbackFlash = vec3(0.0);
+    float resultFlashWeight = 0.0, fallbackFlashWeight = 0.0;
     float pixelSize = -view.z * viewScale.y * 2.0 / giSize.y;
     float tolerance = foliage ? max(0.35, pixelSize * 3.0) : max(0.012, pixelSize * 0.75);
+    vec3 shadingNormal = plane;
+    #ifdef GI_MATERIAL_NORMALS
+    if (!foliage) shadingNormal = giShadingNormal(texelFetch(colortex9, clamp(ivec2(uv * fullSize), ivec2(0), ivec2(fullSize) - 1), 0), plane);
+    #endif
     #ifdef GI_FAST_UPSAMPLE
     const int order[16] = int[16](5, 6, 9, 10, 0, 1, 2, 3, 4, 7, 8, 11, 12, 13, 14, 15);
     bool fastAllowed = !foliage && !canopy && GI_FILTER > 0.0;
     vec4 fastSum = vec4(0.0);
     float fastWeight = 0.0, fastContact = 0.0;
     int fastCount = 0;
+    vec3 fastFlash = vec3(0.0);
+    float fastFlashWeight = 0.0;
     #endif
     for (int step = 0; step < 40; ++step) {
         #ifdef GI_FAST_UPSAMPLE
         if (step == 4 && fastAllowed) {
             if (fastCount == 4 && fastWeight > 0.0) {
                 contact = fastContact / fastWeight;
+                giUpsampleFlash = fastFlashWeight > 0.0 ? fastFlash / fastFlashWeight : vec3(0.0);
 
                 return fastSum / fastWeight;
             }
@@ -129,20 +211,27 @@ vec4 giReconstructLighting(vec2 uv, vec3 view, vec3 plane, int face, bool foliag
         vec2 tent = max(1.0 - abs(tap - pos) * (i < 16 ? 0.5 : 0.125), 0.0);
 
         if (tent.x <= 0.0 || tent.y <= 0.0) continue;
-        vec4 tapData;
+        vec4 tapData, tapFlash, tapNormals;
         int tapFace;
-        vec4 sampleGi = giUpsampleTap(pixel, giSize, viewScale, tapData, tapFace);
+        vec4 sampleGi = giUpsampleTap(pixel, giSize, viewScale, tapData, tapFace, tapFlash, tapNormals);
 
         if (tapFace < 0) continue;
         vec3 tapView = tapData.xyz;
         float dz = foliage ? distance(tapView, view) : abs(dot(tapView - view, plane));
         float depthWeight = exp(-dz / (foliage ? tolerance : max(0.04, pixelSize * 2.0))) / (0.01 + dz / -view.z);
+        #ifdef GI_MATERIAL_NORMALS
+        if (!foliage && (tapFace & 7) == face) depthWeight *= giShadingAgreement(tapNormals, plane, shadingNormal);
+        #endif
         float weight = tent.x * tent.y * depthWeight;
         float hit = tapData.w;
         float trust = foliage ? 1.0 : float(tapFace >> 4) / 31.0;
         fallback += sampleGi * weight;
         fallbackContact += hit * weight;
         fallbackWeight += weight;
+        if (tapFlash.a > 0.0) {
+            fallbackFlash += tapFlash.rgb * weight;
+            fallbackFlashWeight += weight;
+        }
         if ((tapFace & 7) != face) continue;
         if (!foliage) weight *= 1.0 - smoothstep(tolerance * 0.75, tolerance * 2.0, dz);
         #ifdef GI_FAST_UPSAMPLE
@@ -155,6 +244,10 @@ vec4 giReconstructLighting(vec2 uv, vec3 view, vec3 plane, int face, bool foliag
             fastSum += sampleGi * w;
             fastContact += hit * w;
             fastWeight += w;
+            if (tapFlash.a > 0.0) {
+                fastFlash += tapFlash.rgb * w;
+                fastFlashWeight += w;
+            }
         }
         #endif
         weight *= max(trust, 0.03);
@@ -162,6 +255,10 @@ vec4 giReconstructLighting(vec2 uv, vec3 view, vec3 plane, int face, bool foliag
         resultContact += hit * weight;
         resultWeight += weight;
         resultTrust += weight * trust;
+        if (tapFlash.a > 0.0) {
+            resultFlash += tapFlash.rgb * weight;
+            resultFlashWeight += weight;
+        }
 
         if (i < 16) nearest = max(nearest, weight);
     }
@@ -171,6 +268,7 @@ vec4 giReconstructLighting(vec2 uv, vec3 view, vec3 plane, int face, bool foliag
     vec4 safeFallback = fallbackWeight > 0.00001 ? fallback / fallbackWeight : vec4(0.0, 0.0, 0.0, 1.0);
     vec4 resolved = mix(safeFallback, result / max(resultWeight, 0.000001), match);
     contact = mix(fallbackContact / max(fallbackWeight, 0.000001), resultContact / max(resultWeight, 0.000001), match);
+    giUpsampleFlash = mix(fallbackFlash / max(fallbackFlashWeight, 0.000001), resultFlash / max(resultFlashWeight, 0.000001), match);
 
     return resolved;
 }
