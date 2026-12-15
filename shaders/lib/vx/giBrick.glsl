@@ -8,6 +8,7 @@ const int giBrickOffset = VOXEL_VOLUME_SIZE * 6;
 #else
 const int giBrickOffset = VOXEL_VOLUME_SIZE * 3;
 #endif
+
 ivec3 giBrickAddress(ivec3 brick) {
     return ivec3(giBrickOffset + (brick.x >> 3), brick.y * 2 + (brick.x & 1), brick.z * 4 + ((brick.x >> 1) & 3));
 }
@@ -20,6 +21,7 @@ const int giClearMaskOffset = VOXEL_VOLUME_SIZE * 7 + VOXEL_VOLUME_SIZE / 32;
 #else
 const int giClearMaskOffset = VOXEL_VOLUME_SIZE * 3 + VOXEL_VOLUME_SIZE / 32;
 #endif
+
 ivec3 giClearMaskAddress(ivec3 brick) {
     return ivec3(giClearMaskOffset + (brick.x >> 3), brick.y * 2 + (brick.x & 1), brick.z * 4 + ((brick.x >> 1) & 3));
 }

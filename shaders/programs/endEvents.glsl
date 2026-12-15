@@ -6,6 +6,7 @@ const ivec3 workGroups = ivec3(1, 1, 1);
 #if defined END && defined END_GAS_PERSISTENT
 #define END_EVENTS_WRITE
 #include "/lib/atmosphere/endEvents.glsl"
+#include "/lib/atmosphere/endGasMotion.glsl"
 
 uniform int frameCounter;
 uniform float frameTime;
@@ -49,8 +50,8 @@ void growEndEvent(inout EndNebulaEvent event, float progress) {
     event.evolution.z = max(event.evolution.z, progress);
     float travel = clamp((event.evolution.z - 0.035) / 0.965, 0.0, 1.0);
     float expansion = pow(travel, 0.65);
-    event.evolution.x = max(event.evolution.x, 0.02 + 0.44 * expansion);
-    event.evolution.y = max(event.evolution.y, 0.022 + 0.092 * expansion);
+    event.evolution.x = max(event.evolution.x, mix(endGasBirthRadius, endGasBurstRadius, expansion));
+    event.evolution.y = max(event.evolution.y, mix(0.022, endGasBurstWidth, expansion));
 }
 
 int allocateEndEvent() {
@@ -139,7 +140,7 @@ void updateEndEvents() {
 
             // Cooled gas continues a very slow outward drift. No stage reverses
             // the radius, and the renderer can independently cool its radiance.
-            event.evolution.x = min(0.78, event.evolution.x + delta * 0.001);
+            event.evolution.x = min(1.02, event.evolution.x + delta * 0.001);
             event.evolution.y = max(event.evolution.y, event.evolution.x * 0.24);
         }
 

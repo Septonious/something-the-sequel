@@ -10,9 +10,9 @@ else if ((heldItemId >= 35 && heldItemId <= 40) || (heldItemId2 >= 35 && heldIte
             } else if ((heldItemId >= 74 && heldItemId <= 79) || (heldItemId2 >= 74 && heldItemId2 <= 79)) {
                 emission *= float(lAlbedo > 0.63) * (float(albedo.r + albedo.g * 0.5 + albedo.b * 0.5 > 0.9) + float(albedo.r - albedo.g - albedo.b > 0.3));
             }
-			#ifdef OVERWORLD
+            #ifdef OVERWORLD
             emission *= mix(1.0, 0.0, wetness);
-			#endif
+            #endif
         }
     } else if ((heldItemId == 39 || heldItemId2 == 39) && lAlbedo > 0.99) {
         emission = emissionFactor;

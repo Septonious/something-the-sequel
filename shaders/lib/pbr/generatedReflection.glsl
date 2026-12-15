@@ -121,9 +121,9 @@ vec3 pbrWorldRay(vec3 worldPos, vec3 geometryNormal, vec3 direction, float sky, 
         float screenWeight = !giVoxelReflective(hitWord) && !giVoxelSeeThrough(hitWord) ? voxelHitScreen(depthtex0, hitPos, hitFace, screenUV) * 0.85 : 0.0;
         vec3 screenVisible = screenWeight > 0.0 ? pow(max(texture2D(colortex0, screenUV).rgb, vec3(0.0)), vec3(2.2)) : vec3(0.0);
 #endif
-        // Each ray already samples the GGX roughness lobe. Filter its raster
-        // footprint only: a second roughness cone on every sampled hit blurs
-        // textures twice and loses detail before temporal reconstruction.
+        // Filter only the hit texture's raster footprint here. The late pass
+        // applies its bounded roughness blur once after the stable mirror trace;
+        // a roughness mip bias here would soften the source texture twice.
         float pixelFootprint = traveled * 2.0 / max(gbufferProjection[1][1] * viewHeight, 1.0);
         vec3 albedo = reflectionHitAlbedo(reflectionAtlas, hitFace, hitPos, hitWord, pixelFootprint);
         vec3 radiance = giHitRadianceWithAlbedo(hitCell, hitFace, hitPos, hitWord, mat3(gbufferModelViewInverse) * lightVec, 1.0, albedo);

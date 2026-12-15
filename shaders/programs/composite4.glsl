@@ -4,10 +4,10 @@
 
 #ifdef FSH
 
-// VSH Data //
+// VSH Data
 in vec2 texCoord;
 
-// Uniforms //
+// Uniforms
 uniform float viewWidth, viewHeight;
 
 uniform sampler2D colortex0;
@@ -37,7 +37,7 @@ uniform mat4 gbufferPreviousModelView, gbufferModelViewInverse;
 // Pipeline Options //
 const bool colortex2Clear = false;
 
-// Includes //
+// Includes
 #ifdef TAA
 #include "/lib/util/reprojection.glsl"
 

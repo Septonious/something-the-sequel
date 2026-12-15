@@ -67,6 +67,7 @@ bool movingChoose(float u, ivec2 base, ivec2 tiles, int chunk, out ivec2 p, out 
     return false;
 }
 #endif
+
 void main() {
 #if defined GI && defined GI_DYNAMIC_LIGHTS
     ivec2 base = textureSize(depthtex0, 0), tiles = giMovingTileSize(base);

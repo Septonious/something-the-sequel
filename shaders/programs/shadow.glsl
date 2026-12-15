@@ -4,7 +4,7 @@
 
 #ifdef FSH
 
-// VSH Data //
+// VSH Data
 in vec4 color;
 in vec2 texCoord;
 #ifndef SHADOW_TERRAIN_OPAQUE
@@ -13,7 +13,7 @@ in vec2 lmCoord;
 flat in int mat;
 #endif
 
-// Uniforms //
+// Uniforms
 #ifdef WATER_CAUSTICS
 uniform float frameTimeCounter;
 
@@ -28,7 +28,7 @@ uniform sampler2D tex;
 // so empty texels must not interpolate a caustic at water-map boundaries.
 const vec4 shadowcolor0ClearColor = vec4(1.0, 1.0, 1.0, 0.0);
 
-// Includes //
+// Includes
 #ifdef WATER_CAUSTICS
 #include "/lib/water/waterCaustics.glsl"
 #endif
@@ -37,9 +37,9 @@ const vec4 shadowcolor0ClearColor = vec4(1.0, 1.0, 1.0, 0.0);
 void main() {
     vec4 albedo = texture2D(tex, texCoord) * color;
 
-	#ifndef SHADOW_TERRAIN_OPAQUE
+    #ifndef SHADOW_TERRAIN_OPAQUE
     float tintedGlass = float(mat >= 10201 && mat <= 10216);
-	#endif
+    #endif
 
     if (albedo.a < 0.01) discard;
 
@@ -53,7 +53,7 @@ void main() {
     // never become underwater shaft emitters. No other consumer reads alpha.
     float causticLight = 0.0;
 
-	#if defined WATER_CAUSTICS && !defined SHADOW_TERRAIN_OPAQUE
+    #if defined WATER_CAUSTICS && !defined SHADOW_TERRAIN_OPAQUE
     if (mat == 10001) {
         float caustics = getWaterCaustics(worldPos + cameraPosition);
         causticLight = clamp(caustics * (0.7 * WATER_CAUSTICS_STRENGTH) * lmCoord.y, 0.0, 1.0);
@@ -61,13 +61,13 @@ void main() {
         // absorption/recoloring belongs to the shared RGB medium, not here.
         albedo.rgb = vec3(min(0.75 + causticLight, 1.0));
     }
-	#endif
+    #endif
 
-	#ifndef SHADOW_TERRAIN_OPAQUE
+    #ifndef SHADOW_TERRAIN_OPAQUE
     if (tintedGlass > 0.5 && albedo.a < 0.35) discard;
-	#endif
+    #endif
     albedo.a = causticLight;
-	#endif
+    #endif
 
     gl_FragData[0] = albedo;
 }
@@ -78,7 +78,7 @@ void main() {
 
 #ifdef VSH
 
-// VSH Data //
+// VSH Data
 out vec4 color;
 out vec2 texCoord;
 #ifdef SHADOW_TERRAIN_OPAQUE
@@ -91,7 +91,7 @@ out vec2 lmCoord;
 flat out int mat;
 #endif
 
-// Uniforms //
+// Uniforms
 #ifdef VX_SUPPORT
 uniform int renderStage;
 
@@ -151,7 +151,7 @@ attribute vec4 mc_midTexCoord;
 attribute vec4 mc_Entity;
 attribute vec4 at_tangent;
 
-// Includes //
+// Includes
 #ifdef VX_SUPPORT
 #include "/lib/vx/voxelization.glsl"
 
@@ -178,30 +178,39 @@ void main() {
     mat = int(mc_Entity.x);
 
     // Voxelization //
-	#ifdef VX_SUPPORT
+    #ifdef VX_SUPPORT
     if (gl_VertexID % 4 == 0) updateVoxelMap(int(max(mc_Entity.x - 10000, 0)));
 
-	#if AO_TYPE == 0 && !defined GI
+    #if AO_TYPE == 0 && !defined GI
     updateAoLattice();
-	#endif
-	#endif
+    #endif
+    #endif
 
-	#ifdef GI
+    #ifdef GI
     updateVoxelGi(mat, lmCoord.y);
-	#endif
+    #endif
 
-	//Color & Position //
+    #ifdef END
+    // Voxel geometry and emitters above must still be published on quiet
+    // frames. Only shadow-map rasterization is redundant without a flash.
+    if (getEndFlashStrength() <= 0.0) {
+        gl_Position = vec4(-10.0, -10.0, -10.0, 1.0);
+        return;
+    }
+    #endif
+
+    //Color & Position //
     color = gl_Color;
 
     gl_Position = ftransform();
 
     worldPos = (shadowModelViewInverse * (shadowProjectionInverse * gl_Position)).xyz;
 
-	#if defined WAVING_PLANTS || defined WAVING_LEAVES
+    #if defined WAVING_PLANTS || defined WAVING_LEAVES
     float istopv = gl_MultiTexCoord0.t < mc_midTexCoord.t ? 1.0 : 0.0;
     worldPos = getWavingBlocks(worldPos, istopv, lmCoord.y);
     gl_Position = shadowProjection * (shadowModelView * vec4(worldPos, 1.0));
-	#endif
+    #endif
 
     float dist = sqrt(gl_Position.x * gl_Position.x + gl_Position.y * gl_Position.y);
     float distortFactor = dist * shadowMapBias + (1.0 - shadowMapBias);
@@ -209,9 +218,9 @@ void main() {
     gl_Position.xy *= 1.0 / distortFactor;
     gl_Position.z = gl_Position.z * 0.2;
 
-	#ifdef GI
+    #ifdef GI
     if (renderStage == MC_RENDER_STAGE_ENTITIES && blockEntityId != 0) gl_Position = vec4(-10.0, -10.0, -10.0, 1.0);
-	#endif
+    #endif
 
     if ((renderStage == MC_RENDER_STAGE_TERRAIN_SOLID || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT || renderStage == MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED) && (gl_NormalMatrix * gl_Normal).z < -0.001 && textureQueryLevels(tex) > 4 && texture2DLod(tex, mc_midTexCoord.xy, 4.0).a > 0.999) gl_Position = vec4(-10.0, -10.0, -10.0, 1.0);
 }

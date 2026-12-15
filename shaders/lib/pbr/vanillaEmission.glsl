@@ -7,7 +7,8 @@ float vanillaEmissionMask(int id, vec3 c) {
 
     if (id >= 96 && id <= 99) return smoothstep(0.40, 0.85, c.r) * smoothstep(0.10, 0.38, c.r - c.b) * (id == 96 ? 1.0 : id == 97 ? 0.8 : id == 98 ? 0.5333 : 0.2667);
 
-    if (id == 100) return smoothstep(0.45, 0.85, c.g) * smoothstep(0.05, 0.3, c.g - c.r) * 0.5;
+    // Only the green eye emits; neither the yellow latch nor the dark casing.
+    if (id == 100) return smoothstep(0.45, 0.85, c.g) * smoothstep(0.05, 0.3, c.g - c.r) * 0.12;
 
     if (id == 101) return smoothstep(0.4, 0.8, c.b) * 0.7;
 

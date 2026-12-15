@@ -2,10 +2,10 @@
 
 #ifdef FSH
 
-// VSH Data //
+// VSH Data
 in vec2 texCoord;
 
-// Uniforms //
+// Uniforms
 uniform int frameCounter;
 
 uniform sampler2D depthtex0;
@@ -17,7 +17,7 @@ uniform mat4 gbufferProjectionInverse;
 // Pipeline Options //
 const bool colortex12Clear = false;
 
-// Includes //
+// Includes
 #include "/lib/util/bayerDithering.glsl"
 #include "/lib/util/ToView.glsl"
 #if AO_TYPE == 1
@@ -54,13 +54,11 @@ void main() {
 
 #endif
 
-
 //**//**//**//**//**//**//**//**//**//**//**//**//**//**//
-
 
 #ifdef VSH
 
-// VSH Data //
+// VSH Data
 out vec2 texCoord;
 
 // Main //

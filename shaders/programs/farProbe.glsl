@@ -90,7 +90,7 @@ void main() {
         #endif
     }
 
-	/* RENDERTARGETS: 12 */
+    /* RENDERTARGETS: 12 */
     gl_FragData[0] = probe;
 }
 

@@ -13,6 +13,7 @@ uniform mat4 gbufferPreviousProjection, gbufferPreviousModelView;
 #ifdef TAA
 #include "/lib/antialiasing/jitterPattern.glsl"
 #endif
+
 vec2 giJitterUV(int frame) {
 #ifdef TAA
     return jitterOffsets8[0] * 0.5 / vec2(textureSize(depthtex0, 0));
@@ -28,6 +29,7 @@ vec3 giToView(vec3 p) {
 #include "/lib/vx/giFarSource.glsl"
 #include "/lib/vx/giFarKernel.glsl"
 #endif
+
 void main() {
 #if defined GI && defined GI_FAR_COLOR_BLUR
     ivec2 q = ivec2(gl_FragCoord.xy), full = textureSize(depthtex0, 0), size = textureSize(colortex3, 0);

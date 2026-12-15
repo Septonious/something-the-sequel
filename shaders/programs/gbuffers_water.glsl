@@ -4,7 +4,7 @@
 
 #ifdef FSH
 
-// VSH Data //
+// VSH Data
 in vec4 color;
 in vec3 normal, binormal, tangent;
 in vec2 texCoord, lmCoord;
@@ -16,7 +16,7 @@ in float viewDistance;
 
 flat in int mat;
 
-// Uniforms //
+// Uniforms
 uniform int isEyeInWater;
 uniform int frameCounter;
 
@@ -83,7 +83,7 @@ uniform sampler2D shadowtex1;
 // Global Variables //
 #include "/lib/lighting/frameLighting.glsl"
 
-// Includes //
+// Includes
 #include "/lib/util/bayerDithering.glsl"
 #include "/lib/util/transformMacros.glsl"
 #include "/lib/util/ToNDC.glsl"
@@ -161,9 +161,9 @@ void main() {
 
     if (mat == 10001) {
         albedo.rgb = mix(color.rgb, waterColor.rgb, 0.5) * WATER_I;
-		#ifdef VANILLA_WATER
+        #ifdef VANILLA_WATER
         albedo.rgb *= albedoTexture.rgb * (1.0 + pow4(length(albedoTexture.rgb)));
-		#endif
+        #endif
         albedo.a = WATER_A;
     }
 
@@ -180,13 +180,13 @@ void main() {
     vec3 nViewPos = normalize(viewPos);
     vec2 refraction = vec2(0.0);
 
-	#ifdef VOLUMETRIC_CLOUDS
+    #ifdef VOLUMETRIC_CLOUDS
     vec4 cloud = texelFetch(colortex5, ivec2(gl_FragCoord.xy), 0);
     vec2 cloudRange = texelFetch(colortex6, ivec2(gl_FragCoord.xy), 0).rg;
     float cloudCoverage = cloud.a * clamp((length(viewPos) - cloudRange.x) / max(cloudRange.y - cloudRange.x, 0.0001), 0.0, 1.0);
 
     if (cloudCoverage > 0.999) discard;
-	#endif
+    #endif
 
     float portal = float(mat == 10031);
     float ice = float(mat == 10000);
@@ -198,14 +198,14 @@ void main() {
     vec3 waterTransmittance = vec3(1.0);
     #endif
 
-	//Water Normals
+    //Water Normals
     float fresnel = clamp(1.0 + dot(normalize(normal), nViewPos), 0.0, 1.0);
 
-	#if WATER_NORMALS > 0
+    #if WATER_NORMALS > 0
     if (water > 0.5) {
         getWaterNormal(newNormal, worldPos, fresnel);
     }
-	#endif
+    #endif
 
     refraction = (newNormal.xy - normal.xy) * 0.5 + 0.5;
 
@@ -266,18 +266,18 @@ void main() {
     #if defined OVERWORLD
     float atmosphereHardMixFactor = 0.0;
     vec3 atmosphereColor = getAtmosphere(viewPos, worldPos, atmosphereHardMixFactor);
-	#elif defined NETHER
+    #elif defined NETHER
     vec3 atmosphereColor = netherColSqrt.rgb * 0.25;
-	#elif defined END
+    #elif defined END
     vec3 atmosphereColor = endAmbientColSqrt * 0.175;
-	#endif
+    #endif
 
-	//Water Light Absorption & Scattering
+    //Water Light Absorption & Scattering
     if (water > 0.5) {
-		#ifdef VANILLA_WATER
+        #ifdef VANILLA_WATER
         albedo.rgb *= albedoTexture.rgb;
         albedo.a = WATER_A;
-		#else
+        #else
         ivec2 waterPixel = ivec2(gl_FragCoord.xy);
         float oDepth = texelFetch(depthtex1, waterPixel, 0).r;
         vec3 oViewPos = ToNDC(vec3(screenPos.xy, oDepth));
@@ -302,7 +302,7 @@ void main() {
         vec3 transmitted = pow(waterBackground, vec3(2.2)) * waterTransmittance + optics.scattering;
         albedo.rgb = pow(max(transmitted, vec3(0.0)), vec3(1.0 / 2.2));
         albedo.a = 1.0;
-		#endif
+        #endif
     } else if (portal > 0.5) {
         vec2 noisePos = worldPos.xy + cameraPosition.xy;
              noisePos += worldPos.zy + cameraPosition.zy;
@@ -313,8 +313,8 @@ void main() {
         albedo.rgb = pow(vec3(NP_R, NP_G, NP_B), max(vec3(1.0 - portalNoise * 3.0 - pow4(lAlbedo) * 0.25), vec3(0.1))) * 2.0 * portalNoise * (0.7 + pow4(lAlbedo) * 4.3);
     }
 
-	//Reflections
-	#ifdef WATER_REFLECTIONS
+    //Reflections
+    #ifdef WATER_REFLECTIONS
     if (water > 0.5 || glass > 0.5) {
         fresnel = (water > 0.5 ? 0.0204 : 0.04) + (water > 0.5 ? 0.9796 : 0.96) * pow5(fresnel);
         float reflectionWeight = fresnel;
@@ -339,10 +339,10 @@ void main() {
         #endif
         albedo.a = mix(albedo.a, 1.0, fresnel);
     }
-	#endif
+    #endif
 
-	//Specular Highlights
-	#if !defined DISTANT_HORIZONS && !defined NETHER && defined SPECULAR_HIGHLIGHTS
+    //Specular Highlights
+    #if !defined DISTANT_HORIZONS && !defined NETHER && defined SPECULAR_HIGHLIGHTS
     if (emission < 0.1 && portal < 0.1) {
         float vanillaDiffuse = (0.25 * NoU + 0.75) + (0.667 - abs(NoE)) * (1.0 - abs(NoU)) * 0.15;
                 vanillaDiffuse *= vanillaDiffuse;
@@ -350,18 +350,18 @@ void main() {
         float smoothnessF = 0.82;
         float waterF0 = water > 0.5 ? 0.0204 : 0.04;
 
-		#ifdef OVERWORLD
+        #ifdef OVERWORLD
         vec3 specularHighlight = getSpecularHighlight(newNormal, viewPos, smoothnessF, 0.0,
             albedo.rgb, waterF0, lightColSqrt, shadow * vanillaDiffuse, color.a);
-		#else
+        #else
         vec3 specularHighlight = getSpecularHighlight(newNormal, viewPos, smoothnessF, 0.0,
             albedo.rgb, waterF0, endLightCol * 0.35, shadow * vanillaDiffuse, color.a);
-		#endif
+        #endif
 
         specularHighlight = clamp(specularHighlight, vec3(0.0), vec3(1.0));
         albedo.rgb += specularHighlight * mix(0.6, 1.0, clamp(albedo.a, 0.0, 1.0));
     }
-	#endif
+    #endif
 
     #ifndef VANILLA_WATER
     if (water > 0.5 && isEyeInWater != 1) {
@@ -372,24 +372,22 @@ void main() {
     //Fog
     Fog(albedo.rgb, viewPos, atmosphereColor, 0.0);
 
-	#ifdef VOLUMETRIC_CLOUDS
+    #ifdef VOLUMETRIC_CLOUDS
     albedo.rgb = mix(albedo.rgb, cloud.rgb, cloudCoverage);
-	#endif
+    #endif
 
-	/* DRAWBUFFERS:07 */
+    /* DRAWBUFFERS:07 */
     gl_FragData[0] = albedo;
     gl_FragData[1] = vec4(refraction * water, water * 0.4 + 0.4, 1.0);
 }
 
 #endif
 
-
 //**//**//**//**//**//**//**//**//**//**//**//**//**//**//
-
 
 #ifdef VSH
 
-// VSH Data //
+// VSH Data
 out vec4 color;
 out vec3 normal, binormal, tangent;
 out vec2 texCoord, lmCoord;
@@ -401,7 +399,7 @@ out float viewDistance;
 
 flat out int mat;
 
-// Uniforms //
+// Uniforms
 #ifdef TAA
 uniform float viewWidth, viewHeight;
 #endif
@@ -413,7 +411,7 @@ uniform mat4 gbufferModelViewInverse;
 attribute vec4 at_tangent;
 attribute vec4 mc_Entity;
 
-// Includes //
+// Includes
 #ifdef TAA
 #include "/lib/antialiasing/jitter.glsl"
 #endif
@@ -427,28 +425,28 @@ void main() {
 
     color = gl_Color;
 
-	//Normal, Binormal and Tangent
+    //Normal, Binormal and Tangent
     normal = normalize(gl_NormalMatrix * gl_Normal);
     binormal = normalize(gl_NormalMatrix * cross(at_tangent.xyz, gl_Normal.xyz) * at_tangent.w);
     tangent = normalize(gl_NormalMatrix * at_tangent.xyz);
 
-	#if WATER_NORMALS > 0
+    #if WATER_NORMALS > 0
     mat3 tbnMatrix = mat3(tangent.x, binormal.x, normal.x,
                           tangent.y, binormal.y, normal.y,
                           tangent.z, binormal.z, normal.z);
 
     viewVector = tbnMatrix * (gl_ModelViewMatrix * gl_Vertex).xyz;
     viewDistance = length(gl_ModelViewMatrix * gl_Vertex);
-	#endif
+    #endif
 
     mat = int(mc_Entity.x + 0.5);
 
-	//Position
+    //Position
     vec4 position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex;
 
     gl_Position = gl_ProjectionMatrix * gbufferModelView * position;
 
-	//TAA jittering
+    //TAA jittering
     #ifdef TAA
     gl_Position.xy = TAAJitter(gl_Position.xy, gl_Position.w);
     #endif

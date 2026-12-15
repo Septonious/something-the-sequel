@@ -145,37 +145,37 @@ void main() {
         vec4 vc = vec4(0.0);
         vec2 cloudRange = vec2(VC_DISTANCE);
 
-		#ifdef VOLUMETRIC_CLOUDS
-		#if defined CIRRUS_CLOUDS && defined VX_SUPPORT
+        #ifdef VOLUMETRIC_CLOUDS
+        #if defined CIRRUS_CLOUDS && defined VX_SUPPORT
         vc = texelFetch(colortex8, texel + volumeOffset, 0);
         #else
         computeVolumetricClouds(vc, atmosphereColor, worldPos, VC_CLOUD_MAX_DISTANCE, dither, cloudRange);
         #endif
-		#endif
+        #endif
 
-		#ifdef CIRRUS_CLOUDS
+        #ifdef CIRRUS_CLOUDS
         float occlusion = vc.a;
         vec4 cirrus = vec4(0.0);
         drawCirrusClouds(cirrus, atmosphereColor, worldPos, viewPos, caveFactor, occlusion);
-		#endif
+        #endif
 
-		#ifdef OVERWORLD_NEBULA
+        #ifdef OVERWORLD_NEBULA
         if (worldPos.y > 0.0) drawOverworldNebula(color, worldPos, worldPos.y, clamp(dot(viewPos, -sunVec), 0.0, 1.0), caveFactor);
-		#endif
+        #endif
 
         #ifdef STARS
         drawStars(color, worldPos, sunVec, worldPos.y, clamp(dot(viewPos, sunVec), 0.0, 1.0), caveFactor, atmosphereHardMixFactor, 0.0, 0.6, 3.6 / (3.14159265359 * skyCaptureSize));
         #endif
 
-		#ifdef CIRRUS_CLOUDS
+        #ifdef CIRRUS_CLOUDS
         color = fmix(color, cirrus.rgb, cirrus.a);
-		#endif
+        #endif
 
-		#ifdef VOLUMETRIC_CLOUDS
+        #ifdef VOLUMETRIC_CLOUDS
         color = mix(color, pow(max(vc.rgb, vec3(0.0)), vec3(1.0 / 2.2)), vc.a);
-		#endif
+        #endif
 
-		#ifdef CIRRUS_CLOUDS
+        #ifdef CIRRUS_CLOUDS
         capture = vec4(color, 1.0);
         #else
         capture = vec4(mix(color, capture.rgb, capture.a * 0.5), 1.0);

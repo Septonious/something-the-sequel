@@ -4,10 +4,10 @@
 
 #ifdef FSH
 
-// VSH Data //
+// VSH Data
 in vec2 texCoord;
 
-// Uniforms //
+// Uniforms
 uniform int frameCounter;
 
 #if defined FXAA || defined MOTION_BLUR
@@ -26,7 +26,7 @@ uniform mat4 gbufferPreviousModelView, gbufferModelViewInverse;
 uniform mat4 gbufferProjectionInverse;
 #endif
 
-// Includes //
+// Includes
 #ifdef MOTION_BLUR
 #include "/lib/util/bayerDithering.glsl"
 #include "/lib/post/motionBlur.glsl"
@@ -59,7 +59,7 @@ void main() {
 
 #ifdef VSH
 
-// VSH Data //
+// VSH Data
 out vec2 texCoord;
 
 void main() {

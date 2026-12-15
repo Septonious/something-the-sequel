@@ -1,23 +1,22 @@
 float getWaterHeightMap(vec3 worldPos, vec2 offset, vec2 wind) {
     float noise = 0.0;
 
-
     offset /= 256.0;
     worldPos.xz -= worldPos.y * 0.2;
 
-	#if WATER_NORMALS == 1
+    #if WATER_NORMALS == 1
     float noiseA = texture2D(noisetex,(worldPos.xz - wind) / 256.0 + offset).g;
     float noiseB = texture2D(noisetex,(worldPos.xz + wind) / 64.0 + offset).g;
-	#elif WATER_NORMALS == 2
+    #elif WATER_NORMALS == 2
     float noiseA = texture2D(noisetex,(worldPos.xz - wind) / 256.0 + offset).r;
     float noiseB = texture2D(noisetex,(worldPos.xz + wind) / 96.0 + offset).r;
     noiseA *= noiseA;
     noiseB *= noiseB;
-	#endif
+    #endif
 
-	#if WATER_NORMALS > 0
+    #if WATER_NORMALS > 0
     noise = mix(noiseA, noiseB, WATER_NORMAL_DETAIL);
-	#endif
+    #endif
 
     return noise * (WATER_NORMAL_BUMP + wetness * 0.5);
 }

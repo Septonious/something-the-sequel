@@ -121,7 +121,7 @@ vec4 giCacheFetch(ivec3 cell) {
 
     if (any(lessThan(previousCell, ivec3(0))) || any(greaterThanEqual(previousCell, ivec3(voxelVolumeSize)))) return vec4(0.0, 0.0, 0.0, -1.0);
 
-	#ifdef GI_CACHE_RING_ACTIVE
+    #ifdef GI_CACHE_RING_ACTIVE
     if (frameCounter <= 1) return vec4(0.0, 0.0, 0.0, -1.0);
 
     // Read the completed phase bank, never a bank being traced in this dispatch.
@@ -249,7 +249,7 @@ void giCacheStore(ivec3 pos, vec4 cache) {
 }
 
 void giCacheFog(ivec3 pos, bool fogTurn) {
-	#ifdef LPV_FOG
+    #ifdef LPV_FOG
     vec3 fogLight = fogTurn ? ((frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, pos, 0).rgb : texelFetch(floodfillSampler, pos, 0).rgb) : vec3(0.0);
 
     if (fogTurn && maxOf(fogLight) > 0.0001) {
@@ -262,7 +262,7 @@ void giCacheFog(ivec3 pos, bool fogTurn) {
 
         imageStore(fog_visibility_img, fogSlot, vec4(fogHistory >= 0.0 && fogHistory <= 1.0 ? mix(fogHistory, fogVisibility, 0.0625) : fogVisibility));
     }
-	#endif
+    #endif
 }
 
 #ifdef GI_CACHE_TRACE
@@ -300,7 +300,7 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
         int scheduleKey = pos.x + pos.y * 3 + pos.z * 7;
         #endif
         if (!slow || (((frameCounter >> 2) + scheduleKey) & 3) == 0) {
-			#ifdef GI_CACHE_RING_ACTIVE
+            #ifdef GI_CACHE_RING_ACTIVE
             uint pick = (uint(frameCounter >> (slow ? 4 : 2)) + uint(scheduleKey)) % uint(bitCount(solidFaces));
             #else
             uint pick = ((dense ? uint(frameCounter) : uint(frameCounter) >> (slow ? 4u : 2u)) + uint(pos.x + pos.y * 3 + pos.z * 7)) % uint(bitCount(solidFaces));
@@ -329,7 +329,7 @@ void giCacheCell(ivec3 pos, int jobFace, bool fogTurn, bool dense) {
 
     giCacheFog(pos, fogTurn);
 
-	// The scheduler already copied surface cells.
+    // The scheduler already copied surface cells.
     if (solidFaces != 0u) return;
 
     giCacheStore(pos, cache);
@@ -341,6 +341,8 @@ vec4 surfaceCache = vec4(0.0, 0.0, 0.0, -1.0);
 vec4 surfaceCurrent = vec4(0.0);
 int surfacePairs = 1;
 float surfaceAlpha = 0.0;
+uint surfaceSolidFaces = 0u;
+int surfaceFirstFace = 0;
 
 uint giPairSeed(uint seed, int pair) {
     uint value = seed ^ (uint(pair) * 0x9E3779B9u);
@@ -352,15 +354,14 @@ uint giPairSeed(uint seed, int pair) {
     return value ^ (value >> 16u);
 }
 
-void giCacheSurfacePairs(ivec3 pos, int jobFace, bool dense, int pairLane, int pairStride, uint seed) {
+// Dense ray lanes share this cell-level setup; it does not advance the RNG.
+void giCacheSurfacePrepare(ivec3 pos, int jobFace, bool dense) {
     vec4 cache = giCacheRead(pos);
     uint solidFaces = dense ? giSolidFaces(pos) | (1u << uint(jobFace)) : 1u << uint(jobFace);
     int firstFace = bitCount(solidFaces & ((1u << uint(jobFace)) - 1u));
     int pairs = dense ? 4 : 1;
-    vec4 current = vec4(0.0);
-
     float cacheAlpha = dense ? 0.015625 : 0.03125;
-	#ifdef GI_EDIT_RECOVERY
+    #ifdef GI_EDIT_RECOVERY
     float editConfidence = giCacheEditConfidence(vec3(pos) + 0.5);
     float fallingConfidence = 0.0;
     ivec3 prior = pos + ivec3(floor(cameraPosition) - floor(previousCameraPosition));
@@ -377,10 +378,10 @@ void giCacheSurfacePairs(ivec3 pos, int jobFace, bool dense, int pairLane, int p
 
     cacheAlpha = max(cacheAlpha, 0.65 * editConfidence);
 
-	// Break stale recursive feedback during a real lighting/geometry edit.
-	// Direct source and sun terms are still evaluated at their full strength.
+    // Break stale recursive feedback during a real lighting/geometry edit.
+    // Direct source and sun terms are still evaluated at their full strength.
     giCacheBounceScale = 1.0 - 0.85 * max(editConfidence, fallingConfidence);
-	#endif
+    #endif
 
     // Use fewer independent samples only for established, non-reactive dense cells.
     // Match old exponential forgetting per traced pair; edits and initialization
@@ -397,10 +398,21 @@ void giCacheSurfacePairs(ivec3 pos, int jobFace, bool dense, int pairLane, int p
     }
     #endif
 
-    for (int i = pairLane; i < pairs; i += pairStride) {
+    surfaceCache = cache;
+    surfacePairs = pairs;
+    surfaceAlpha = cacheAlpha;
+    surfaceSolidFaces = solidFaces;
+    surfaceFirstFace = firstFace;
+}
+
+void giCacheSurfacePairs(ivec3 pos, int pairLane, int pairStride, uint seed) {
+    vec4 current = vec4(0.0);
+    uint solidFaces = surfaceSolidFaces;
+
+    for (int i = pairLane; i < surfacePairs; i += pairStride) {
         if (i > 0 && pairStride > 1) giSeed = giPairSeed(seed, i);
 
-        int face = giNthFace(solidFaces,(firstFace + i) % bitCount(solidFaces));
+        int face = giNthFace(solidFaces,(surfaceFirstFace + i) % bitCount(solidFaces));
         vec3 normal = -vec3(ivec3(face == 0, face == 1, face == 2) - ivec3(face == 3, face == 4, face == 5));
         vec3 origin = vec3(pos) + 0.5 - normal * 0.45;
         vec3 direction, lampDirection;
@@ -411,10 +423,7 @@ void giCacheSurfacePairs(ivec3 pos, int jobFace, bool dense, int pairLane, int p
         if (weights.y > 0.0) current += giTraceRadiance(origin, lampDirection, lightDirection) * weights.y;
     }
 
-    surfaceCache = cache;
     surfaceCurrent = current;
-    surfacePairs = pairs;
-    surfaceAlpha = cacheAlpha;
 }
 
 void giCacheSurfaceFinish(ivec3 pos, bool fogTurn) {
@@ -439,10 +448,13 @@ void giCacheSurfaceFinish(ivec3 pos, bool fogTurn) {
 }
 
 shared vec4 densePartial[64];
+shared vec4 denseCache[giDenseCells];
+// Solid faces, first face/pair count, alpha, and edit bounce scale.
+shared uvec4 denseSetup[giDenseCells];
 #endif
 
 void main() {
-	#ifdef GI_CACHE_SURFACE
+    #ifdef GI_CACHE_SURFACE
     uint denseGroups = (surfaceDense.x + giDenseCells - 1u) / giDenseCells;
 
     if (gl_WorkGroupID.x < denseGroups) {
@@ -453,9 +465,32 @@ void main() {
         uvec2 job = valid ? surfaceCells[uint(surfaceCells.length()) - 1u - cellSlot] : uvec2(0u);
         ivec3 pos = ivec3(job.x & 511u,(job.x >> 9u) & 511u,(job.x >> 18u) & 511u);
 
+        uint localCell = lane / uint(giDenseLanes);
+
+        if (valid && pairLane == 0) {
+            giCacheSurfacePrepare(pos, int((job.x >> 27u) & 7u),(job.x >> 31u) != 0u);
+            denseCache[localCell] = surfaceCache;
+            denseSetup[localCell] = uvec4(surfaceSolidFaces, uint(surfaceFirstFace) | (uint(surfacePairs) << 8u), floatBitsToUint(surfaceAlpha), 0u);
+            #ifdef GI_EDIT_RECOVERY
+            denseSetup[localCell].w = floatBitsToUint(giCacheBounceScale);
+            #endif
+        }
+
+        // The entire dense workgroup reaches both barriers, including padding.
+        barrier();
+
         if (valid) {
+            uvec4 setup = denseSetup[localCell];
+            surfaceCache = denseCache[localCell];
+            surfaceSolidFaces = setup.x;
+            surfaceFirstFace = int(setup.y & 255u);
+            surfacePairs = int(setup.y >> 8u);
+            surfaceAlpha = uintBitsToFloat(setup.z);
+            #ifdef GI_EDIT_RECOVERY
+            giCacheBounceScale = uintBitsToFloat(setup.w);
+            #endif
             giSeed = job.y;
-            giCacheSurfacePairs(pos, int((job.x >> 27u) & 7u),(job.x >> 31u) != 0u, pairLane, giDenseLanes, job.y);
+            giCacheSurfacePairs(pos, pairLane, giDenseLanes, job.y);
         }
 
         densePartial[lane] = valid ? surfaceCurrent : vec4(0.0);
@@ -481,10 +516,11 @@ void main() {
     ivec3 pos = ivec3(job.x & 511u,(job.x >> 9u) & 511u,(job.x >> 18u) & 511u);
 
     giSeed = job.y;
-    giCacheSurfacePairs(pos, int((job.x >> 27u) & 7u),(job.x >> 31u) != 0u, 0, 1, job.y);
+    giCacheSurfacePrepare(pos, int((job.x >> 27u) & 7u),(job.x >> 31u) != 0u);
+    giCacheSurfacePairs(pos, 0, 1, job.y);
     giCacheSurfaceFinish(pos,((job.x >> 30u) & 1u) != 0u);
-	#elif defined GI_CACHE_TRACE
-	#ifdef GI_CACHE_OCCUPANCY_TILE
+    #elif defined GI_CACHE_TRACE
+    #ifdef GI_CACHE_OCCUPANCY_TILE
     giLoadCacheBricks();
     #endif
     ivec3 base = ivec3(gl_GlobalInvocationID);

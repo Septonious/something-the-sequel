@@ -1,33 +1,33 @@
 else if (pbrItemId == 10022 || pbrItemId == 10024 || pbrItemId == 10025 || pbrItemId == 10026 || pbrItemId == 10027) {
     float isOreEmissive = 0.0;
 
-	#ifdef EMISSIVE_EMERALD_ORE
+    #ifdef EMISSIVE_EMERALD_ORE
     isOreEmissive += float(pbrItemId == 10022);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_DIAMOND_ORE
+    #ifdef EMISSIVE_DIAMOND_ORE
     isOreEmissive += float(pbrItemId == 10023);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_COPPER_ORE
+    #ifdef EMISSIVE_COPPER_ORE
     isOreEmissive += float(pbrItemId == 10024);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_LAPIS_ORE
+    #ifdef EMISSIVE_LAPIS_ORE
     isOreEmissive += float(pbrItemId == 10025);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_GOLD_ORE
+    #ifdef EMISSIVE_GOLD_ORE
     isOreEmissive += float(pbrItemId == 10026);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_IRON_ORE
+    #ifdef EMISSIVE_IRON_ORE
     isOreEmissive += float(pbrItemId == 10027);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_REDSTONE_ORE
+    #ifdef EMISSIVE_REDSTONE_ORE
     isOreEmissive += float(pbrItemId == 10028);
-	#endif
+    #endif
 
     if (isOreEmissive > 0.5) {
         emission = clamp(max(max(max(albedo.r - albedo.b, albedo.r - albedo.g), max(albedo.b - albedo.g, albedo.b - albedo.r)), max(albedo.g - albedo.r, albedo.g - albedo.b)), 0.0, 1.0);

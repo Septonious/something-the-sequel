@@ -5,11 +5,11 @@
 
 #ifdef FSH
 
-// VSH Data //
+// VSH Data
 in vec4 color;
 in vec2 texCoord;
 
-// Uniforms //
+// Uniforms
 uniform sampler2D texture;
 uniform sampler2D colortex9;
 
@@ -32,7 +32,7 @@ void main() {
 
 #ifdef VSH
 
-// VSH Data //
+// VSH Data
 out vec4 color;
 out vec2 texCoord;
 

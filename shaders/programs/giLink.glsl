@@ -90,16 +90,16 @@ void main() {
             ivec3 probe = grid + offset;
             bool probeInside = all(greaterThanEqual(probe, ivec3(0))) && all(lessThan(probe, gridSize));
 
-			#ifdef GI_EDIT_RECOVERY
-			// A small coarse-grid dilation is far cheaper than a light search per pixel.
-			// A nearby edit is only a hint: correlated probes decide strong rejection.
+            #ifdef GI_EDIT_RECOVERY
+            // A small coarse-grid dilation is far cheaper than a light search per pixel.
+            // A nearby edit is only a hint: correlated probes decide strong rejection.
             int distanceSquared = offset.x * offset.x + offset.y * offset.y + offset.z * offset.z;
 
             if (distanceSquared <= 6 && probeInside && imageLoad(light_grid_img, ivec3(probe.x * GI_LIGHT_STRIDE + 16, probe.yz)).r != 0u) {
                 float d = sqrt(float(distanceSquared));
                 atomicMax(linkReactive[linkLocal >> 7], floatBitsToUint(max(1.0 - d * 0.38, 0.0)));
             }
-			#endif
+            #endif
 
             if (probeInside) {
                 ivec3 gridHeader = ivec3(grid.x * GI_LIGHT_STRIDE, grid.yz);
@@ -134,18 +134,18 @@ void main() {
 
         barrier();
 
-		#ifdef GI_LAMP_MASK
+        #ifdef GI_LAMP_MASK
         if (linkCell < gridCells && linkProbe < 4) imageStore(light_grid_img, giLampMaskAddress(grid, linkProbe + 1), uvec4(linkLampMask[(linkLocal >> 7) * 4 + linkProbe]));
 
         if (linkCell < gridCells && linkProbe == 0) imageStore(light_grid_img, giLampMaskAddress(grid, 0), uvec4(linkInnerMask[linkLocal >> 7]));
         #endif
 
         if (linkCell < gridCells && linkProbe == 0) {
-		#ifdef GI_EDIT_RECOVERY
+        #ifdef GI_EDIT_RECOVERY
         float reactive = uintBitsToFloat(linkReactive[linkLocal >> 7]);
 
-		// Surface-cache work is staggered over four (or sixteen) frames. Keep
-		// the edit signal alive in a separate, tiny ping-pong grid for that work.
+        // Surface-cache work is staggered over four (or sixteen) frames. Keep
+        // the edit signal alive in a separate, tiny ping-pong grid for that work.
         float previous = 0.0;
         float lastEdit = 0.0;
 
@@ -179,17 +179,17 @@ void main() {
         float recovery = max(reactive, previous * 0.97);
         ivec3 writeOffset = ivec3((1 + (frameCounter & 1)) * gridSize.x, 0, 0);
         imageStore(gi_reactive_img, grid + writeOffset, vec4(recovery > 0.025 ? recovery : 0.0, lastEdit, 0.0, 0.0));
-		#endif
+        #endif
         }
     }
 
     if ((frameCounter & 31) == 0 && slotIndex < giWantedWords) giWantedBits[((frameCounter >> 5) & 1) * giWantedWords + slotIndex] = 0u;
 
-	#if GI_QUAD_REFRESH > 1
+    #if GI_QUAD_REFRESH > 1
     ivec4 quadAnchor = giQuadAnchor[(frameCounter / GI_QUAD_REFRESH + 1) & 1];
 
     if (quadAnchor.w == 0) return;
-	#endif
+    #endif
 
     if (texelFetch(quadHashSampler, base, 0).r == 0u) return;
 
@@ -204,11 +204,11 @@ void main() {
     uint index = uint(slot.x + slot.y * 64 + slot.z * 4096);
 
     if (cell.z >= VOXEL_VOLUME_SIZE) return;
-	#if GI_QUAD_REFRESH > 1
+    #if GI_QUAD_REFRESH > 1
     cell += quadAnchor.xyz - ivec3(floor(cameraPosition));
 
     if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(VOXEL_VOLUME_SIZE, VOXEL_VOLUME_SIZE / 2, VOXEL_VOLUME_SIZE)))) return;
-	#endif
+    #endif
     ivec3 pointA = ivec3(corner & 63u,(corner >> 6u) & 63u,(corner >> 12u) & 63u);
     ivec3 pointB = ivec3(edgeA & 63u,(edgeA >> 6u) & 63u,(edgeA >> 12u) & 63u);
     ivec3 pointC = ivec3(edgeB & 63u,(edgeB >> 6u) & 63u,(edgeB >> 12u) & 63u);
@@ -221,9 +221,9 @@ void main() {
     if (facing == ivec3(0) || any(lessThan(low, ivec3(0))) || any(greaterThan(high, ivec3(32)))) return;
     int upper = int(low.y + high.y >= 32);
     uint previous = imageAtomicExchange(voxel_gi_img, upper == 0 ? ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz) : giQuadClusterAddress(cell, 0), index + 1u);
-	#if defined GI_BRICK_TRAVERSAL || defined WORLD_SPACE_REFLECTIONS
+    #if defined GI_BRICK_TRAVERSAL || defined WORLD_SPACE_REFLECTIONS
     if (previous == 0u && (texelFetch(voxelGiSampler, giBrickAddress(cell >> giBrickShift), 0).r & giBrickBit(cell)) == 0u) imageAtomicOr(voxel_gi_img, giClearMaskAddress(cell >> giBrickShift), giBrickBit(cell));
-	#endif
+    #endif
     uvec3 boundLow = uvec3(low >> 2);
     uvec3 boundHigh = uvec3((high + 3) >> 2);
     uvec4 quad = uvec4(corner & 262143u, edgeA & 262143u, edgeB & 262143u, previous);

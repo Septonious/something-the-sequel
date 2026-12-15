@@ -5,7 +5,7 @@
 
 #ifdef FSH
 
-// VSH Data //
+// VSH Data
 in vec4 color;
 in vec3 normal;
 in vec2 texCoord, lmCoord;
@@ -21,7 +21,7 @@ in vec3 tangent, binormal;
 flat in vec2 midCoord, absMidCoordPos;
 #endif
 
-// Uniforms //
+// Uniforms
 uniform int isEyeInWater;
 uniform int frameCounter;
 
@@ -74,7 +74,7 @@ uniform mat4 shadowModelView;
 // Global Variables //
 #include "/lib/lighting/frameLighting.glsl"
 
-// Includes //
+// Includes
 #include "/lib/util/bayerDithering.glsl"
 #include "/lib/util/transformMacros.glsl"
 #include "/lib/util/ToNDC.glsl"
@@ -86,7 +86,6 @@ uniform mat4 shadowModelView;
 #include "/lib/vx/giSource.glsl"
 #include "/lib/vx/voxelization.glsl"
 #endif
-
 
 #if AO_TYPE == 0 && defined VX_SUPPORT && !defined GI
 #include "/lib/lighting/aoLattice.glsl"
@@ -139,7 +138,7 @@ void main() {
         newNormal = normalize(upVec) * (1.0 - foliageNormalDistance * 0.5 * timeBrightness);
     }
 
-	#ifdef GENERATED_NORMALS
+    #ifdef GENERATED_NORMALS
     if (subsurface < 0.1 && mat != 10013) generateNormals(newNormal, albedoTexture.rgb, viewPos, mat);
     #endif
     #ifdef LABPBR_NORMALS
@@ -149,7 +148,7 @@ void main() {
     #endif
     float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
 
-	#if defined GENERATED_EMISSION || defined GENERATED_SPECULAR
+    #if defined GENERATED_EMISSION || defined GENERATED_SPECULAR
     float generatedEmission = emission;
     float generatedSmoothness = 0.0;
     float generatedMetalness = 0.0;
@@ -157,30 +156,30 @@ void main() {
 
     generateIPBR(albedo, worldPos, viewPos, lightmap, NoU, generatedEmission, generatedSmoothness, generatedMetalness, generatedSubsurface, mat);
 
-	#ifdef GENERATED_EMISSION
+    #ifdef GENERATED_EMISSION
     emission = max(emission, generatedEmission);
-	#endif
+    #endif
 
-	#ifdef GENERATED_SPECULAR
+    #ifdef GENERATED_SPECULAR
     smoothness = max(smoothness, generatedSmoothness);
     metalness = max(metalness, generatedMetalness);
-	#endif
+    #endif
 
     subsurface = max(subsurface, generatedSubsurface);
 
     if (smoothness > 0.01 && f0 <= 0.0) f0 = 0.04;
-	#endif
+    #endif
 
-	#ifdef LABPBR_SPECULAR
+    #ifdef LABPBR_SPECULAR
     if (specularMap != vec4(0.0)) {
         labPBRSpecular(specularMap, smoothness, metalness, f0);
 
         if (smoothness <= 0.01) f0 = 0.0;
     }
-	#endif
+    #endif
 
     float puddle = 0.0;
-	#if defined RAIN_PUDDLES && defined OVERWORLD
+    #if defined RAIN_PUDDLES && defined OVERWORLD
     float rainWetness = wetness * isRainyBiome * clamp(lightmap.y * 15.0 - 14.0, 0.0, 1.0) * (1.0 - leaves - foliage - saplings) * float(emission < 0.01);
 
     if (rainWetness > 0.001) {
@@ -194,7 +193,7 @@ void main() {
         albedo.rgb = pow(albedo.rgb, vec3(1.0 + wetDarkening * 0.35)) * (1.0 - wetDarkening * 0.2);
         smoothness = max(smoothness, wetDarkening * 0.6 + puddle * 0.35);
     }
-	#endif
+    #endif
 
     #ifdef GI_LABPBR_EMISSION
     // LabPBR alpha 255 is reserved; 0..254 is linear emission.
@@ -230,13 +229,11 @@ void main() {
 
 #endif
 
-
 //**//**//**//**//**//**//**//**//**//**//**//**//**//**//
-
 
 #ifdef VSH
 
-// VSH Data //
+// VSH Data
 out vec4 color;
 out vec3 normal;
 out vec2 texCoord, lmCoord;
@@ -256,7 +253,7 @@ flat out vec2 midCoord, absMidCoordPos;
 out float aoFull;
 #endif
 
-// Uniforms //
+// Uniforms
 #if defined TAA || defined WAVING_LEAVES
 uniform float viewWidth, viewHeight;
 #endif
@@ -284,7 +281,7 @@ attribute vec4 mc_midTexCoord;
 attribute vec4 at_midBlock;
 #endif
 
-// Includes //
+// Includes
 #ifdef TAA
 #include "/lib/antialiasing/jitter.glsl"
 #endif
@@ -326,17 +323,17 @@ void main() {
     aoFull = float(all(greaterThanEqual(abs(at_midBlock.xyz), vec3(31.0))));
     #endif
 
-	//Position
+    //Position
     vec4 position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex;
 
-	#if defined WAVING_PLANTS || defined WAVING_LEAVES
+    #if defined WAVING_PLANTS || defined WAVING_LEAVES
     float istopv = gl_MultiTexCoord0.t < mc_midTexCoord.t ? 1.0 : 0.0;
     position.xyz = getWavingBlocks(position.xyz, istopv, lmCoord.y);
-	#endif
+    #endif
 
     gl_Position = gl_ProjectionMatrix * gbufferModelView * position;
 
-	//TAA jittering
+    //TAA jittering
     #ifdef TAA
     gl_Position.xy = TAAJitter(gl_Position.xy, gl_Position.w);
     #endif

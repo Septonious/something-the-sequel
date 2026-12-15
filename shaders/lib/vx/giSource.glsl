@@ -21,7 +21,7 @@ vec3 giSourceReference(int id) {
 }
 
 bool giCalibratedSource(int id) {
-    return id == 80 || giSourceReference(id).r > 0.0;
+    return id == 80 || id == 100 || giSourceReference(id).r > 0.0;
 }
 
 float giSourceGain(int id) {
@@ -36,6 +36,13 @@ vec3 giSourceMean(int id, vec3 configured) {
 }
 
 vec3 giSourcePixel(int id, vec3 configured, vec3 raw) {
+    if (id == 100) {
+        // Use the eye's hue for transported light. Multiplying the source by
+        // the whole chest/lock albedo made the model emit strong yellow-green.
+        float eye = dot(max(raw, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722)) / 0.12;
+        return configured * FLOODFILL_BRIGHTNESS * clamp(eye, 0.0, 1.0);
+    }
+
     if (id == 80) {
         // Keep the per-texel bright-center mask and its texture variations,
         // but never tint the emitted light with the flower's purple shell.

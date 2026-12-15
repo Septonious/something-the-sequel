@@ -19,7 +19,7 @@ layout(r32ui) uniform uimage3D light_grid_img;
 #endif
 
 void main() {
-	#if defined GI && VOXEL_VOLUME_SIZE <= 256
+    #if defined GI && VOXEL_VOLUME_SIZE <= 256
     ivec3 grid = ivec3(gl_WorkGroupID);
     int slot = int(gl_LocalInvocationID.x);
     uint stored = min(imageLoad(light_grid_img, ivec3(grid.x * GI_LIGHT_STRIDE, grid.yz)).r & 0x7FFFFFFFu, 15u);
@@ -34,5 +34,5 @@ void main() {
     if (giVoxelNonFull(word) && !giVoxelSeeThrough(word) && !giVoxelPlant(word) && texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + lamp.x * 2 + 1, lamp.yz), 0).r == 0u) {
         imageStore(light_grid_img, address, uvec4(data & 0x3FFFFFFFu));
     }
-	#endif
+    #endif
 }

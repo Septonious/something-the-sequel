@@ -36,6 +36,10 @@ float isCaveBiome = isLushCaves + isDeepDark;
 vec3 lightColSqrt = endFlashColSqrt * (getEndFlashStrength() * 0.5);
 vec3 lightCol = endLightCol * 0.25;
 const vec3 ambientCol = endAmbientCol * 0.25;
+// One uniform environment for visible, traced and reflected End surfaces.
+// The minimum-light setting belongs to this occludable environment, rather
+// than adding an unshadowed floor after AO/GI has been resolved.
+const vec3 endSkyAmbient = ambientCol + endMinLightCol;
 #elif defined NETHER
 vec3 netherColSqrt = pow(normalize(fogColor + 0.00000001), vec3(0.125));
 #endif

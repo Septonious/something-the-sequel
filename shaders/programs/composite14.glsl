@@ -4,10 +4,10 @@
 
 #ifdef FSH
 
-// VSH Data //
+// VSH Data
 in vec2 texCoord;
 
-// Uniforms //
+// Uniforms
 uniform sampler2D colortex0;
 uniform sampler2D colortex1;
 
@@ -26,7 +26,7 @@ float eBS = eyeBrightnessSmooth.y / 240.0;
 float caveFactor = mix(clamp((cameraPosition.y - 56.0) / 16.0, float(sign(isEyeInWater)), 1.0), 1.0, eBS);
 #endif
 
-// Includes //
+// Includes
 #include "/lib/util/bayerDithering.glsl"
 #include "/lib/post/tonemap.glsl"
 

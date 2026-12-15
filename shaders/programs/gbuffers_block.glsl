@@ -1,14 +1,11 @@
 #define GBUFFERS_BLOCK
 
 #include "/lib/common.glsl"
-
-#if defined SOLAS_FORWARD_TRANSLUCENT || !defined DEFERRED_ENTITIES || !defined IRIS_FEATURE_ENTITY_TRANSLUCENT
-#define SOLAS_FORWARD_ENTITY
-#endif
+#include "/lib/lighting/entityPass.glsl"
 
 #ifdef FSH
 
-// VSH Data //
+// VSH Data
 in vec4 color;
 in vec3 normal;
 in vec2 texCoord, lmCoord;
@@ -16,7 +13,7 @@ in vec2 texCoord, lmCoord;
 in vec3 tangent, binormal;
 #endif
 
-// Uniforms //
+// Uniforms
 uniform int isEyeInWater;
 uniform int frameCounter;
 uniform int blockEntityId;
@@ -69,13 +66,13 @@ uniform mat4 shadowModelView;
 // Global Variables //
 #include "/lib/lighting/frameLighting.glsl"
 
-// Includes //
+// Includes
 #include "/lib/util/bayerDithering.glsl"
 #include "/lib/util/transformMacros.glsl"
 #include "/lib/util/ToNDC.glsl"
 #include "/lib/util/ToWorld.glsl"
 #include "/lib/color/lightColor.glsl"
-#ifdef SOLAS_FORWARD_ENTITY
+#ifndef SOLAS_DEFERRED_ENTITY
 #include "/lib/util/ToShadow.glsl"
 #include "/lib/pbr/ggx.glsl"
 #endif
@@ -85,7 +82,7 @@ uniform mat4 shadowModelView;
 #include "/lib/vx/voxelization.glsl"
 #endif
 
-#ifdef SOLAS_FORWARD_ENTITY
+#ifndef SOLAS_DEFERRED_ENTITY
 #include "/lib/lighting/lightning.glsl"
 #include "/lib/lighting/shadows.glsl"
 #include "/lib/lighting/gbuffersLighting.glsl"
@@ -95,6 +92,7 @@ uniform mat4 shadowModelView;
 
 #ifdef GI
 #include "/lib/vx/giApply.glsl"
+#include "/lib/vx/giSource.glsl"
 #endif
 #ifdef LABPBR_NORMALS
 #include "/lib/pbr/labPBR.glsl"
@@ -146,20 +144,25 @@ void main() {
     emission = max(0.0, vanillaEmissionMask(blockEntityId - 10000, albedo.rgb));
     #endif
 
-	#ifdef SOLAS_FORWARD_ENTITY
+    #ifndef SOLAS_DEFERRED_ENTITY
     float NoU = clamp(dot(newNormal, upVec), -1.0, 1.0);
     float NoL = clamp(dot(newNormal, lightVec), 0.0, 1.0);
     float NoE = clamp(dot(newNormal, eastVec), -1.0, 1.0);
-	#endif
+    #endif
 
     #ifdef GI_LABPBR_EMISSION
     // LabPBR alpha 255 is reserved; 0..254 is linear emission.
     float labEmission = texture2D(specular, texCoord).a * 255.0;
     emission = max(emission, labEmission < 254.5 ? labEmission / 254.0 : 0.0);
     #endif
-    #ifdef SOLAS_FORWARD_ENTITY
+    #ifndef SOLAS_DEFERRED_ENTITY
     vec3 shadow = vec3(0.0);
     gbuffersLighting(albedo, screenPos, viewPos, worldPos, newNormal, shadow, lightmap, NoU, NoL, NoE, subsurface, emission, 0.0, 0.0, 0.0);
+
+    #ifdef GI
+    if (emission > 0.0 && blockEntityId == 10100)
+        giEmission = giSourcePixel(100, getBlocklightColor(100), giEmission / EMISSION_STRENGTH);
+    #endif
 
     #if defined GI && !defined SOLAS_FORWARD_TRANSLUCENT
     if (blockEntityId == 10086) {
@@ -221,7 +224,10 @@ void main() {
     float packedEmission = 0.0;
     int flags = MATERIAL_BLOCK;
     #ifdef GI
-    packedEmission = giPackEmission(opaqueEmission(albedo.rgb, emission));
+    vec3 emitted = opaqueEmission(albedo.rgb, emission);
+    if (emission > 0.0 && blockEntityId == 10100)
+        emitted = giSourcePixel(100, getBlocklightColor(100), emitted / EMISSION_STRENGTH);
+    packedEmission = giPackEmission(emitted);
 
     if (blockEntityId == 10086) flags |= MATERIAL_LEAF_OR_HEAD;
     #endif
@@ -236,13 +242,11 @@ void main() {
 
 #endif
 
-
 //**//**//**//**//**//**//**//**//**//**//**//**//**//**//
-
 
 #ifdef VSH
 
-// VSH Data //
+// VSH Data
 out vec4 color;
 out vec3 normal;
 out vec2 texCoord, lmCoord;
@@ -251,7 +255,7 @@ out vec3 tangent, binormal;
 attribute vec4 at_tangent;
 #endif
 
-// Uniforms //
+// Uniforms
 #ifdef TAA
 uniform float viewWidth, viewHeight;
 #endif
@@ -259,7 +263,7 @@ uniform float viewWidth, viewHeight;
 uniform mat4 gbufferModelView;
 uniform mat4 gbufferModelViewInverse;
 
-// Includes //
+// Includes
 #ifdef TAA
 #include "/lib/antialiasing/jitter.glsl"
 #endif
@@ -279,12 +283,12 @@ void main() {
     binormal = normalize(gl_NormalMatrix * cross(at_tangent.xyz, gl_Normal.xyz) * at_tangent.w);
     #endif
 
-	//Position
+    //Position
     vec4 position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex;
 
     gl_Position = gl_ProjectionMatrix * gbufferModelView * position;
 
-	//TAA jittering
+    //TAA jittering
     #ifdef TAA
     gl_Position.xy = TAAJitter(gl_Position.xy, gl_Position.w);
     #endif

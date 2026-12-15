@@ -84,8 +84,10 @@ void main() {
     if (shaded) {
         vec4 meta = texelFetch(colortex11, pixel, 0);
         bool thin;
+        vec4 receiverNormals = vec4(0.0);
         #ifdef GI_MATERIAL_NORMALS
-        vec3 n = giSurfaceNormal(texCoord, giView, texelFetch(colortex9, pixel, 0), meta, thin);
+        receiverNormals = texelFetch(colortex9, pixel, 0);
+        vec3 n = giSurfaceNormal(texCoord, giView, receiverNormals, meta, thin);
         #else
         vec3 n = giViewNormal(texCoord, giView, thin);
         #endif
@@ -93,7 +95,7 @@ void main() {
         bool foliage = thin || giIsFoliage(meta.r);
         int receiverFace = foliage ? 6 : giFace(worldN);
         float giContact;
-        gi = giReconstructLighting(texCoord, giView, n, receiverFace, foliage, giIsCanopy(meta.r), giContact);
+        gi = giReconstructLighting(texCoord, giView, n, receiverFace, foliage, giIsCanopy(meta.r), receiverNormals, giContact);
         giContact = 1.0 - 0.3 * smoothstep(0.3, 1.5, giContact);
 
         #if GI_RESOLUTION > 1

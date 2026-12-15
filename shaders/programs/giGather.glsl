@@ -1,6 +1,6 @@
 #include "/lib/common.glsl"
 
-layout(local_size_x = 16, local_size_y = 32) in;
+layout(local_size_x = 16, local_size_y = 8) in;
 
 #if GI_RESOLUTION == 1
 const vec2 workGroupsRender = vec2(1.0, 1.0);
@@ -152,16 +152,6 @@ float giFloodfillNearby(vec3 position) {
     vec3 blend = clamp((position - 0.5 - base - 0.02) / 0.96, 0.0, 1.0);
     float total = 0.0;
     float weight = 0.0;
-    vec4 lights[8];
-
-    for (int i = 0; i < 8; i++) {
-        ivec3 offset = ivec3(i & 1,(i >> 1) & 1, i >> 2);
-        ivec3 cell = ivec3(base) + offset;
-        bool outside = any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)));
-
-        lights[i] = outside || any(lessThanEqual(mix(1.0 - blend, blend, vec3(offset)), vec3(0.0))) ? vec4(0.0) : giLampLight(cell);
-    }
-
     for (int i = 0; i < 8; i++) {
         ivec3 offset = ivec3(i & 1,(i >> 1) & 1, i >> 2);
         ivec3 cell = ivec3(base) + offset;
@@ -171,7 +161,7 @@ float giFloodfillNearby(vec3 position) {
         vec3 weights = mix(1.0 - blend, blend, vec3(offset));
 
         if (any(lessThanEqual(weights, vec3(0.0)))) continue;
-        vec4 light = lights[i];
+        vec4 light = giLampLight(cell);
 
         if ((light.a > 1.5 && (light.a < 199.5 || light.a > 216.5) && maxOf(light.rgb) <= 0.0) || any(isnan(light))) continue;
 
@@ -443,7 +433,7 @@ vec3 giVisibleEmission(vec3 hitPos, ivec3 hitFace, vec3 radiance) {
     return max(radiance, vec3(0.0));
 }
 
-vec4 giSceneRadiance(vec3 viewPos, vec3 worldNormal, vec3 origin, vec3 direction, float fade) {
+vec4 giSceneRadiance(vec3 viewPos, vec3 worldNormal, vec3 shadingNormal, vec3 origin, vec3 direction, float fade) {
     giPassLight = vec3(0.0);
     giPassTint = vec3(1.0);
     giHitLamp = false;
@@ -456,12 +446,12 @@ vec4 giSceneRadiance(vec3 viewPos, vec3 worldNormal, vec3 origin, vec3 direction
 
     if (screenHit.a >= 0.0) return vec4(screenHit.rgb, 0.0);
 
-    if (farRay) return vec4(0.0, 0.0, 0.0, 1.0);
+    if (farRay) return vec4(0.0, 0.0, 0.0, giSkyNormalWeight(shadingNormal, worldNormal));
     ivec3 cell, face;
     uint word;
     float d;
 
-    if (!giTrace(origin, direction, ivec3(-1), cell, face, d, word)) return vec4(giPassLight, 1.0);
+    if (!giTrace(origin, direction, ivec3(-1), cell, face, d, word)) return vec4(giPassLight, giSkyNormalWeight(shadingNormal, worldNormal));
     vec3 point = origin + direction * d;
     vec3 radiance = giHitRadiance(cell, face, point, word, mat3(gbufferModelViewInverse) * lightVec, GI_SUN_BOUNCE);
     return vec4(giVisibleEmission(point, face, radiance) + giPassLight, 0.0);
@@ -686,20 +676,19 @@ void giSpreadHistory(ivec2 historyBase, vec2 historyBlend, ivec2 historySize, iv
 
         if (any(lessThan(tap, ivec2(0))) || any(greaterThanEqual(tap, historySize))) continue;
         vec4 tapSurface = texelFetch(colortex15, tap, 0);
-        #ifndef END
-        vec4 tapFar = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead);
-        #endif
-        float tapCheck = checkBase > 0.0 ? imageLoad(gi_far_img, min(tap, farSize - 1) + farRead + trackColumn).b : 0.0;
         vec2 tapCoord = giDepthCoord((vec2(tap) + 0.5) / vec2(historySize)) - giJitterUV(frameCounter - 1);
         vec3 tapPos = vec3((tapCoord * 2.0 - 1.0) * previousScale * abs(tapSurface.r), -abs(tapSurface.r));
 
         if (abs(tapSurface.g) < 0.5 || giStoredFace(tapSurface) != face || (foliage ? distance(tapPos, previousView) : abs(dot(tapPos - previousView, previousNormal))) >= historyTolerance || any(isnan(tapSurface)) || any(isinf(tapSurface))) continue;
 
         #ifndef END
+        vec4 tapFar = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead);
         if (!(any(isnan(tapFar)) || any(isinf(tapFar)))) farSpread += vec4(tapFar.rgb, 1.0);
         #endif
 
         if (checkBase > 0.0) {
+            float tapCheck = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead + trackColumn).b;
+
             if (tapCheck >= checkBase && tapCheck <= checkBase + 2.0) {
                 checkSum += tapCheck - checkBase;
                 checkCount += 1.0;
@@ -903,9 +892,8 @@ void main() {
         #endif
         vec3 luminance = vec3(0.2126, 0.7152, 0.0722);
         #ifdef END
-        // Visibility alone carries no radiance in the End. Do not spend
-        // guided samples or temporal weights on a nonexistent sky source.
-        const float skyLuminance = 0.0;
+        // A miss sees the same environment above, beside or below an island.
+        float skyLuminance = dot(endSkyAmbient, luminance);
         #else
         float skyLuminance = dot(ambientCol, luminance);
         #endif
@@ -992,13 +980,6 @@ void main() {
 
                 if (weight <= 0.0) continue;
                 vec4 tapSurface = texelFetch(colortex15, tap, 0);
-                vec4 tapGi = texelFetch(colortex14, tap, 0);
-                #ifdef END
-                vec4 tapFar = getEndFlashStrength() > 0.0 && previousEndFlashIntensity > 0.0 ? imageLoad(gi_far_img, giFlashHistoryAddress(tap, farSize, frameCounter - 1)) : vec4(0.0);
-                #else
-                vec4 tapFar = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead);
-                #endif
-                vec4 tapTrack = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead + trackColumn);
                 vec2 tapCoord = giDepthCoord((vec2(tap) + 0.5) / vec2(historySize)) - giJitterUV(frameCounter - 1);
                 vec3 tapPos = vec3((tapCoord * 2.0 - 1.0) * previousScale * abs(tapSurface.r), -abs(tapSurface.r));
 
@@ -1013,7 +994,16 @@ void main() {
 
                 if (weight <= 0.0) continue;
 
+                // Validate geometry before fetching radiance and auxiliary history.
+                vec4 tapGi = texelFetch(colortex14, tap, 0);
+
                 if (any(isnan(tapGi)) || any(isinf(tapGi))) continue;
+                #ifdef END
+                vec4 tapFar = getEndFlashStrength() > 0.0 && previousEndFlashIntensity > 0.0 ? imageLoad(gi_far_img, giFlashHistoryAddress(tap, farSize, frameCounter - 1)) : vec4(0.0);
+                #else
+                vec4 tapFar = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead);
+                #endif
+                vec4 tapTrack = imageLoad(gi_far_img, min(tap, farSize - 1) + farRead + trackColumn);
                 historyPlaneConfidence = max(historyPlaneConfidence, planeConfidence);
 
                 if (reconstructDetail && i < 4 && planeConfidence > 0.99 && abs(tapSurface.g) >= 32.0) {
@@ -1269,7 +1259,7 @@ void main() {
                 giPassLight = vec3(0.0);
                 giHitBlockLuminance = 0.0;
 
-                vec4 seedRadiance = giSceneRadiance(viewPos, worldNormal, origin, seedDirection, giFade) * (seedWeights.x / float(seeds));
+                vec4 seedRadiance = giSceneRadiance(viewPos, worldNormal, worldShadingNormal, origin, seedDirection, giFade) * (seedWeights.x / float(seeds));
 
                 #ifndef END
                 if (seedWeights.x == 1.0 && giHitBlockLuminance + dot(giPassLight, luminance) > 0.0) {
@@ -1280,7 +1270,7 @@ void main() {
 
                 historyGi += seedRadiance;
 
-                if (seedWeights.y > 0.0) historyGi += giSceneRadiance(viewPos, worldNormal, origin, seedLampDirection, giFade) * (seedWeights.y / float(seeds));
+                if (seedWeights.y > 0.0) historyGi += giSceneRadiance(viewPos, worldNormal, worldShadingNormal, origin, seedLampDirection, giFade) * (seedWeights.y / float(seeds));
             }
 
             if (any(isnan(historyGi)) || any(isinf(historyGi))) historyGi = vec4(0.0, 0.0, 0.0, 1.0);
@@ -2264,6 +2254,9 @@ void main() {
         }
         #endif
 
+        // Match the far ambient even on tilted generated-normal receivers.
+        // Geometry-clipped directions still contribute zero; no ray is added.
+        gi.a *= giSkyNormalWeight(worldShadingNormal, worldNormal);
         float radiance = dot(gi.rgb, luminance) * GI_STRENGTH + gi.a * skyLuminance;
         float candidateWeight = min(radiance * radiance * sampleWeight, 256.0);
         ivec3 candidateCell = clamp(hit ? ivec3(floor(origin + direction * hitDistance - vec3(hitFace) * 0.01)) : ivec3(origin + direction * 32.0), ivec3(0), ivec3(voxelVolumeSize) - 1);

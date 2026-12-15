@@ -60,26 +60,30 @@ vec3 endGasStar(vec3 d, EndNebulaEvent event, float footprint, float retention) 
     vec3 reference = abs(axis.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0);
     vec3 tangent = normalize(cross(reference, axis));
     vec2 local = vec2(dot(d, tangent), dot(d, cross(axis, tangent)));
-    vec2 twinkle = sin(progress * vec2(431.0, 173.0));
-    float flicker = 1.0 - dot(twinkle * twinkle, vec2(0.20, 0.12)) * exp2(-progress * 3.0);
-    // Scale the emitting burst in angular space, not its radiance. Its initial
-    // core, halo and four diffraction arms are all 1.5 times wider.
-    const float burstScale = 1.5;
-    vec2 armLength = (vec2(0.035, 0.030) + vec2(0.205, 0.175) * sqrt(burst))
-                   * (burst * burstScale);
-    armLength = max(armLength, vec2(0.0001));
-    vec2 taper = max(1.0 - abs(local) / armLength, vec2(0.0));
-    vec2 width = (vec2(0.00025) + taper * taper * taper * (0.010 * burst)) * burstScale;
-    vec2 resolved = sqrt(width * width + vec2(footprint * footprint * 0.36));
-    vec2 across = local.yx / resolved;
-    vec2 arms = exp2(-across * across) * taper * taper * width / resolved;
-    float sourceRadius = (0.0012 + 0.0053 * burst) * burstScale;
-    float resolvedRadius = max(sourceRadius, footprint * 0.60);
-    float core = exp2(-radiusSquared / (resolvedRadius * resolvedRadius));
-    core *= min(1.0, sourceRadius * sourceRadius / (resolvedRadius * resolvedRadius));
-    float halo = exp2(-radiusSquared / (0.0072 * burstScale * burstScale)) * (3.2 * ignition);
-    vec3 hot = mix(event.tintSeed.rgb, vec3(maxOf(event.tintSeed.rgb)), 0.72);
-    vec3 flash = hot * ((core * 12.0 + (arms.x + arms.y) * 7.0) * burst * flicker + halo);
+    vec3 flash = vec3(0.0);
+    // Cooled stars retain the native bright-star profile below. Their burst
+    // terms are exactly zero, so do not evaluate the old flash arms and halo.
+    if (burst > 0.0 || ignition > 0.0) {
+        vec2 twinkle = sin(progress * vec2(431.0, 173.0));
+        float flicker = 1.0 - dot(twinkle * twinkle, vec2(0.20, 0.12)) * exp2(-progress * 3.0);
+        // The initial core, halo and diffraction arms are 1.5 times wider.
+        const float burstScale = 1.5;
+        vec2 armLength = (vec2(0.035, 0.030) + vec2(0.205, 0.175) * sqrt(burst))
+                       * (burst * burstScale);
+        armLength = max(armLength, vec2(0.0001));
+        vec2 taper = max(1.0 - abs(local) / armLength, vec2(0.0));
+        vec2 width = (vec2(0.00025) + taper * taper * taper * (0.010 * burst)) * burstScale;
+        vec2 resolved = sqrt(width * width + vec2(footprint * footprint * 0.36));
+        vec2 across = local.yx / resolved;
+        vec2 arms = exp2(-across * across) * taper * taper * width / resolved;
+        float sourceRadius = (0.0012 + 0.0053 * burst) * burstScale;
+        float resolvedRadius = max(sourceRadius, footprint * 0.60);
+        float core = exp2(-radiusSquared / (resolvedRadius * resolvedRadius));
+        core *= min(1.0, sourceRadius * sourceRadius / (resolvedRadius * resolvedRadius));
+        float halo = exp2(-radiusSquared / (0.0072 * burstScale * burstScale)) * (3.2 * ignition);
+        vec3 hot = mix(event.tintSeed.rgb, vec3(maxOf(event.tintSeed.rgb)), 0.72);
+        flash = hot * ((core * 12.0 + (arms.x + arms.y) * 7.0) * burst * flicker + halo);
+    }
     vec3 quiet = mix(endNebulaGoldColor, endNebulaGreenColor, event.tintSeed.a);
     quiet = mix(quiet, vec3(0.84, 0.90, 0.98), 0.88);
     float quietRows = floor(100.0 * STAR_SCALE * 0.5 / 0.6 + 0.5);
@@ -130,12 +134,14 @@ void renderEndNebula(inout vec3 color, out vec3 eventStars, vec3 direction, floa
         float expansion = pow(clamp((progress - 0.035) / 0.965, 0.0, 1.0), 0.65);
         EndNebulaEvent event = EndNebulaEvent(
             vec4(normalize(mat3(gbufferModelViewInverse) * getEndFlashViewDirection()), 0.0),
-            vec4(0.02 + 0.44 * expansion, 0.022 + 0.092 * expansion, progress, 1.0),
+            vec4(mix(endGasBirthRadius, endGasBurstRadius, expansion),
+                 mix(0.022, endGasBurstWidth, expansion), progress, 1.0),
             vec4(endFlashTint, 0.0), vec4(0.0));
     #endif
         float offAge = event.timers.x;
         bool isLive = event.evolution.w < 1.5 && endFlashIntensity > 0.0;
         float retention = exp2(-offAge / 32.0) * (1.0 - smoothstep(150.0, 180.0, offAge));
+        if (retention <= 0.0 && !isLive) continue;
         float alignment = clamp(dot(d, event.axisAge.xyz), -1.0, 1.0);
         float radiusSquared = max(2.0 * (1.0 - alignment), 0.0);
         float radius = event.evolution.x;
@@ -147,30 +153,28 @@ void renderEndNebula(inout vec3 color, out vec3 eventStars, vec3 direction, floa
 
         float distanceFromSource = sqrt(radiusSquared);
         float launch = smoothstep(0.035, 0.12, event.evolution.z);
+        if (launch <= 0.0) continue;
         vec3 reference = abs(event.axisAge.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0);
         vec3 tangent = normalize(cross(reference, event.axisAge.xyz));
         vec3 local = vec3(dot(d, tangent), dot(d, cross(event.axisAge.xyz, tangent)), alignment);
         float front = endGasFront(local.xy, radius, event.tintSeed.a);
         if (distanceFromSource >= front) continue;
+        float envelope = endGasEnvelope(distanceFromSource, front, radius, width);
+        if (envelope <= 0.0) continue;
 
         // Backtrace material coordinates, not a static final cloud mask.
         // The small launch radius is filtered using its larger footprint.
         float advection = 0.46 / max(radius, 0.02);
         vec3 gasDirection = endGasMaterialDirection(local, radius, event.tintSeed.a);
-        vec4 gas = sampleEndGas(gasDirection, footprint * advection);
-        float envelope = endGasEnvelope(distanceFromSource, front, radius, width);
-        // Injection also supplies diffuse gas between the denser knots.
-        // Its small floor is mass, not a separate glow or noise layer.
-        gas.rg += vec2(0.003);
+        vec4 gas = sampleEndEjecta(gasDirection, footprint * advection);
         float mass = envelope * launch * retention * 2.0;
         // Spherical expansion dilutes the same injected mass after the flash.
-        mass *= min(1.0, 0.46 * 0.46 / max(radius * radius, 0.0001));
+        mass *= min(1.0, endGasBurstRadius * endGasBurstRadius / max(radius * radius, 0.0001));
         float cooling = isLive ? exp2(-event.evolution.z * 3.0)
                       * (1.0 - smoothstep(0.65, 1.0, event.evolution.z)) : 0.0;
         vec3 hotTint = mix(event.tintSeed.rgb, vec3(maxOf(event.tintSeed.rgb)), 0.20);
         accumulateEndGas(sourceSum, opticalDepth, gas, mass, hotTint,
-                          cooling * END_FLASH_BRIGHTNESS * 1.65);
-
+                          cooling * END_FLASH_BRIGHTNESS * 1.10);
 
     }
     #endif

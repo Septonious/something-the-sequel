@@ -88,11 +88,11 @@ float giQuadClusterEnter(uint bounds, vec3 local, vec3 rayInverse, float start) 
 }
 
 int giQuadHalf(int frame) {
-	#if GI_QUAD_REFRESH > 1
+    #if GI_QUAD_REFRESH > 1
     return ((frame / GI_QUAD_REFRESH) & 1) * (VOXEL_VOLUME_SIZE == 256 ? 256 : (VOXEL_VOLUME_SIZE == 192 ? 128 : 64));
-	#else
+    #else
     return 0;
-	#endif
+    #endif
 }
 
 #ifdef WORLD_SPACE_REFLECTIONS
@@ -171,7 +171,7 @@ void updateVoxelGi(int blockId, float skyLight) {
         voxelPos += midBlock / 64.0;
     }
 
-	// Atlas addressing must never allow an upper-bound voxel into the next field.
+    // Atlas addressing must never allow an upper-bound voxel into the next field.
     if (any(lessThan(voxelPos, vec3(0.0))) || any(greaterThanEqual(voxelPos, voxelVolumeSize))) return;
 
     if (blockId >= 10110 && blockId <= 10124) {
@@ -189,22 +189,22 @@ void updateVoxelGi(int blockId, float skyLight) {
     ivec3 previousCell = cell + ivec3(floor(cameraPosition) - floor(previousCameraPosition));
     int quadVertex = (gl_VertexID - gl_BaseVertexARB) & 3;
     uint shape = 0u;
-	#if GI_QUAD_REFRESH > 1
+    #if GI_QUAD_REFRESH > 1
     ivec3 quadBlock = cell + ivec3(floor(cameraPosition));
     ivec4 quadAnchor = giQuadAnchor[(frameCounter / GI_QUAD_REFRESH) & 1];
     ivec3 quadCell = quadBlock - quadAnchor.xyz;
     ivec3 quadSection = quadBlock >> 4;
     bool quadTurn = quadAnchor.w != 0 && ((quadSection.x + quadSection.y * 3 + quadSection.z * 5 + frameCounter) & (GI_QUAD_REFRESH - 1)) == 0 && all(greaterThanEqual(quadCell, ivec3(0))) && all(lessThan(quadCell, ivec3(voxelVolumeSize)));
-	#else
+    #else
     ivec3 quadCell = cell;
     const bool quadTurn = true;
-	#endif
+    #endif
 
     if (quadTurn && !plant && all(lessThan(cell, ivec3(voxelVolumeSize))) && all(greaterThanEqual(previousCell, ivec3(0))) && all(lessThan(previousCell, ivec3(voxelVolumeSize)))) {
         shape = texelFetch(voxelShapeSampler, previousCell + ivec3(0,(1 - (frameCounter & 1)) * (VOXEL_VOLUME_SIZE / 2), 0), 0).r;
     }
 
-	// These lamp families contain thin geometry and mixed corner/non-corner
+    // These lamp families contain thin geometry and mixed corner/non-corner
     // quads. Register the whole quad in the current frame; a previous-frame
     // shape tag is not sufficient after placement or a camera-cell shift.
     bool thinLamp = blockId == 10005 || blockId == 10006 || blockId == 10007 || blockId == 10083 || blockId == 10084;
@@ -254,7 +254,7 @@ void updateVoxelGi(int blockId, float skyLight) {
                 owner = imageAtomicCompSwap(quad_hash_img, base + ivec3(1, 0, 0), 0u, keyB);
 
                 if (owner == 0u || owner == keyB) {
-					// Publish vertex presence independently of the packed position (which may be zero).
+                    // Publish vertex presence independently of the packed position (which may be zero).
                     if (quadVertex != 2) imageStore(quad_hash_img, base + ivec3(2 + min(quadVertex, 2), 0, 0), uvec4(entry));
                     #ifdef WORLD_SPACE_REFLECTIONS
                     if (quadVertex == 0 && !head) {
@@ -295,7 +295,7 @@ void updateVoxelGi(int blockId, float skyLight) {
 
     giWriteVoxelWord(cell, word);
 
-	#ifdef WORLD_SPACE_REFLECTIONS
+    #ifdef WORLD_SPACE_REFLECTIONS
     if (corner && !entityModel) {
         if (word == 0u) imageAtomicOr(voxel_gi_img, giClearMaskAddress(cell >> giBrickShift), giBrickBit(cell));
         vec2 atlasSize = vec2(textureSize(tex, 0));
@@ -320,7 +320,7 @@ void updateVoxelGi(int blockId, float skyLight) {
         }
     }
 
-	#endif
+    #endif
 
     if (!plant && giVoxelNonFull(word) && !giVoxelSeeThrough(word)) {
         imageStore(voxel_shape_img, cell + ivec3(0,(frameCounter & 1) * (VOXEL_VOLUME_SIZE / 2), 0), uvec4(frameCounter % 255 + 1));

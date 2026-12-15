@@ -2,10 +2,10 @@
 
 #ifdef FSH
 
-// VSH Data //
+// VSH Data
 in vec2 texCoord;
 
-// Uniforms //
+// Uniforms
 uniform sampler2D colortex1;
 
 uniform float viewWidth, viewHeight;
@@ -78,7 +78,7 @@ const int colortex12Format = RG16F;
 */
 #endif
 
-// Includes //
+// Includes
 #if MC_VERSION >= 11200
 #include "/lib/post/sharpenFilter.glsl"
 #endif
@@ -87,22 +87,20 @@ const int colortex12Format = RG16F;
 void main() {
     vec3 color = texture2D(colortex1, texCoord).rgb;
 
-	#if MC_VERSION >= 11200
+    #if MC_VERSION >= 11200
     sharpenFilter(color, texCoord);
-	#endif
+    #endif
 
     gl_FragColor.rgb = color;
 }
 
 #endif
 
-
 //**//**//**//**//**//**//**//**//**//**//**//**//**//**//
-
 
 #ifdef VSH
 
-// VSH Data //
+// VSH Data
 out vec2 texCoord;
 
 // Main //

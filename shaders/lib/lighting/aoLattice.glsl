@@ -19,6 +19,7 @@ void updateAoLattice() {
 
     imageAtomicMax(ao_lattice_img, ivec3(latticePos.x + dir * aoLatticeSize.x, latticePos.yz), uint((1.0 - gl_Color.a) * 254.0 + 0.5) + 1u);
 }
+
 #else
 float getAoLattice(vec3 worldPos) {
     vec3 faceNormal = mat3(gbufferModelViewInverse) * normal;

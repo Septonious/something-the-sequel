@@ -36,11 +36,11 @@ bool giUpsampleSurfaceValid(vec4 surface) {
 }
 
 int giUpsampleTapFace(vec4 surface, vec4 light) {
-    if (!giUpsampleSurfaceValid(surface) || any(isnan(light)) || any(isinf(light))) return -1;
+    if (any(isnan(light)) || any(isinf(light))) return -1;
     #ifdef GI_FAST_UPSAMPLE
     return giStoredFace(surface) | (abs(surface.g) >= 32.0 ? 8 : 0) | (int(min(abs(surface.g), 31.0)) << 4);
     #else
-    return giStoredFace(surface)|(int(min(abs(surface.g),31.0))<<4);
+    return giStoredFace(surface) | (int(min(abs(surface.g), 31.0)) << 4);
     #endif
 }
 #ifdef GI_UPSAMPLE_TILE
@@ -49,7 +49,8 @@ shared vec4 giUpsampleLight[giTileSize * giTileSize];
 shared vec4 giUpsampleView[giTileSize * giTileSize];
 shared int giUpsampleFace[giTileSize * giTileSize];
 #ifdef GI_MATERIAL_NORMALS
-shared vec4 giUpsampleMaterialNormals[giTileSize * giTileSize];
+// Decode once per source. The hemisphere test still belongs to each receiver.
+shared vec3 giUpsampleMaterialNormals[giTileSize * giTileSize];
 #endif
 #ifdef END
 shared vec4 giUpsampleFlashLight[giTileSize * giTileSize];
@@ -92,7 +93,7 @@ void giUpsampleLoadTile(ivec2 screenSize, ivec2 size) {
         #ifdef GI_MATERIAL_NORMALS
         vec2 normalUV = giDepthCoord((vec2(p) + 0.5) / vec2(size));
         ivec2 normalPixel = clamp(ivec2(normalUV * vec2(screenSize)), ivec2(0), screenSize - 1);
-        giUpsampleMaterialNormals[i] = face >= 0 ? texelFetch(colortex9, normalPixel, 0) : vec4(0.0);
+        giUpsampleMaterialNormals[i] = face >= 0 ? giDecodeShading(texelFetch(colortex9, normalPixel, 0)) : vec3(0.0);
         #endif
         #ifdef END
         giUpsampleFlashLight[i] = face >= 0 ? giFlashDisplayFetch(p) : vec4(0.0);
@@ -102,9 +103,10 @@ void giUpsampleLoadTile(ivec2 screenSize, ivec2 size) {
     barrier();
 }
 #endif
-vec4 giUpsampleTap(ivec2 pixel, vec2 giSize, vec2 viewScale, out vec4 view, out int face, out vec4 flash, out vec4 materialNormals) {
+
+vec4 giUpsampleTap(ivec2 pixel, vec2 giSize, vec2 viewScale, out vec4 view, out int face, out vec4 flash, out vec3 materialNormals) {
     flash = vec4(0.0);
-    materialNormals = vec4(0.0);
+    materialNormals = vec3(0.0);
     #ifdef GI_UPSAMPLE_TILE
     int i = giUpsampleTileIndex(pixel);
 
@@ -135,7 +137,7 @@ vec4 giUpsampleTap(ivec2 pixel, vec2 giSize, vec2 viewScale, out vec4 view, out 
         #ifdef GI_MATERIAL_NORMALS
         vec2 normalUV = giDepthCoord((vec2(pixel) + 0.5) / giSize);
         ivec2 normalPixel = clamp(ivec2(normalUV * vec2(textureSize(colortex9, 0))), ivec2(0), textureSize(colortex9, 0) - 1);
-        materialNormals = texelFetch(colortex9, normalPixel, 0);
+        materialNormals = giDecodeShading(texelFetch(colortex9, normalPixel, 0));
         #endif
         #ifdef END
         flash = giFlashDisplayFetch(pixel);
@@ -146,7 +148,7 @@ vec4 giUpsampleTap(ivec2 pixel, vec2 giSize, vec2 viewScale, out vec4 view, out 
 }
 
 float giUpsampleTrust = 1.0;
-vec4 giReconstructLighting(vec2 uv, vec3 view, vec3 plane, int face, bool foliage, bool canopy, out float contact) {
+vec4 giReconstructLighting(vec2 uv, vec3 view, vec3 plane, int face, bool foliage, bool canopy, vec4 receiverNormals, out float contact) {
     ivec2 size = textureSize(colortex14, 0);
     vec2 giSize = vec2(size), fullSize = vec2(textureSize(depthtex0, 0));
     vec2 viewScale = vec2(gbufferProjectionInverse[0].x, gbufferProjectionInverse[1].y);
@@ -178,7 +180,7 @@ vec4 giReconstructLighting(vec2 uv, vec3 view, vec3 plane, int face, bool foliag
     float tolerance = foliage ? max(0.35, pixelSize * 3.0) : max(0.012, pixelSize * 0.75);
     vec3 shadingNormal = plane;
     #ifdef GI_MATERIAL_NORMALS
-    if (!foliage) shadingNormal = giShadingNormal(texelFetch(colortex9, clamp(ivec2(uv * fullSize), ivec2(0), ivec2(fullSize) - 1), 0), plane);
+    if (!foliage) shadingNormal = giShadingNormal(receiverNormals, plane);
     #endif
     #ifdef GI_FAST_UPSAMPLE
     const int order[16] = int[16](5, 6, 9, 10, 0, 1, 2, 3, 4, 7, 8, 11, 12, 13, 14, 15);
@@ -211,7 +213,8 @@ vec4 giReconstructLighting(vec2 uv, vec3 view, vec3 plane, int face, bool foliag
         vec2 tent = max(1.0 - abs(tap - pos) * (i < 16 ? 0.5 : 0.125), 0.0);
 
         if (tent.x <= 0.0 || tent.y <= 0.0) continue;
-        vec4 tapData, tapFlash, tapNormals;
+        vec4 tapData, tapFlash;
+        vec3 tapNormals;
         int tapFace;
         vec4 sampleGi = giUpsampleTap(pixel, giSize, viewScale, tapData, tapFace, tapFlash, tapNormals);
 

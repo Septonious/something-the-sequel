@@ -7,22 +7,38 @@
 uniform sampler2D endGasSampler;
 #include "/lib/atmosphere/endGasAtlas.glsl"
 
-vec4 sampleEndGas(vec3 direction, float footprint) {
+vec4 sampleEndGasBase(vec3 direction, float footprint) {
     vec4 gas = sampleEndGasAtlasField(endGasSampler, normalize(direction));
     gas.rg *= gas.rg;
     gas.r = mix(gas.r, gas.g, smoothstep(0.004, 0.018, footprint));
-    return applyEndGasDetail(gas, direction, footprint);
+    return gas;
 }
 #else
 #include "/lib/atmosphere/endGasField.glsl"
 
-vec4 sampleEndGas(vec3 direction, float footprint) {
+vec4 sampleEndGasBase(vec3 direction, float footprint) {
     vec4 gas = evaluateEndGasField(normalize(direction));
     gas.rg *= gas.rg;
     gas.r = mix(gas.r, gas.g, smoothstep(0.004, 0.018, footprint));
-    return applyEndGasDetail(gas, direction, footprint);
+    return gas;
 }
 #endif
+
+vec4 sampleEndGas(vec3 direction, float footprint) {
+    return applyEndGasDetail(sampleEndGasBase(direction, footprint), direction, footprint);
+}
+
+vec4 sampleEndEjecta(vec3 direction, float footprint) {
+    vec4 gas = sampleEndGasBase(direction, footprint);
+    // An exploding source emits material even when its immutable material
+    // frame happens to fall in a sparse part of the background field. The
+    // authored coherent folds supply that body, rather than a uniform glow.
+    float fold = endGasDetailSample(normalize(direction), 0.42, vec3(0.31, 0.73, 0.19));
+    float body = pow(max(0.55 + fold * 14.0, 0.0), 2.0) * 0.10 + 0.004;
+    gas.rg += vec2(body);
+    gas.b = max(gas.b, clamp(0.56 + fold * 3.0, 0.25, 0.85));
+    return applyEndGasDetail(gas, direction, footprint);
+}
 
 // Shared optical-depth and illumination model for background and injected gas.
 // Each caller supplies mass and transient excitation, never a separate texture.
@@ -34,15 +50,15 @@ vec3 endGasTint(vec4 gas) {
     float green = 0.5 + 0.5 * abundance
                 * inversesqrt(abundance * abundance + transition * transition);
     float edgeLight = gas.b * (1.0 - smoothstep(0.08, 0.45, gas.g));
-    vec3 dust = mix(endNebulaDustColor, endNebulaRustColor, smoothstep(0.06, 0.35, gas.g));
-    vec3 warm = mix(dust, endNebulaGoldColor, edgeLight * 0.38);
+    vec3 dust = mix(endNebulaDustColor, endNebulaRustColor, smoothstep(0.04, 0.24, gas.g) * 0.68);
+    vec3 warm = mix(dust, endNebulaGoldColor, edgeLight * 0.52);
     vec3 cool = mix(endNebulaGreenColor, endNebulaOliveColor, 0.35 + edgeLight * 0.40);
-    return mix(warm, cool, green * 0.80);
+    return mix(warm, cool, green);
 }
 
 vec3 endGasSource(vec4 gas, vec3 excitationColor, float excitation) {
     vec3 tint = endGasTint(gas);
-    vec3 radiance = tint * (0.14 + gas.b * 0.62);
+    vec3 radiance = tint * (0.12 + gas.b * 0.50);
     float litWisp = gas.b * smoothstep(0.01, 0.08, gas.r)
                     * (1.0 - smoothstep(0.08, 0.28, gas.r));
     radiance += endNebulaRimColor * litWisp * 0.10;

@@ -4,8 +4,8 @@
 #include "/lib/atmosphere/nebulaNoise.glsl"
 
 // The large-scale field is cached, but its angular resolution is finite.
-// Resolve the authored R-channel folds directly when the camera magnifies
-// them. Smooth triplanar weights avoid seams and any preferred diagonal.
+// Resolve authored coherent folds at magnified views. Smooth triplanar weights
+// avoid seams and any preferred diagonal; no generated density noise is used.
 float endGasDetailSample(vec3 direction, float scale, vec3 offset) {
     vec3 weight = direction * direction;
     weight *= weight;
@@ -28,19 +28,23 @@ vec4 applyEndGasDetail(vec4 gas, vec3 direction, float footprint) {
     // Remove unresolved frequencies before sampling. The ordinary sky and
     // the reflection capture do not pay for magnified-only fine structure.
     vec2 resolved = 1.0 - smoothstep(vec2(0.45), vec2(1.25),
-                                    texelFootprint * vec2(1.8, 4.8));
+                                    texelFootprint * vec2(1.25, 3.8));
     float detail = 0.0;
     if (resolved.x > 0.0) {
-        detail += endGasDetailSample(d, 1.8, vec3(0.23, 0.67, 0.41))
-                * (6.0 * resolved.x);
+        float fold = endGasDetailSample(d, 1.25, vec3(0.23, 0.67, 0.41));
+        detail += fold * (5.0 * resolved.x);
     }
     if (resolved.y > 0.0) {
-        detail += endGasDetailSample(d, 4.8, vec3(0.61, 0.29, 0.83))
-                * (3.0 * resolved.y);
+        float fold = endGasDetailSample(d, 3.8, vec3(0.61, 0.29, 0.83));
+        detail += fold * (3.0 * resolved.y);
     }
-    // Centered modulation preserves the macro envelope and colour coverage.
-    // It changes resolved density without filling empty or cleared regions.
-    gas.r *= clamp(1.0 + detail, 0.30, 1.80);
+    // Fine structure modulates existing gas rather than cutting holes through
+    // it. Smooth bounded shoulders avoid the hard clipping of the old field.
+    // Density stays within 72--128% and illumination within 40--160% of the
+    // coarse sample; zero density and zero light remain exactly zero.
+    float modulation = detail * inversesqrt(1.0 + detail * detail);
+    gas.r *= 1.0 + 0.28 * modulation;
+    gas.b *= 1.0 + 0.60 * modulation;
     return gas;
 }
 

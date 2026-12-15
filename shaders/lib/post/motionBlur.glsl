@@ -4,9 +4,9 @@ vec3 getMotionBlur(vec3 color, float z) {
 
         float dither = Bayer8(gl_FragCoord.xy);
 
-		#ifdef TAA
+        #ifdef TAA
         dither = fract(dither * frameTimeCounter * 16.0);
-		#endif
+        #endif
 
         vec2 doublePixel = 2.0 / vec2(viewWidth, viewHeight);
         vec3 blur = vec3(0.0);

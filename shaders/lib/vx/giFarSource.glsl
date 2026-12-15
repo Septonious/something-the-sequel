@@ -38,10 +38,13 @@ bool giFarTerrainSource(int id, float blockEmission) {
                       && blockEmission >= 0.0 && blockEmission <= 15.01
                       && abs(blockEmission - floor(blockEmission + 0.5)) < 0.01;
     bool emits = validEmission && blockEmission > 0.5;
-#if defined IRIS_FEATURE_BLOCK_EMISSION_ATTRIBUTE && !defined GI_FAR_MAPPED_SOURCES
-    return emits || (validEmission ? giFarKnownVanillaSource(id) : giFarMappedVanillaSource(id));
-#else
+
+    #ifdef IRIS_FEATURE_BLOCK_EMISSION_ATTRIBUTE
+    #ifndef GI_FAR_MAPPED_SOURCES
+    if (validEmission) return emits || giFarKnownVanillaSource(id);
+    #endif
+    #endif
+
     return emits || giFarMappedVanillaSource(id);
-#endif
 }
 #endif

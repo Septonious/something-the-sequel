@@ -32,7 +32,7 @@ vec4 voxelReflectionTrace(sampler2D atlas, vec3 origin, vec3 direction, vec3 lig
 
     if (screenWeight > 0.0) screenColour = pow(max(texture2D(gaux1, screenUv).rgb, vec3(0.0)), vec3(2.2));
 
-	// Do not substitute screen radiance for an emissive hit; its texture determines glow.
+    // Do not substitute screen radiance for an emissive hit; its texture determines glow.
     vec4 source = (frameCounter & 1) == 0 ? texelFetch(floodfillSamplerCopy, giHitOwner, 0) : texelFetch(floodfillSampler, giHitOwner, 0);
 
     if (source.a > 1.5 && (source.a < 199.5 || source.a > 216.5) && maxOf(source.rgb) > 0.0) screenWeight = 0.0;

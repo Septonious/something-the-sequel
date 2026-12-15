@@ -8,6 +8,7 @@ const vec2 workGroupsRender = vec2(1.0, 1.0);
 #include "/lib/vx/giMovingSeen.glsl"
 shared float tileFlux[256];
 #endif
+
 void main() {
 #if defined GI && defined GI_DYNAMIC_LIGHTS
     ivec2 base = textureSize(depthtex0, 0), tiles = giMovingTileSize(base);

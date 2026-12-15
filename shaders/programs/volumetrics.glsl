@@ -87,7 +87,11 @@ void main() {
     vec4 volumetrics = vec4(0.0, 0.0, 0.0, 1.0);
 
     #if defined VL || (defined LPV_FOG && defined VX_SUPPORT)
-    if (isEyeInWater != 2) {
+    if (isEyeInWater != 2
+        #if defined END && !(defined LPV_FOG && defined VX_SUPPORT)
+        && getEndFlashStrength() > 0.0
+        #endif
+    ) {
         ivec2 pixel = getVolumetricPixel();
         float dither = texture2D(noisetex, gl_FragCoord.xy / 512.0).b;
         #ifdef TAA
@@ -107,6 +111,14 @@ void main() {
 #ifdef VSH
 
 void main() {
+    #if defined END && !(defined LPV_FOG && defined VX_SUPPORT)
+    // composite1 uses the same condition before reading this transient
+    // buffer. Positive pulses draw every pixel again, including their start.
+    if (getEndFlashStrength() <= 0.0) {
+        gl_Position = vec4(-10.0, -10.0, -10.0, 1.0);
+        return;
+    }
+    #endif
     gl_Position = ftransform();
 }
 

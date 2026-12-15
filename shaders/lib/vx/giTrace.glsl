@@ -138,9 +138,9 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
             #ifndef GI_BRICK_TRAVERSAL
             if (cellWord == 0u) continue;
             #endif
-			// Numerical corner ties must not introduce tiny phantom blockers.
+            // Numerical corner ties must not introduce tiny phantom blockers.
             if (minOf(side) <= hitDistance + 0.00001) continue;
-			#ifdef GI_BRICK_TRAVERSAL
+            #ifdef GI_BRICK_TRAVERSAL
             // Short rays in dense geometry stay on the ordinary DDA path.
             if (emptyRun >= 2) {
                 ivec3 brick = cell >> giBrickShift;
@@ -208,7 +208,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
                 continue;
             }
 
-			#ifdef GI_TRACE_VISIBILITY_ONLY
+            #ifdef GI_TRACE_VISIBILITY_ONLY
             if (giVoxelLeaves(hitWord)) {
                 giPassTint *= vec3(GI_LEAF_PASS);
 
@@ -225,7 +225,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
                 walkLow = texelFetch(voxelGiSampler, giQuadClusterAddress(cell, 1), 0).r;
                 walkHigh = texelFetch(voxelGiSampler, giQuadClusterAddress(cell, 2), 0).r;
 
-				#if GI_DEBUG == 12
+                #if GI_DEBUG == 12
                 if (bounds == 0u) {
                     hitWord = 2080895u;
                     hitCell = cell;
@@ -234,7 +234,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 
                     return true;
                 }
-				#endif
+                #endif
 
                 if (bounds == 0u) continue;
 
@@ -354,6 +354,7 @@ bool giTrace(vec3 origin, vec3 direction, ivec3 targetCell, out ivec3 hitCell, o
 #ifdef GI_LAMP_MASK
 #include "/lib/vx/giLampMask.glsl"
 #endif
+
 uvec3 giLampPosition(uint key) {
     return uvec3(key & 1023u,(key >> 10u) & 1023u,(key >> 20u) & 1023u);
 }
@@ -377,7 +378,7 @@ float giBlockVisibility(vec3 origin) {
     vec3 lightPos = vec3(0.0);
     float weightSum = 0.0;
 
-	#if defined GI_LAMP_MASK && defined GI_PHASE_LAMP_MASK
+    #if defined GI_LAMP_MASK && defined GI_PHASE_LAMP_MASK
     uint candidates = giLampMaskAvailable(gridCell) ? giLampInnerMask(gridCell) & 0x07ffffffu : 0x07ffffffu;
 
     while (candidates != 0u) {
@@ -472,7 +473,7 @@ bool giLampGridInRange(ivec3 cell, ivec3 gridSize, vec3 origin, vec3 normal) {
 
     if (dot(nearest, nearest) >= 256.0) return false;
 
-	// Upper bound of dot(normal, candidate - origin) over the stored centres.
+    // Upper bound of dot(normal, candidate - origin) over the stored centres.
     return dot(normal, offset) + 7.5 * dot(abs(normal), vec3(1.0)) > -0.875 - 0.0001;
 }
 
@@ -498,7 +499,7 @@ float giLampPick(vec3 origin, vec3 normal, out ivec3 lampCell, out uint activeCe
 
     if (!giLampsNear(origin)) return 0.0;
 
-	#if defined GI_LAMP_MASK && defined GI_PHASE_LAMP_MASK
+    #if defined GI_LAMP_MASK && defined GI_PHASE_LAMP_MASK
     uint candidates = giLampMaskAvailable(gridCell) ? giLampInnerMask(gridCell) & 0x07ffffffu : 0x07ffffffu;
 
     while (candidates != 0u) {
@@ -625,20 +626,20 @@ float giReflectionEmission(int id, vec3 albedo) {
 #endif
 
 vec3 giSurfaceRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, float skyLight, vec4 floodfill, vec3 lightDirection, float sunBounce, vec3 albedo) {
-	#ifdef GENERATED_REFLECTION_TRACE
+    #ifdef GENERATED_REFLECTION_TRACE
     vec4 cached = giReflectionCache(hitCell, hitFace, hitPos, hitWord);
     #else
     vec4 cached = giCacheFetch(hitCell + hitFace);
     #endif
     vec3 faceNormal = dot(giHitNormal, giHitNormal) > 0.5 ? giHitNormal : vec3(hitFace);
-	#ifdef GENERATED_REFLECTION_TRACE
+    #ifdef GENERATED_REFLECTION_TRACE
     if (!giVoxelNonFull(hitWord) && isInsideVoxelVolume(vec3(giHitOwner)) && abs(hitFace.x) + abs(hitFace.y) + abs(hitFace.z) == 1) {
         uint shift = giFaceLightShift(hitFace);
         uint packedSky = texelFetch(voxelGiSampler, giFaceLightAddress(giHitOwner), 0).r;
 
         if ((packedSky & (1u << (24u + shift / 4u))) != 0u) skyLight = float((packedSky >> shift) & 15u) / 15.0;
     }
-	#endif
+    #endif
 
     #ifdef END
     skyLight = 1.0;
@@ -666,24 +667,27 @@ vec3 giSurfaceRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, 
 
         sunLight *= sunFacing * (1.0 - wetness * 0.5) * shadowFade;
 
-		#ifdef CLOUD_SHADOWS_GLSL
+        #ifdef CLOUD_SHADOWS_GLSL
         if (sunLight > 0.0) sunLight *= getCloudShadow(hitWorld + cameraPosition, lightDirection);
-		#endif
+        #endif
     }
     #endif
 
     float vanillaDiffuse = (0.25 * faceNormal.y + 0.75) + (0.667 - abs(faceNormal.x)) * (1.0 - abs(faceNormal.y)) * 0.15;
           vanillaDiffuse *= vanillaDiffuse;
+    #ifdef END
+    vanillaDiffuse = 1.0;
+    #endif
 
     vec3 blockLight = floodfill.a > 1.5 && (floodfill.a < 199.5 || floodfill.a > 216.5) ? pow(floodfill.rgb, vec3(1.0 / FLOODFILL_RADIUS)) * FLOODFILL_BRIGHTNESS * (giVoxelNonFull(hitWord) ? 10.0 : 2.0) : vec3(0.0);
 
     if (any(isnan(cached)) || any(isinf(cached))) cached = vec4(0.0, 0.0, 0.0, -1.0);
     cached = clamp(cached, vec4(0.0, 0.0, 0.0, -1.0), vec4(64.0, 64.0, 64.0, 1.0));
-	#ifdef GENERATED_REFLECTION_TRACE
+    #ifdef GENERATED_REFLECTION_TRACE
     vec3 hitView = mat3(gbufferModelView) * voxelToWorld(hitPos) + gbufferModelView[3].xyz;
     float ambientWeight = vanillaDiffuse * skyLight;
     #ifdef END
-    vec3 ambient = cached.a < 0.0 ? vec3(0.0) : giAmbientDelta(cached, ambientWeight, 1.0, hitView) + ambientCol * ambientWeight;
+    vec3 ambient = giAmbientDelta(cached, ambientWeight, 1.0, hitView) + endSkyAmbient * ambientWeight;
     #else
     vec3 bounce = cached.a < 0.0 ? vec3(0.0) : cached.rgb * GI_STRENGTH;
     vec3 ambient = cached.a < 0.0 ? vec3(0.0) : giAmbientDelta(cached, ambientWeight, 1.0, hitView) + ambientCol * (1.0 - clamp(dot(normalize(hitView), lightVec), 0.0, 1.0) * 0.5) * ambientWeight;
@@ -693,19 +697,21 @@ vec3 giSurfaceRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, 
     cached.rgb *= giCacheBounceScale;
     #endif
     #ifdef END
-    // Do not turn the base visibility ambient into an emitter on every End
-    // surface. Recursive energy comes only from lamps and real light bounces.
-    vec3 ambient = cached.a < 0.0 ? vec3(0.0) : cached.rgb * GI_MULTI_BOUNCE;
+    // Trace the same normalized, isotropic environment used by the visible
+    // receiver. Alpha is sky visibility; RGB is reflected/emitted radiance.
+    // Missing cells keep the far-surface baseline until occlusion is measured.
+    float skyVisibility = cached.a < 0.0 ? 1.0 : clamp(cached.a, 0.0, 1.0);
+    vec3 ambient = endSkyAmbient * mix(1.0, skyVisibility, GI_SKY_SHADOW)
+        + (cached.a < 0.0 ? vec3(0.0) : cached.rgb * GI_MULTI_BOUNCE);
     #else
     vec3 ambient = cached.a < 0.0 ? vec3(0.0) : ambientCol * cached.a * clamp(skyLight * 8.0, 0.0, 1.0) + cached.rgb * GI_MULTI_BOUNCE;
     #endif
     #endif
-	#ifdef GENERATED_REFLECTION_TRACE
+    #ifdef GENERATED_REFLECTION_TRACE
     float emission = giReflectionTextureValid && maxOf(blockLight) > 0.0 ? giReflectionEmission(int(floodfill.a + 0.5) + 1, albedo) : 0.0;
     #ifdef END
-    // The flash adds directional light; ambient and cached bounce remain present.
-    // Match the visible floor without feeding it back into the irradiance cache.
-    vec3 lighting = ambient + vanillaDiffuse * (lightCol * sunBounce * sunLight + endMinLightCol);
+    // The flash adds directional light to the same occludable ambient.
+    vec3 lighting = ambient + vanillaDiffuse * lightCol * sunBounce * sunLight;
     #else
     vec3 lighting = vanillaDiffuse * (lightCol * (0.15 + skyLight * 0.85) * sunBounce * sunLight + minLightCol * (1.0 - skyLight)) + ambient * (1.0 - sunLight) + bounce * sunLight;
     #endif
@@ -744,7 +750,7 @@ vec3 giSurfaceRadiance(ivec3 hitCell, ivec3 hitFace, vec3 hitPos, uint hitWord, 
     #endif
     giHitLamp = maxOf(blockLight) > 0.0;
 
-	#ifdef GENERATED_REFLECTION_TRACE
+    #ifdef GENERATED_REFLECTION_TRACE
     return (albedo * lighting + albedo * emission * EMISSION_STRENGTH) * giPassTint;
     #else
     return (surface * (lighting - blockLight) + source) * giPassTint;

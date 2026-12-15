@@ -1,33 +1,33 @@
 else if (material == 22 || material == 24 || material == 25 || material == 26 || material == 27) {
     float isOreEmissive = 0.0;
 
-	#ifdef EMISSIVE_EMERALD_ORE
+    #ifdef EMISSIVE_EMERALD_ORE
     isOreEmissive += float(material == 22);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_DIAMOND_ORE
+    #ifdef EMISSIVE_DIAMOND_ORE
     isOreEmissive += float(material == 23);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_COPPER_ORE
+    #ifdef EMISSIVE_COPPER_ORE
     isOreEmissive += float(material == 24);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_LAPIS_ORE
+    #ifdef EMISSIVE_LAPIS_ORE
     isOreEmissive += float(material == 25);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_GOLD_ORE
+    #ifdef EMISSIVE_GOLD_ORE
     isOreEmissive += float(material == 26);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_IRON_ORE
+    #ifdef EMISSIVE_IRON_ORE
     isOreEmissive += float(material == 27);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_REDSTONE_ORE
+    #ifdef EMISSIVE_REDSTONE_ORE
     isOreEmissive += float(material == 28);
-	#endif
+    #endif
 
     if (isOreEmissive > 0.5) {
         emission = clamp(max(max(max(albedo.r - albedo.b, albedo.r - albedo.g), max(albedo.b - albedo.g, albedo.b - albedo.r)), max(albedo.g - albedo.r, albedo.g - albedo.b)), 0.0, 1.0);

@@ -11,5 +11,4 @@ const vec2 jitterOffsets8[8] = vec2[8](
                             vec2(0.875, 0.875)
                         );
 
-
 #endif

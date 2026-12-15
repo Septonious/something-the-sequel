@@ -8,16 +8,16 @@ vec3 getUnderwaterReflectionFog(vec3 colour, vec3 direction, float pathLength) {
 vec3 getSnellWindow(vec3 worldPos, vec3 viewPos, vec3 nViewPos, vec3 newNormal, float skyLightMap) {
     vec3 viewRefraction = refract(nViewPos, newNormal, 1.33);
     vec3 worldRefraction = mat3(gbufferModelViewInverse) * viewRefraction;
-	#ifdef END
+    #ifdef END
     vec3 transmitted = getSkyCapture(worldRefraction);
     #else
     vec3 transmitted = getSkyCapture(worldRefraction) * skyLightMap * skyLightMap;
     #endif
 
-	#ifdef WORLD_SPACE_REFLECTIONS
+    #ifdef WORLD_SPACE_REFLECTIONS
     float dither = Bayer8(gl_FragCoord.xy);
 
-	// Stable spatial phase; avoid animated visibility thresholds on water.
+    // Stable spatial phase; avoid animated visibility thresholds on water.
 
     float traceDistance = 0.0;
     vec4 voxelHit = voxelReflectionTrace(texture, worldToVoxel(worldPos) - mat3(gbufferModelViewInverse) * normal * 0.05, worldRefraction, mat3(gbufferModelViewInverse) * lightVec, length(viewPos), traceDistance);
@@ -36,7 +36,7 @@ vec3 getSnellWindow(vec3 worldPos, vec3 viewPos, vec3 nViewPos, vec3 newNormal, 
     }
 
     transmitted *= fallbackTint;
-	#endif
+    #endif
 
     return transmitted;
 }
@@ -45,7 +45,7 @@ void getReflection(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, in vec3
     float border = 0.0;
     float dither = Bayer8(gl_FragCoord.xy);
 
-	// Stable spatial phase; avoid animated visibility thresholds on water.
+    // Stable spatial phase; avoid animated visibility thresholds on water.
 
     vec4 reflectPos = rayTrace(depthtex1, viewPos, newNormal, dither, fresnel, border, 5, 24, 0.1, 2.0);
 
@@ -58,22 +58,22 @@ void getReflection(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, in vec3
         reflection = vec4(texture2D(gaux1, reflectPos.xy).rgb, border);
     }
 
-	#ifdef OVERWORLD
+    #ifdef OVERWORLD
     vec3 falloff = albedo.rgb;
-	#elif defined NETHER
+    #elif defined NETHER
     vec3 falloff = netherColSqrt.rgb * 0.25;
-	#elif defined END
+    #elif defined END
     vec3 falloff = getSkyCapture(mat3(gbufferModelViewInverse) * reflect(nViewPos, newNormal));
-	#endif
+    #endif
 
     float falloffDistance = far;
 
-	#ifdef WORLD_SPACE_REFLECTIONS
+    #ifdef WORLD_SPACE_REFLECTIONS
     if (reflection.a < 1.0 && isEyeInWater < 2) {
-	#else
+    #else
     if (reflection.a < 1.0 && isEyeInWater == 0) {
-	#endif
-		#ifdef WORLD_SPACE_REFLECTIONS
+    #endif
+        #ifdef WORLD_SPACE_REFLECTIONS
         vec3 surfaceNormal = mat3(gbufferModelViewInverse) * normal;
         vec3 viewReflection = normalize(reflect(nViewPos, newNormal));
         vec3 worldReflection = mat3(gbufferModelViewInverse) * viewReflection;
@@ -90,9 +90,9 @@ void getReflection(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, in vec3
             falloff = pow(voxelReflection.rgb, vec3(1.0 / 2.2));
             falloffDistance = traceDistance;
         } else
-		#endif
+        #endif
         if (skyLightMap > 0.95 && isEyeInWater == 0) {
-			#ifdef OVERWORLD
+            #ifdef OVERWORLD
             vec3 viewPosRef = reflect(normalize(viewPos), newNormal);
             vec3 worldPosRef = mat3(gbufferModelViewInverse) * viewPosRef;
             float atmosphereHardMixFactor = 0.0;
@@ -102,10 +102,10 @@ void getReflection(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, in vec3
                   waterSkyOcclusion *= waterSkyOcclusion;
 
             falloff = mix(falloff, reflectedAtmosphere, waterSkyOcclusion);
-			#endif
+            #endif
         }
 
-		#ifdef WORLD_SPACE_REFLECTIONS
+        #ifdef WORLD_SPACE_REFLECTIONS
         if (voxelReflection.a > 0.5 && dot(worldReflection, surfaceNormal) > 0.0 && isEyeInWater == 0) {
             bool farGeometry;
             vec3 farHit = farReflectionTrace(depthtex1, viewPos, viewReflection, max(traceDistance, 4.0), dither, farGeometry);
@@ -121,11 +121,11 @@ void getReflection(inout vec4 albedo, in vec3 worldPos, in vec3 viewPos, in vec3
         }
 
         falloff *= fallbackTint;
-		#endif
+        #endif
 
-		#if MC_VERSION >= 11900
+        #if MC_VERSION >= 11900
         falloff *= 1.0 - darknessFactor;
-		#endif
+        #endif
 
         falloff *= 1.0 - blindFactor;
     }

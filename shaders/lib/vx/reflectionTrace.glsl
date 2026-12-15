@@ -6,6 +6,7 @@
 #endif
 #endif
 #endif
+
 float voxelHitScreen(sampler2D depthSampler, vec3 hitPos, ivec3 hitFace, out vec2 hitUv) {
     vec3 worldHit = voxelToWorld(hitPos);
     vec3 viewHit = mat3(gbufferModelView) * worldHit + gbufferModelView[3].xyz;
@@ -112,7 +113,7 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 
             if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(voxelVolumeSize)))) return false;
 
-			// A corner/edge touch has zero traversal length; do not shade that voxel.
+            // A corner/edge touch has zero traversal length; do not shade that voxel.
             if (minOf(side) <= hitDistance) {
                 sameBrick = false;
                 first = false;
@@ -176,10 +177,6 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 
             if (giVoxelNonFull(hitWord)) {
                 uint bounds = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2 + 1, cell.yz), 0).r;
-                walkHead = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz), 0).r;
-                walkHeadUp = texelFetch(voxelGiSampler, giQuadClusterAddress(cell, 0), 0).r;
-                walkLow = texelFetch(voxelGiSampler, giQuadClusterAddress(cell, 1), 0).r;
-                walkHigh = texelFetch(voxelGiSampler, giQuadClusterAddress(cell, 2), 0).r;
 
                 if (bounds == 0u) continue;
 
@@ -193,6 +190,12 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
 
                 if (max(boundEnter.x, max(boundEnter.y, boundEnter.z)) > boundExit || boundExit < hitDistance * 32.0 - 0.01) continue;
 
+                // Thin geometry usually misses its cell bounds. Fetch the quad
+                // list and cluster headers only after that inexpensive test.
+                walkHead = texelFetch(voxelGiSampler, ivec3(VOXEL_VOLUME_SIZE + cell.x * 2, cell.yz), 0).r;
+                walkHeadUp = texelFetch(voxelGiSampler, giQuadClusterAddress(cell, 0), 0).r;
+                walkLow = texelFetch(voxelGiSampler, giQuadClusterAddress(cell, 1), 0).r;
+                walkHigh = texelFetch(voxelGiSampler, giQuadClusterAddress(cell, 2), 0).r;
                 pending = 2;
 
                 break;
@@ -217,6 +220,29 @@ bool voxelReflectionHit(vec3 origin, vec3 direction, out ivec3 hitCell, out ivec
             bool superEmpty = true;
 
             for (int j = 0; j < 160; j++) {
+                if (superEmpty && (brick >> 2) == superBrick) {
+                    // Skip the interior of a known empty 16 x 8 x 16 region.
+                    // Advance each component with the same repeated additions
+                    // as the ordered brick DDA, stopping before its first exit.
+                    // The ordinary step below retains exact edge/corner order.
+                    ivec3 remaining = ivec3(mix(vec3((brick & 3) + 1), vec3(4 - (brick & 3)), greaterThan(cellStep, ivec3(0))));
+                    vec3 superSide = brickSide;
+
+                    for (int k = 1; k < 4; k++) {
+                        if (remaining.x > k) superSide.x += brickDelta.x;
+                        if (remaining.y > k) superSide.y += brickDelta.y;
+                        if (remaining.z > k) superSide.z += brickDelta.z;
+                    }
+
+                    float superExit = minOf(superSide);
+
+                    for (int k = 0; k < 3; k++) {
+                        if (brickSide.x < superExit) { brickSide.x += brickDelta.x; brick.x += cellStep.x; }
+                        if (brickSide.y < superExit) { brickSide.y += brickDelta.y; brick.y += cellStep.y; }
+                        if (brickSide.z < superExit) { brickSide.z += brickDelta.z; brick.z += cellStep.z; }
+                    }
+                }
+
                 if (brickSide.x < brickSide.y && brickSide.x < brickSide.z) {
                     hitDistance = brickSide.x;
                     brickSide.x += brickDelta.x;

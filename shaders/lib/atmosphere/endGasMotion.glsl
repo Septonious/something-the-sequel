@@ -1,6 +1,10 @@
 #ifndef SOLAS_END_GAS_MOTION
 #define SOLAS_END_GAS_MOTION
 
+const float endGasBurstRadius = 0.76;
+const float endGasBirthRadius = 0.02;
+const float endGasBurstWidth = 0.186;
+
 vec3 endGasLocalDirection(vec3 direction, vec3 axis) {
     vec3 reference = abs(axis.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0);
     vec3 tangent = normalize(cross(reference, axis));

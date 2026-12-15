@@ -52,6 +52,12 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
     //Vanilla Directional Lighting
     float vanillaDiffuse = (0.25 * NoU + 0.75) + (0.667 - abs(NoE)) * (1.0 - abs(NoU)) * 0.15;
           vanillaDiffuse *= vanillaDiffuse;
+    #ifdef END
+    // There is no top-lit atmosphere in the End. Directional sources already
+    // use their shading-normal cosine; a second world-axis multiplier would
+    // also make an otherwise uniform sky darker on sides and undersides.
+    vanillaDiffuse = 1.0;
+    #endif
 
     if (surfaceKind == 1) NoL = pow(NoL, 1.0 + float(subsurface > 0.5) * 0.5);
 
@@ -98,7 +104,11 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
     }
     #endif
 
-    #if AO_TYPE == 3
+    #if defined END && (AO_TYPE == 0 || AO_TYPE == 3)
+    // Retain Minecraft's vertex contact AO throughout the voxel volume. GI
+    // supplies large-scale visibility, not the sub-voxel corner interpolation.
+    float ambientAO = mix(1.0, clamp(vanillaAo, 0.0, 1.0), clamp(AO_STRENGTH * (1.0 - subsurface), 0.0, 1.0));
+    #elif AO_TYPE == 3
     float ambientAO = mix(1.0, vanillaAo, clamp(AO_STRENGTH * 0.65 * (1.0 - subsurface), 0.0, 0.7)
     #ifdef GI
         * (1.0 - giVolumeFade(worldPos, cameraPosition))
@@ -262,18 +272,18 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
         , clamp(maxOf(shadow * rainFactor * shadowFade), 0.0, 1.0));
     #endif
     #elif defined END
-    vec3 endAmbient = ambientCol;
-    #if AO_TYPE == 3
+    vec3 endAmbient = endSkyAmbient;
+    #if AO_TYPE == 0 || AO_TYPE == 3
     endAmbient *= ambientAO;
     #endif
     vec3 directSceneLighting = lightCol * shadow;
     vec3 sceneLighting = endAmbient + directSceneLighting;
     #ifdef GI
     result.surface = vec2(vanillaDiffuse
-    #if AO_TYPE == 3
+    #if AO_TYPE == 0 || AO_TYPE == 3
         * ambientAO
     #endif
-        , 0.0); // End GI is additive; flash visibility belongs to direct lighting only.
+        , 0.0); // Sky visibility replaces ambient; flash visibility stays direct.
     #endif
     #elif defined NETHER
     vec3 sceneLighting = pow(netherColSqrt, vec3(0.75)) * 0.035;
@@ -325,7 +335,7 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
     #endif
 
     //Vanilla AO
-    #if AO_TYPE == 0
+    #if AO_TYPE == 0 && !defined END
     float aoMixer = (1.0 - vanillaAo) * (1.0 - clamp(blockLightMap, 0.0, 1.0)) * (1.0 - emissionMask) * (1.0 - subsurface);
     #if defined OVERWORLD || defined END
           aoMixer *= 1.0 - clamp(maxOf(shadow), 0.0, 1.0) * 0.5;
@@ -357,12 +367,6 @@ SurfaceLightingResult evaluateSurfaceLighting(vec3 albedoRGB, vec3 screenPos, ve
     result.direct = diffuseMaterial * directSceneLighting * vanillaDiffuse + specularHighlight * SPECULAR_HIGHLIGHT_BRIGHTNESS * vanillaDiffuse;
     result.occludable = diffuseMaterial * (sceneLighting - directSceneLighting + blockLighting) * vanillaDiffuse;
 
-    #ifdef END
-    // End lightmap.y is forced to one, so the Overworld cave term is zero.
-    // Keep this small diffuse floor outside the direct and AO-removable terms.
-    // It is not an emissive source and does not feed the GI cache.
-    finalColor += diffuseMaterial * endMinLightCol * vanillaDiffuse;
-    #endif
     result.radiance = max(finalColor, vec3(0.0));
 
     return result;

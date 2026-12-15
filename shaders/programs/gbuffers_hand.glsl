@@ -4,7 +4,7 @@
 
 #ifdef FSH
 
-// VSH Data //
+// VSH Data
 in vec4 color;
 in vec3 normal;
 in vec3 handViewPos;
@@ -13,7 +13,7 @@ in vec2 texCoord, lmCoord;
 in vec3 tangent, binormal;
 #endif
 
-// Uniforms //
+// Uniforms
 uniform int isEyeInWater;
 uniform int frameCounter;
 #ifdef IS_IRIS
@@ -59,7 +59,7 @@ uniform mat4 shadowModelView;
 // Global Variables //
 #include "/lib/lighting/frameLighting.glsl"
 
-// Includes //
+// Includes
 #include "/lib/util/bayerDithering.glsl"
 #include "/lib/util/transformMacros.glsl"
 #include "/lib/util/ToNDC.glsl"
@@ -120,7 +120,6 @@ vec3 pbrSkyRadiance(vec3 direction, float sky) {
     return pow(max(getSkyCapture(direction), vec3(0.0)), vec3(2.2)) * pow4(sky) * float(isEyeInWater == 0);
 }
 #endif
-
 
 // Main //
 void main() {
@@ -217,13 +216,11 @@ void main() {
 
 #endif
 
-
 //**//**//**//**//**//**//**//**//**//**//**//**//**//**//
-
 
 #ifdef VSH
 
-// VSH Data //
+// VSH Data
 out vec4 color;
 out vec3 normal;
 out vec3 handViewPos;

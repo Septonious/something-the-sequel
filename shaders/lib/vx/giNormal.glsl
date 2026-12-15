@@ -132,28 +132,54 @@ vec3 giViewNormal(vec2 coord, vec3 viewPos, out bool thin) {
 #include "/lib/util/octNormal.glsl"
 #endif
 
+// Cosine sampling around a generated normal is clipped by the geometric face.
+// Normalize only the uniform End-sky estimator by that accepted cosine mass;
+// the emitter BRDF and the geometry used for visibility remain unchanged.
+float giSkyNormalWeight(vec3 shadingNormal, vec3 geometryNormal) {
+    #ifdef END
+    return 2.0 / (1.0 + clamp(dot(shadingNormal, geometryNormal), 0.0, 1.0));
+    #else
+    return 1.0;
+    #endif
+}
+
 // Opaque staging already contains the generated/LabPBR shading normal in rg.
 // ba is its separate geometric normal; keep that for depth planes and bias.
 // Forward/particle records have no negative staging tag and fall back safely.
-vec3 giShadingNormal(vec4 encoded, vec3 geometryNormal) {
+vec3 giDecodeShading(vec4 encoded) {
     #ifdef GI_MATERIAL_NORMALS
-    if (encoded.a >= -2.0 && encoded.a <= -1.0 && all(greaterThanEqual(encoded.rgb, vec3(0.0))) && all(lessThanEqual(encoded.rgb, vec3(1.0))) && !any(isnan(encoded)) && !any(isinf(encoded))) {
-        vec3 shading = pbrOctDecode(encoded.rg);
-
-        if (dot(shading, geometryNormal) > 0.02) return shading;
+    if (encoded.a >= -2.0 && encoded.a <= -1.0 &&
+        all(greaterThanEqual(encoded.rgb, vec3(0.0))) &&
+        all(lessThanEqual(encoded.rgb, vec3(1.0))) &&
+        !any(isnan(encoded)) && !any(isinf(encoded))) {
+        return pbrOctDecode(encoded.rg);
     }
     #endif
-    return geometryNormal;
+    return vec3(0.0);
+}
+
+// Check each receiver separately, even when its decoded normal is shared.
+vec3 giReceiverNormal(vec3 decoded, vec3 geometryNormal) {
+    return dot(decoded, geometryNormal) > 0.02 ? decoded : geometryNormal;
+}
+
+vec3 giShadingNormal(vec4 encoded, vec3 geometryNormal) {
+    return giReceiverNormal(giDecodeShading(encoded), geometryNormal);
 }
 
 // Display filtering may share samples on the same geometric plane without
 // flattening differently oriented material details. This does not reject or
 // shorten the raw temporal history/reservoir of that surface.
-float giShadingAgreement(vec4 encoded, vec3 geometryNormal, vec3 shadingNormal) {
-    float alignment = clamp(dot(giShadingNormal(encoded, geometryNormal), shadingNormal), 0.0, 1.0);
+float giShadingAgreement(vec3 decoded, vec3 geometryNormal, vec3 shadingNormal) {
+    vec3 receiver = giReceiverNormal(decoded, geometryNormal);
+    float alignment = clamp(dot(receiver, shadingNormal), 0.0, 1.0);
     float a2 = alignment * alignment;
     float a4 = a2 * a2;
     return a4 * a4;
+}
+
+float giShadingAgreement(vec4 encoded, vec3 geometryNormal, vec3 shadingNormal) {
+    return giShadingAgreement(giDecodeShading(encoded), geometryNormal, shadingNormal);
 }
 
 #if defined GI_MATERIAL_NORMALS && defined GI_VOXEL_NORMALS
@@ -185,6 +211,7 @@ bool giStagedTerrainNormal(vec4 encoded, vec4 meta, vec3 viewPos, out vec3 n) {
     return true;
 }
 #endif
+
 vec3 giSurfaceNormal(vec2 coord, vec3 viewPos, vec4 encoded, vec4 meta, out bool thin) {
     #if defined GI_MATERIAL_NORMALS && defined GI_VOXEL_NORMALS
     vec3 n;
@@ -247,6 +274,7 @@ float giPackSurfaceLuminance(float value, bool cached) {
     return value;
     #endif
 }
+
 #if defined GI_REUSE_FILTER_NORMAL && defined GI_MATERIAL_NORMALS && defined GI_VOXEL_NORMALS
 vec3 giFilterNormal(sampler2D normals, vec2 coord, vec3 viewPos, vec4 meta, vec4 surface, out bool thin) {
     if (surface.b < 0.0 && abs(surface.g) >= 0.5) {

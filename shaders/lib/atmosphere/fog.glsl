@@ -39,8 +39,8 @@ float getDenseFog(inout vec3 color, float lViewPos) {
 float getNormalFog(inout vec3 color, in vec3 atmosphereColor, in vec3 viewPos, in vec3 worldPos, in float lViewPos, in float lWorldPos, in float z0) {
     float farPlane = far;
 
-	//Overworld Fog
-	#ifdef OVERWORLD
+    //Overworld Fog
+    #ifdef OVERWORLD
     vec3 fogPos = worldPos + cameraPosition;
     float noise = texture2D(noisetex, vec2(fogPos.x + fogPos.z * 0.5, fogPos.y * 1.5 + fogPos.z) * 0.0005 + frameCounter * 0.00001).r;
             noise *= noise;
@@ -52,7 +52,7 @@ float getNormalFog(inout vec3 color, in vec3 atmosphereColor, in vec3 viewPos, i
     float altitudeFactor = FOG_HEIGHT + noise * 10.0 + timeBrightness * 25.0 - isJungle * 15.0;
     float altitude = exp2(-max(worldPos.y + cameraPosition.y - altitudeFactor, 0.0) / exp2(FOG_HEIGHT_FALLOFF));
 
-		  //altitude = fmix(1.0, altitude, clamp((cameraPosition.y - altitude) / altitude, 0.0, 1.0));
+          //altitude = fmix(1.0, altitude, clamp((cameraPosition.y - altitude) / altitude, 0.0, 1.0));
     float density = FOG_DENSITY * (1.0 + (sunVisibility - timeBrightnessSqrt) * 0.5 + moonVisibility * 0.5);
         density += isLushCaves * 0.3 + (isDesert * 0.10 + isSwamp * 0.15 + isJungle * 0.25) + wetness * 0.25;
         density *= 0.25 + noise * 0.5;
@@ -61,9 +61,9 @@ float getNormalFog(inout vec3 color, in vec3 atmosphereColor, in vec3 viewPos, i
             density *= 2.0;
     #endif
 
-	#if MC_VERSION >= 12104
+    #if MC_VERSION >= 12104
             density += isPaleGarden * 0.5;
-	#endif
+    #endif
 
     float fog = 1.0 - exp(-0.005 * lViewPos * distanceMult);
             fog = clamp(fog * density * altitude, 0.0, 1.0);
@@ -73,20 +73,20 @@ float getNormalFog(inout vec3 color, in vec3 atmosphereColor, in vec3 viewPos, i
                        fmix(atmosphereColor, nSkyColor, sunVisibility * (0.25 + altitude * altitude * 0.25)),
                        caveFactor);
 
-	//Distant Fade
-	#ifdef DISTANT_FADE
+    //Distant Fade
+    #ifdef DISTANT_FADE
     if (isEyeInWater == 0) {
-		#if MC_VERSION >= 11800
+        #if MC_VERSION >= 11800
         const float fogOffset = 0.0;
-		#else
+        #else
         const float fogOffset = 12.0;
-		#endif
+        #endif
 
-		#if DISTANT_FADE_STYLE == 0
+        #if DISTANT_FADE_STYLE == 0
         float fogFactor = lWorldPos;
-		#else
+        #else
         float fogFactor = lViewPos;
-		#endif
+        #endif
 
         float distancePow = 4.0;
         #if defined DISTANT_HORIZONS || defined VOXY
@@ -103,22 +103,22 @@ float getNormalFog(inout vec3 color, in vec3 atmosphereColor, in vec3 viewPos, i
             if (0.0 < fog) fogCol = fmix(fogCol, atmosphereColor, vanillaFog) / fog;
         }
     }
-	#endif
-	#endif
+    #endif
+    #endif
 
-	//Nether Fog
-	#ifdef NETHER
+    //Nether Fog
+    #ifdef NETHER
     float fog = lViewPos * 0.005;
-	#ifdef DISTANT_FADE
+    #ifdef DISTANT_FADE
           fog += 6.0 * pow4(lWorldPos / farPlane);
-	#endif
+    #endif
           fog = 1.0 - exp(-fog);
 
     vec3 fogCol = netherColSqrt.rgb * 0.25;
-	#endif
+    #endif
 
-	//End fog
-	#ifdef END
+    //End fog
+    #ifdef END
     vec3 wpos = ToWorld(viewPos);
     vec3 nWorldPos = normalize(wpos);
 
@@ -132,19 +132,19 @@ float getNormalFog(inout vec3 color, in vec3 atmosphereColor, in vec3 viewPos, i
 
     // Flash haze comes from the localized, shadowed volumetric pass.
     vec3 fogCol = endAmbientColSqrt * 0.175;
-	#endif
+    #endif
 
     //Mixing Colors depending on depth
-	#if !defined NETHER && !defined END && defined DEFERRED && !defined DISTANT_HORIZONS
+    #if !defined NETHER && !defined END && defined DEFERRED && !defined DISTANT_HORIZONS
     float zMixer = float(z0 < 1.0);
 
-	#if MC_VERSION >= 12104 && defined OVERWORLD
+    #if MC_VERSION >= 12104 && defined OVERWORLD
           zMixer = fmix(zMixer, 1.0, isPaleGarden);
-	#endif
+    #endif
           zMixer = clamp(zMixer, 0.0, 1.0);
 
     fog *= zMixer;
-	#endif
+    #endif
 
     color = fmix(color, fogCol, fog);
 
@@ -166,8 +166,8 @@ float Fog(inout vec3 color, in vec3 viewPos, in vec3 atmosphereColor, in float z
 
     if (blindFactor > 0.0) transmission *= getBlindFog(color, lViewPos);
 
-	#if MC_VERSION >= 11900
+    #if MC_VERSION >= 11900
     if (darknessFactor > 0.0) transmission *= getDarknessFog(color, lViewPos);
-	#endif
+    #endif
     return transmission;
 }

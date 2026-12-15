@@ -9,9 +9,9 @@ else if ((material >= 35 && material <= 40) || (material >= 305 && material <= 3
             if (material == 40) {
                 emission *= float(albedo.r > 0.6 && albedo.b < 0.3);
             }
-			#ifdef OVERWORLD
+            #ifdef OVERWORLD
             emission *= 1.0 - wetness;
-			#endif
+            #endif
         }
     } else if (material == 39 && lAlbedo > 0.99) {
         emission = emissionFactor * noise;

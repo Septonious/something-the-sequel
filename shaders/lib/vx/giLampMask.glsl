@@ -47,6 +47,7 @@ void giBuildLampMask(ivec3 grid) {
 
     for (int i = 0; i < 4; ++i) imageStore(light_grid_img, giLampMaskAddress(grid, i + 1), uvec4(outer[i]));
 }
+
 #else
 bool giLampMaskAvailable(ivec3 cell) {
     return giLampGridValid(cell) && textureSize(lightGridSampler, 0).x >= giLampGridSize().x * (GI_LIGHT_STRIDE + giLampMaskStride);
@@ -68,6 +69,7 @@ uint giLampPhaseMask(ivec3 cell, int phase) {
 
     return bits & 0x3ffffu;
 }
+
 #else
 uvec4 giLampOuterMask(ivec3 cell) {
     return uvec4(texelFetch(lightGridSampler, giLampMaskAddress(cell, 1), 0).r,

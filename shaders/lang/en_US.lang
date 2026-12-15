@@ -512,8 +512,8 @@ option.NORMAL_RESOLUTION=Normal Resolution
 option.NORMAL_THRESHOLD=Normal Threshold
 option.SPECULAR_STRENGTH=Reflection Strength
 option.SPECULAR_STRENGTH.comment=Strength of reflections on reflective blocks, entities, held items and puddles.
-option.PBR_REFLECTION_SAMPLES=World Reflection Rays
-option.PBR_REFLECTION_SAMPLES.comment=Rays traced for rougher reflective surfaces each time they update. More rays reduce noise. §c[-]§r Decreases performance.
+option.PBR_REFLECTION_SAMPLES=Held-Item Reflection Samples
+option.PBR_REFLECTION_SAMPLES.comment=Number of samples used for rough reflections on held items. Higher values improve their rough reflection shape. §c[-]§r Increases the rendering cost of reflective held items.
 
 
 option.GI_LABPBR_EMISSION=LabPBR Emission

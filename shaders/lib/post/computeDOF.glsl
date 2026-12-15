@@ -39,15 +39,15 @@ vec3 getDepthOfField(vec3 color, vec2 coord, float z1) {
     float fovScale = gbufferProjection[1][1] / 1.37;
     float coc = 0.0;
 
-	#ifdef DOF
+    #ifdef DOF
     coc = max(abs(z1 - centerDepthSmooth) * DOF_STRENGTH - 0.01, 0.0);
     coc /= sqrt(coc * coc + 0.1);
-	#endif
+    #endif
 
-	#ifdef DISTANT_BLUR
+    #ifdef DISTANT_BLUR
     vec3 viewPos = ToView(vec3(coord, z1));
     coc = min(length(viewPos) * DISTANT_BLUR_RANGE * 0.00025, DISTANT_BLUR_STRENGTH * 0.025) * DISTANT_BLUR_STRENGTH;
-	#endif
+    #endif
 
     float lod = log2(viewHeight * aspectRatio * coc * fovScale / 320.0);
 

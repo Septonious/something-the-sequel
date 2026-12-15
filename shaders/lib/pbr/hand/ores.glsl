@@ -1,33 +1,33 @@
 else if ((heldItemId == 22 || heldItemId == 24 || heldItemId == 25 || heldItemId == 26 || heldItemId == 27) || (heldItemId2 == 22 || heldItemId2 == 24 || heldItemId2 == 25 || heldItemId2 == 26 || heldItemId2 == 27)) {
     float isOreEmissive = 0.0;
 
-	#ifdef EMISSIVE_EMERALD_ORE
+    #ifdef EMISSIVE_EMERALD_ORE
     isOreEmissive += float(heldItemId == 22 || heldItemId2 == 22);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_DIAMOND_ORE
+    #ifdef EMISSIVE_DIAMOND_ORE
     isOreEmissive += float(heldItemId == 23 || heldItemId2 == 23);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_COPPER_ORE
+    #ifdef EMISSIVE_COPPER_ORE
     isOreEmissive += float(heldItemId == 24 || heldItemId2 == 24);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_LAPIS_ORE
+    #ifdef EMISSIVE_LAPIS_ORE
     isOreEmissive += float(heldItemId == 25 || heldItemId2 == 25);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_GOLD_ORE
+    #ifdef EMISSIVE_GOLD_ORE
     isOreEmissive += float(heldItemId == 26 || heldItemId2 == 26);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_IRON_ORE
+    #ifdef EMISSIVE_IRON_ORE
     isOreEmissive += float(heldItemId == 27 || heldItemId2 == 27);
-	#endif
+    #endif
 
-	#ifdef EMISSIVE_REDSTONE_ORE
+    #ifdef EMISSIVE_REDSTONE_ORE
     isOreEmissive += float(heldItemId == 28 || heldItemId2 == 28);
-	#endif
+    #endif
 
     if (isOreEmissive > 0.5) {
         emission = clamp(max(max(max(albedo.r - albedo.b, albedo.r - albedo.g), max(albedo.b - albedo.g, albedo.b - albedo.r)), max(albedo.g - albedo.r, albedo.g - albedo.b)), 0.0, 1.0);

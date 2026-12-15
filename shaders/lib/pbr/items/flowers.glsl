@@ -8,9 +8,9 @@ else if (pbrItemId >= 10035 && pbrItemId <= 10040) {
             if (pbrItemId == 10040) {
                 emission *= float(albedo.r > 0.6 && albedo.b < 0.3);
             }
-			#ifdef OVERWORLD
+            #ifdef OVERWORLD
             emission *= mix(1.0, 0.0, wetness);
-			#endif
+            #endif
         }
     } else if (pbrItemId == 10039 && lAlbedo > 0.99) {
         emission = emissionFactor;

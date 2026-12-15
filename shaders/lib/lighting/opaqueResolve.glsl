@@ -34,6 +34,7 @@ vec3 opaqueHeadBounce(vec3 viewPos, vec3 worldPos, vec3 shading, SurfaceLighting
         ((1.0 - result.surface.y) * giAmbientDelta(gi, result.surface.x, 1.0, viewPos) + result.surface.y * gi.rgb * GI_STRENGTH);
 }
 #endif
+
 vec3 resolveOpaqueSurface(vec3 albedo, vec2 uv, float depth, vec3 viewPos, vec3 worldPos, OpaqueMaterial m, vec4 metadata,
     out vec4 surface, out vec4 receptor, out vec3 direct, out vec3 ambient) {
     vec3 shadow = vec3(0.0);

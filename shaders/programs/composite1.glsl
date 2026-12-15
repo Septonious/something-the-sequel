@@ -8,7 +8,7 @@
 // Varyings //
 in vec2 texCoord;
 
-// Uniforms //
+// Uniforms
 uniform sampler2D colortex0;
 #ifdef GI
 uniform sampler2D colortex11;
@@ -73,7 +73,7 @@ float waterEyeBrightness = eyeBrightnessSmooth.y / 240.0;
 float waterSunVisibility = clamp((dot(sunVec, upVec) + 0.15) * 3.0, 0.0, 1.0);
 #endif
 
-// Includes //
+// Includes
 #if defined WATER_FOG || defined REFRACTION || (defined GI && defined GI_DYNAMIC_LIGHTS)
 #include "/lib/util/ToView.glsl"
 #endif
@@ -205,7 +205,11 @@ void main() {
     #endif
 
     #if defined VL || (defined LPV_FOG && defined VX_SUPPORT)
-    if (isEyeInWater != 2) {
+    if (isEyeInWater != 2
+        #if defined END && !(defined LPV_FOG && defined VX_SUPPORT)
+        && getEndFlashStrength() > 0.0
+        #endif
+    ) {
         ivec2 pixel = ivec2(gl_FragCoord.xy);
 
         #if VOLUMETRICS_RESOLUTION == 1

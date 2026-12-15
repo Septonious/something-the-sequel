@@ -9,7 +9,7 @@ in vec4 color;
 in vec3 normal;
 in vec2 texCoord;
 
-//Uniforms//
+// Uniforms
 uniform int isEyeInWater;
 uniform int worldTime;
 
@@ -52,15 +52,15 @@ float moonVisibility = clamp((dot(-sunVec, upVec) + 0.15) * 3.0, 0.0, 1.0);
 vec3 lightVec = sunVec * ((timeAngle < 0.5325 || timeAngle > 0.9675) ? 1.0 : -1.0);
 #endif
 
-//Includes//
+// Includes
 #include "/lib/util/transformMacros.glsl"
 #include "/lib/util/ToNDC.glsl"
 #include "/lib/util/ToWorld.glsl"
 #include "/lib/color/lightColor.glsl"
 
-//Program//
+// Program
 void main() {
-	#ifdef VANILLA_CLOUDS
+    #ifdef VANILLA_CLOUDS
         vec4 albedo = texture2D(texture, texCoord);
 
         if (albedo.a > 0.0) {
@@ -80,28 +80,28 @@ void main() {
             scattering += pow7(dot(nViewPos, lightVec) * 0.5 + 0.5) * 0.5;
         albedo.rgb *= 1.0 + scattering * shadowFade * (1.0 - wetness * 0.5);
 
-		#if VANILLA_CLOUD_FOG > 0
-		#if VANILLA_CLOUD_FOG == 1
+        #if VANILLA_CLOUD_FOG > 0
+        #if VANILLA_CLOUD_FOG == 1
         float vanillaFogEnd = 4.0;
-		#elif VANILLA_CLOUD_FOG == 2
+        #elif VANILLA_CLOUD_FOG == 2
         float vanillaFogEnd = 2.0;
-		#else
+        #else
         float vanillaFogEnd = 1.0;
-		#endif
+        #endif
 
         float worldDistance = length(worldPos.xz) / 256.0;
         float vanillaFog = 1.0 - smoothstep(0.5, vanillaFogEnd, worldDistance);
 
         albedo.a *= color.a * vanillaFog;
-		#endif
+        #endif
 
         albedo *= 1.0 - blindFactor;
-		#if MC_VERSION >= 11900
+        #if MC_VERSION >= 11900
         albedo *= 1.0 - darknessFactor;
-		#endif
-	#else
+        #endif
+    #else
         vec4 albedo = vec4(0.0);
-	#endif
+    #endif
 
     /* DRAWBUFFERS:0 */
     gl_FragData[0] = albedo;
@@ -109,18 +109,16 @@ void main() {
 
 #endif
 
-
 //**//**//**//**//**//**//**//**//**//**//**//**//**//**//
-
 
 #ifdef VSH
 
-// VSH Data //
+// VSH Data
 out vec4 color;
 out vec3 normal;
 out vec2 texCoord;
 
-//Program//
+// Program
 void main() {
     texCoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
 

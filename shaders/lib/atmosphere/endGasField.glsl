@@ -63,7 +63,12 @@ vec4 evaluateEndGasField(vec3 direction) {
     vec3 detailDirection = endGasRotate(layerDirection);
     vec2 mass = vec2(bridge);
     float lightMass = bridge * incident;
-    float colourMass = bridge * 0.414543;
+    // Composition is independent of optical depth. Reusing the absorbing
+    // dust channel for this made green regions systematically darker, while
+    // every dense cloud selected the brightest rust pigment.
+    vec3 paletteDirection = endGasRotate(complexDirection);
+    float palette = endGasCoherent(paletteDirection * 0.19
+                    + vec3(0.57, 0.13, 0.72), paletteDirection).g;
     float foreground = 0.0;
 
     // Three related depth strata share one cluster envelope. Their texture
@@ -80,21 +85,23 @@ vec4 evaluateEndGasField(vec3 direction) {
         vec3 detailOffset = vec3(0.78, 0.78, 0.56)
                           + depth * vec3(-0.002, 0.0025, 0.0015);
         vec2 wisps = endGasCoherent(detailDirection * 0.75 + detailOffset, detailDirection);
+        // The middle and fine folds participate in density before lighting.
+        // Related strata retain connected folds instead of averaging them.
         float body = max(1.0 + (folds.r - 0.500004) * 12.0, 0.0);
         float guide = envelope * weight * body * body / 1.20;
-        float detail = max(1.0 + (wisps.r - 0.500004) * 5.5, 0.0);
-        float dust = smoothstep(0.38, 0.68, folds.g);
-        float transmission = exp2(-foreground * 3.5 - dust * 1.25);
+        float fineFold = (wisps.r - 0.500004) * 5.0;
+        float detail = 1.0 + 0.28 * fineFold * inversesqrt(1.0 + fineFold * fineFold);
+        float dust = 1.0 - smoothstep(0.43, 0.54, folds.r);
+        float transmission = exp2(-foreground * 2.2 - dust * 0.48);
+        float ridge = exp2(-pow((wisps.r - 0.515) * 30.0, 2.0));
         float light = incident * transmission
-                    * (0.65 + 0.35 * smoothstep(0.42, 0.58, wisps.r));
+                    * (0.54 + 0.26 * detail + 0.20 * ridge);
         mass += vec2(guide * detail, guide);
         lightMass += guide * light;
-        colourMass += guide * mix(folds.g, wisps.g, 0.12);
         foreground += guide * (0.65 + dust * 1.35);
     }
 
     float light = lightMass / max(mass.g, 0.000001);
-    float palette = colourMass / max(mass.g, 0.000001);
     // A soft shoulder preserves dense-core contrast instead of clipping it
     // flat in the RGBA8 cache. G retains the middle folds when R is minified.
     mass = mass / (vec2(1.0) + mass * 0.65);
