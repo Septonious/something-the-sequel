@@ -57,10 +57,10 @@ vec3 endGasTint(vec4 gas) {
 
 //Initially pink gas cloud flying from the supernova source, then cooling and turning into the regular green and brown colors
 vec3 endGasSource(vec4 gas, vec3 excitationColor, float excitation) {
-    vec3 tint = endGasTint(gas) * 0.75;
+    vec3 tint = endGasTint(gas) * END_NEBULA_BRIGHTNESS;
     vec3 radiance = tint * (0.12 + gas.b * 0.50);
     float litWisp = gas.b * smoothstep(0.01, 0.08, gas.r) * (1.0 - smoothstep(0.08, 0.28, gas.r));
-    radiance += endNebulaRimColor * pow(litWisp, 1.25) * 0.25;
+    radiance += endNebulaRimColor * pow(litWisp, 1.25) * 0.125;
     // Excitation illuminates the same layered gas. A uniform HDR source
     // erased its dark lanes and flattened the denser clouds during flashes.
     radiance += excitationColor * (max(excitation, 0.0) * (0.18 + gas.b * 0.82)) * 2.0;

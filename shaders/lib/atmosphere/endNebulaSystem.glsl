@@ -56,8 +56,6 @@ vec3 endGasStar(vec3 d, EndNebulaEvent event, float footprint, float retention) 
     float progress = event.evolution.z;
     float burst = isLive ? exp2(-progress * 5.0) * (1.0 - smoothstep(0.72, 1.0, progress)) : 0.0;
     float ignition = isLive ? 1.0 - smoothstep(0.012, 0.095, progress) : 0.0;
-    float quiescent = isLive ? smoothstep(0.60, 1.0, progress) : 1.0;
-          quiescent *= retention;
     vec3 reference = abs(axis.y) < 0.9 ? vec3(0, 1, 0) : vec3(1, 0, 0);
     vec3 tangent = normalize(cross(reference, axis));
     vec2 local = vec2(dot(d, tangent), dot(d, cross(axis, tangent)));
@@ -67,33 +65,31 @@ vec3 endGasStar(vec3 d, EndNebulaEvent event, float footprint, float retention) 
     if (burst > 0.0 || ignition > 0.0) {
         vec2 twinkle = sin(progress * vec2(431.0, 173.0));
         float flicker = 1.0 - dot(twinkle * twinkle, vec2(0.20, 0.12)) * exp2(-progress * 3.0);
-        // The initial core, halo and diffraction arms are 1.5 times wider.
-        const float burstScale = 1.5;
-        vec2 armLength = (vec2(0.035, 0.030) + vec2(0.205, 0.175) * sqrt(burst))
-                       * (burst * burstScale);
-        armLength = max(armLength, vec2(0.0001));
+
+        vec2 armLength = (vec2(0.035, 0.030) + vec2(0.205, 0.175) * sqrt(burst)) * (burst * END_FLASH_BRIGHTNESS);
+             armLength = max(armLength, vec2(0.0001));
         vec2 taper = max(1.0 - abs(local) / armLength, vec2(0.0));
-        vec2 width = (vec2(0.00025) + taper * taper * taper * (0.010 * burst)) * burstScale;
+        vec2 width = (vec2(0.00025) + taper * taper * taper * (0.010 * burst)) * END_FLASH_BRIGHTNESS;
         vec2 resolved = sqrt(width * width + vec2(footprint * footprint * 0.36));
         vec2 across = local.yx / resolved;
         vec2 arms = exp2(-across * across) * taper * taper * width / resolved;
-        float sourceRadius = (0.0012 + 0.0053 * burst) * burstScale;
+        float sourceRadius = (0.0012 + 0.0053 * burst) * END_FLASH_BRIGHTNESS;
         float resolvedRadius = max(sourceRadius, footprint * 0.60);
         float core = exp2(-radiusSquared / (resolvedRadius * resolvedRadius));
               core *= min(1.0, sourceRadius * sourceRadius / (resolvedRadius * resolvedRadius));
-        float halo = exp2(-radiusSquared / (0.0072 * burstScale * burstScale)) * (3.2 * ignition);
+        float halo = exp2(-radiusSquared / (0.0072 * END_FLASH_BRIGHTNESS * END_FLASH_BRIGHTNESS)) * (3.2 * ignition);
         vec3 hot = mix(event.tintSeed.rgb, vec3(maxOf(event.tintSeed.rgb)), 0.72);
         flash = hot * ((core * 12.0 + (arms.x + arms.y) * 7.0) * burst * flicker + halo);
     }
 
-    vec3 quiet = mix(vec3(1.0), vec3(1.0, 0.7, 0.9), event.tintSeed.a);
+    vec3 quiet = mix(vec3(2.0), vec3(2.0, 1.4, 1.8), event.tintSeed.a);
     float quietRows = floor(100.0 * STAR_SCALE * 0.5 / 0.6 + 0.5);
     float quietScale = quietRows / 3.14159265359;
     float quietAA = clamp(footprint * quietScale * 0.60, 0.003, 0.18);
 
     //Fade radiance without turning into an ordinary point star. It must always stay a bright star with a diffraction spike
     float quietRank = mix(0.80, 0.95, event.tintSeed.a);
-    quiet *= brightStarProfile(local * quietScale, quietAA, quietRank) * (1.5625 * (STAR_BRIGHTNESS / 2.5)) * quiescent;
+    quiet *= brightStarProfile(local * quietScale, quietAA, quietRank) * STAR_BRIGHTNESS;
 
     return flash * END_FLASH_BRIGHTNESS + quiet;
 }

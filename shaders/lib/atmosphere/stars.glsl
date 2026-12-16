@@ -21,13 +21,13 @@ vec3 getStarColor(float value) {
 }
 #else
 vec3 getStarColor(float value) {
-    if (value < 0.50) return vec3(0.68, 0.80, 1.00);
+    if (value < 0.50) return vec3(0.75, 0.80, 0.90);
 
-    if (value < 0.74) return vec3(0.94, 0.80, 0.73);
+    if (value < 0.74) return vec3(0.96, 0.80, 0.73);
 
     if (value < 0.95) return vec3(1.00, 0.88, 0.62);
 
-    if (value < 0.97) return vec3(1.00, 0.76, 0.54);
+    if (value < 0.97) return vec3(1.00, 0.66, 0.54);
     return vec3(1.00, 0.68, 0.46);
 }
 #endif
@@ -49,7 +49,7 @@ void drawStars(inout vec3 color, in vec3 worldPos, in vec3 sunVec, in float VoU,
     float spaceFactor = clamp(cameraPosition.y / KARMAN_LINE, 0.0, 1.0);
     float visibility = fmix((1.0 - sunVisibility) * (1.0 - wetness) * sqrt(max(VoU, 0.0)), 1.0 - atmosphereHardMixFactor, spaceFactor) * (1.0 - occlusion) * caveFactor;
     #else
-    float visibility = 1.25;
+    float visibility = 1.0;
     #endif
     vec3 d = normalize(worldPos);
     float latitude = asin(clamp(d.y, -1.0, 1.0)) / 3.14159265359 + 0.5;
@@ -68,7 +68,7 @@ void drawStars(inout vec3 color, in vec3 worldPos, in vec3 sunVec, in float VoU,
     vec2 cell = starCell(latitude, longitude, rows, local);
     float spawn = getStarNoise(cell + vec2(17.0, 53.0));
     #ifdef END
-    if (spawn > 0.920) {
+    if (spawn > 0.925) {
     #else
     if (spawn > 0.965) {
     #endif
