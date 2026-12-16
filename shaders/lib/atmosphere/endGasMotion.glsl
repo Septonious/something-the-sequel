@@ -13,14 +13,11 @@ vec3 endGasLocalDirection(vec3 direction, vec3 axis) {
 
 float endGasFront(vec2 azimuth, float radius, float seed) {
     float angle = dot(azimuth, azimuth) > 0.00000001 ? atan(azimuth.y, azimuth.x) : 0.0;
-    vec4 waves = sin(angle * vec4(1.0, 3.0, 7.0, 11.0)
-                  + seed * vec4(13.7, 29.3, 41.1, 53.9) + vec4(0.7, 1.9, 3.1, 4.7));
-    // The mask writer and visible gas share this immutable directional shape.
+    vec4 waves = sin(angle * vec4(1.0, 3.0, 7.0, 11.0) + seed * vec4(13.7, 29.3, 41.1, 53.9) + vec4(0.7, 1.9, 3.1, 4.7));
+
     return radius * (0.96 + dot(waves, vec4(0.10, 0.085, 0.045, 0.025)));
 }
 
-// Lower bound of the front over a spherical footprint around this direction.
-// It protects every point a bilinear mask texel can affect, not only its center.
 float endGasSupportedFront(vec3 local, float radius, float seed, float angularSupport) {
     float minimumFront = radius * 0.705;
     float sineRadius = length(local.xy);

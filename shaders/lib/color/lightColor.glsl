@@ -33,7 +33,7 @@ vec3 caveBiomeColor = vec3(0.125, 0.145, 0.035) * isLushCaves + vec3(0.025, 0.09
 float isSpecificBiome = isDesert + isCherryGrove + isSwamp + isMushroom + isJungle;
 float isCaveBiome = isLushCaves + isDeepDark;
 #elif defined END
-vec3 lightColSqrt = endFlashColSqrt * (getEndFlashStrength() * 0.5);
+vec3 lightColSqrt = endFlashColSqrt * getEndFlashStrength();
 vec3 lightCol = endLightCol * 0.25;
 const vec3 ambientCol = endAmbientCol * 0.25;
 // One uniform environment for visible, traced and reflected End surfaces.

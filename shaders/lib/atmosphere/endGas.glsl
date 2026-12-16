@@ -47,24 +47,23 @@ vec3 endGasTint(vec4 gas) {
     // authored colour field into separate rust/green regions with hard rims.
     float abundance = gas.a - endNebulaGreenThreshold;
     float transition = max(endNebulaGreenTransition, 0.001);
-    float green = 0.5 + 0.5 * abundance
-                * inversesqrt(abundance * abundance + transition * transition);
-    float edgeLight = gas.b * (1.0 - smoothstep(0.08, 0.45, gas.g));
+    float green = abundance * inversesqrt(abundance * abundance + transition * transition);
+    float coreGlow = gas.b * (1.0 - gas.g);
     vec3 dust = mix(endNebulaDustColor, endNebulaRustColor, smoothstep(0.04, 0.24, gas.g) * 0.68);
-    vec3 warm = mix(dust, endNebulaGoldColor, edgeLight * 0.52);
-    vec3 cool = mix(endNebulaGreenColor, endNebulaOliveColor, 0.35 + edgeLight * 0.40);
+    vec3 warm = mix(dust, endNebulaGoldColor, coreGlow);
+    vec3 cool = mix(endNebulaGreenColor, endNebulaOliveColor, 0.35 + coreGlow * 0.40);
     return mix(warm, cool, green);
 }
 
+//Initially pink gas cloud flying from the supernova source, then cooling and turning into the regular green and brown colors
 vec3 endGasSource(vec4 gas, vec3 excitationColor, float excitation) {
-    vec3 tint = endGasTint(gas);
+    vec3 tint = endGasTint(gas) * 0.75;
     vec3 radiance = tint * (0.12 + gas.b * 0.50);
-    float litWisp = gas.b * smoothstep(0.01, 0.08, gas.r)
-                    * (1.0 - smoothstep(0.08, 0.28, gas.r));
-    radiance += endNebulaRimColor * litWisp * 0.10;
+    float litWisp = gas.b * smoothstep(0.01, 0.08, gas.r) * (1.0 - smoothstep(0.08, 0.28, gas.r));
+    radiance += endNebulaRimColor * pow(litWisp, 1.25) * 0.25;
     // Excitation illuminates the same layered gas. A uniform HDR source
     // erased its dark lanes and flattened the denser clouds during flashes.
-    radiance += excitationColor * (max(excitation, 0.0) * (0.18 + gas.b * 0.82));
+    radiance += excitationColor * (max(excitation, 0.0) * (0.18 + gas.b * 0.82)) * 2.0;
     return radiance;
 }
 

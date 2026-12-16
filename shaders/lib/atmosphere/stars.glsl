@@ -8,6 +8,7 @@ float getStarNoise(vec2 pos) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
+#ifdef OVERWORLD
 vec3 getStarColor(float value) {
     if (value < 0.50) return vec3(0.68, 0.80, 1.00);
 
@@ -18,6 +19,18 @@ vec3 getStarColor(float value) {
     if (value < 0.97) return vec3(1.00, 0.86, 0.64);
     return vec3(1.00, 0.68, 0.46);
 }
+#else
+vec3 getStarColor(float value) {
+    if (value < 0.50) return vec3(0.68, 0.80, 1.00);
+
+    if (value < 0.74) return vec3(0.94, 0.80, 0.73);
+
+    if (value < 0.95) return vec3(1.00, 0.88, 0.62);
+
+    if (value < 0.97) return vec3(1.00, 0.76, 0.54);
+    return vec3(1.00, 0.68, 0.46);
+}
+#endif
 
 // A second, sparser angular grid lets bright stars have long diffraction arms
 // without increasing the size of ordinary stars or crossing grid boundaries.

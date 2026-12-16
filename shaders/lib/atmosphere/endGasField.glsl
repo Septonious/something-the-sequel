@@ -27,9 +27,9 @@ float endGasVolume(vec3 p) {
 // G supplies correlated dust/colour variation. Blue noise is never density.
 vec2 endGasCoherent(vec3 p, vec3 direction) {
     vec3 weight = direction * direction;
-    weight *= weight;
-    weight /= max(dot(weight, vec3(1.0)), 0.000001);
-    vec2 mean = vec2(0.500004, 0.414543);
+         weight *= weight;
+         weight /= max(dot(weight, vec3(1.0)), 0.000001);
+    vec2 mean = vec2(0.5, 0.25);
     vec2 value = (nebulaNoiseRG(p.yz) - mean) * weight.x
                + (nebulaNoiseRG(p.zx) - mean) * weight.y
                + (nebulaNoiseRG(p.xy) - mean) * weight.z;
@@ -47,7 +47,7 @@ vec4 evaluateEndGasField(vec3 direction) {
                                    complexDirection).r;
     // Let the authored broadband field shape the complex itself, not just
     // decorate a smooth volume lobe. The packed volume only varies its depth.
-    float cluster = (complex - 0.500004) * 4.8
+    float cluster = (complex - 0.5) * 4.8
                   + (parent * 0.68 + branch * 0.32 - 0.5) * 0.45 + 0.055;
     float core = max(cluster, 0.0);
     float envelope = core * core * 2.8;
@@ -82,20 +82,18 @@ vec4 evaluateEndGasField(vec3 direction) {
                                     layerDirection);
         // Keep the fine ridges correlated through depth. Independent fine
         // projections averaged away into a blur when the strata overlapped.
-        vec3 detailOffset = vec3(0.78, 0.78, 0.56)
-                          + depth * vec3(-0.002, 0.0025, 0.0015);
+        vec3 detailOffset = vec3(0.78, 0.78, 0.56) + depth * vec3(-0.002, 0.0025, 0.0015);
         vec2 wisps = endGasCoherent(detailDirection * 0.75 + detailOffset, detailDirection);
         // The middle and fine folds participate in density before lighting.
         // Related strata retain connected folds instead of averaging them.
-        float body = max(1.0 + (folds.r - 0.500004) * 12.0, 0.0);
+        float body = max(1.0 + (folds.r - 0.5) * 12.0, 0.0);
         float guide = envelope * weight * body * body / 1.20;
-        float fineFold = (wisps.r - 0.500004) * 5.0;
+        float fineFold = (wisps.r - 0.5) * 5.0;
         float detail = 1.0 + 0.28 * fineFold * inversesqrt(1.0 + fineFold * fineFold);
         float dust = 1.0 - smoothstep(0.43, 0.54, folds.r);
         float transmission = exp2(-foreground * 2.2 - dust * 0.48);
         float ridge = exp2(-pow((wisps.r - 0.515) * 30.0, 2.0));
-        float light = incident * transmission
-                    * (0.54 + 0.26 * detail + 0.20 * ridge);
+        float light = incident * transmission * (0.54 + 0.26 * detail + 0.20 * ridge);
         mass += vec2(guide * detail, guide);
         lightMass += guide * light;
         foreground += guide * (0.65 + dust * 1.35);

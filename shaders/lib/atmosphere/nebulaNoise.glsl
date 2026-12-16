@@ -1,10 +1,7 @@
 #ifndef SOLAS_NEBULA_NOISE
 #define SOLAS_NEBULA_NOISE
 
-// Explicit wrapped bilinear reconstruction: independent of Iris sampler state.
-// A gather returns the four unfiltered texels in one texture instruction.
-// Handle repeat boundaries explicitly, so neither filtering nor wrap state
-// can reintroduce a grid or a discontinuity at the edge of the source image.
+//Wrapped bilinear reconstruction
 float nebulaNoise(vec2 uv, const int channel) {
     ivec2 size = textureSize(noisetex, 0);
     vec2 wrapped = fract(uv);

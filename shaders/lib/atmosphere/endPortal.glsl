@@ -3,9 +3,6 @@
 
 #include "/lib/atmosphere/nebulaNoise.glsl"
 
-// Solas v3's eight portal layers, shared by End portals and gateways.
-// The packed noise's coherent R channel has a different mean and contrast;
-// restore the old range before applying v3's multiplicative nebula shaping.
 float endPortalNoise(vec2 coord) {
     return clamp(0.456 + (nebulaNoise(coord, 0) - 0.5) * 1.275, 0.0, 1.0);
 }
@@ -15,7 +12,7 @@ vec3 endPortalNebula(vec2 coord) {
     float density = endPortalNoise(coord * 0.50) * colorMixer;
     density *= endPortalNoise(coord * 0.125) * 4.0;
 
-    // Keep the original portal palette independent of the new sky nebula.
+    // Replace later with custom user configurable colors
     const vec3 warm = vec3(208.0, 132.0, 44.0) * (2.60 / 255.0);
     const vec3 cool = vec3(32.0, 244.0, 184.0) * (1.60 / 255.0);
     vec3 nebula = mix(warm * warm, cool * cool, pow4(colorMixer) * 6.0);
@@ -42,8 +39,6 @@ vec3 getEndPortalColor(vec3 viewPos, vec3 worldPos, vec3 viewNormal) {
     vec3 ray = mat3(gbufferModelViewInverse) * viewPos;
     vec3 origin = gbufferModelViewInverse[3].xyz;
 
-    // Horizontal End portals and all three gateway face orientations use the
-    // same projection as v3. Normalization cancels in the component ratio.
     int faceAxis = worldNormal.y > 0.95 ? 1 : (worldNormal.x > 0.90 ? 0 : 2);
     vec2 cameraPlane = faceAxis == 1 ? cameraPosition.xz
                      : faceAxis == 0 ? cameraPosition.yz : cameraPosition.yx;
